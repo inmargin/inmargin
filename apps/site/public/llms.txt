@@ -13,4 +13,4 @@
 
 ## Run it
 
-- [Source and docs](https://github.com/klosowsk/inmargin#readme): the Mac app (Tauri, Rust), the server (Bun, Postgres, Redis).
+- [Source and docs](https://github.com/inmargin/inmargin#readme): the Mac app (Tauri, Rust), the server (Bun, Postgres, Redis).

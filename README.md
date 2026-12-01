@@ -83,6 +83,10 @@ sentences with a mistake, or nothing; and only from message boxes (never a searc
 never the same text twice. Text sent to
 `/v1/check` reaches an LLM: self-hosters should point it at a local model or a provider with zero data retention.
 
+## License
+
+Server AGPL-3.0; the Mac app and the SDK MIT. See [LICENSING.md](LICENSING.md).
+
 ## Status
 
 Early. Writing, checking, hints, fixes and the memory work end to end on a Mac; agents reach them through MCP, and the web app shows them.

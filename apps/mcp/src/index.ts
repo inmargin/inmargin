@@ -29,7 +29,7 @@ const metadata = () => Response.json({
   scopes_supported: ["check", "memory:read", "offline_access"],
   bearer_methods_supported: ["header"],
   resource_name: "InMargin",
-  resource_documentation: "https://github.com/klosowsk/inmargin",
+  resource_documentation: "https://github.com/inmargin/inmargin",
 });
 app.get("/.well-known/oauth-protected-resource", metadata);
 app.get("/.well-known/oauth-protected-resource/mcp", metadata);
