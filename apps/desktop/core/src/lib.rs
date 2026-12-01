@@ -111,6 +111,9 @@ pub struct Field {
     issues: Vec<Issue>,
     /// Issues dismissed or applied in this field, so a new check doesn't bring them back.
     settled: Vec<Issue>,
+    /// Open issues whose words the writer edited: where they were. When the fix appears there, typed by hand, the
+    /// writer fixed it: it is kept as applied, a mistake they made all the same.
+    touched: Vec<Issue>,
     /// The text the issues were found in, while it is still the text.
     checked: Option<String>,
     in_flight: Option<String>,
@@ -130,7 +133,7 @@ const MIN_WORDS: usize = 2;
 impl Field {
     pub fn new(text: &str, now: Instant, debounce: Duration) -> Field {
         Field {
-            text: text.to_string(), issues: Vec::new(), settled: Vec::new(), checked: None, in_flight: None,
+            text: text.to_string(), issues: Vec::new(), settled: Vec::new(), touched: Vec::new(), checked: None, in_flight: None,
             last_edit: now, failed: false, rewrite: None, adopted: None, foreign: false, debounce,
         }
     }
@@ -174,16 +177,30 @@ impl Field {
             return Some(sent);
         }
         let e = diff(&self.text, new);
+        let mut touched = Vec::new();
         self.issues = std::mem::take(&mut self.issues)
             .into_iter()
             .filter_map(|mut i| {
-                let (s, en) = remap(e, i.start, i.end)?;
+                let Some((s, en)) = remap(e, i.start, i.end) else {
+                    // Edited over. An applied fix is kept in `settled` (sent() finds it again); an open one may be
+                    // being fixed by hand.
+                    if i.open() {
+                        touched.push(i);
+                    }
+                    return None;
+                };
                 i.start = s;
                 i.end = en;
                 Some(i)
             })
             .collect();
+        self.touched.retain_mut(|i| match remap(e, i.start, i.start) {
+            Some((s, _)) => { i.start = s; true }
+            None => false,
+        });
+        self.touched.extend(touched);
         self.text = new.to_string();
+        self.fixed_by_hand();
         self.last_edit = now;
         self.failed = false;
         if self.checked.as_deref() != Some(new) {
@@ -191,6 +208,29 @@ impl Field {
             self.rewrite = None;
         }
         None
+    }
+
+    /// Touched issues whose fix now stands where their words were, as a whole word: applied, by hand.
+    fn fixed_by_hand(&mut self) {
+        let units: Vec<u16> = self.text.encode_utf16().collect();
+        let mut i = 0;
+        while i < self.touched.len() {
+            let t = &self.touched[i];
+            let end = t.start + len16(&t.fix);
+            let whole = end <= units.len()
+                && slice16(&self.text, t.start, end).as_deref() == Some(t.fix.as_str())
+                && units.get(end).map_or(true, |&c| !char::from_u32(c as u32).is_some_and(char::is_alphanumeric));
+            if whole {
+                let mut x = self.touched.remove(i);
+                x.end = end;
+                x.action = Action::Accepted;
+                self.settled.push(x.clone());
+                self.issues.push(x);
+                self.issues.sort_by_key(|x| x.start);
+            } else {
+                i += 1;
+            }
+        }
     }
 
     /// What was sent, with its issues (accepted ones over their fix) when they are of this text: it was checked as
@@ -207,6 +247,28 @@ impl Field {
             })
             .cloned()
             .collect();
+        let mut valid = valid;
+        // An applied fix the app's text moved under us (an app may hand back the text a little differently): found
+        // again where it is, nearest to where it was.
+        for x in self.settled.iter().filter(|x| x.action == Action::Accepted) {
+            if valid.iter().any(|v| v.same(x)) {
+                continue;
+            }
+            let units: Vec<u16> = self.text.encode_utf16().collect();
+            let fix: Vec<u16> = x.fix.encode_utf16().collect();
+            let at = (0..=units.len().saturating_sub(fix.len()))
+                .filter(|&k| !fix.is_empty() && units[k..].starts_with(&fix))
+                .min_by_key(|&k| k.abs_diff(x.start));
+            if let Some(k) = at {
+                let mut y = x.clone();
+                y.start = k;
+                y.end = k + fix.len();
+                if !valid.iter().any(|v| v.start < y.end && y.start < v.end) {
+                    valid.push(y);
+                }
+            }
+        }
+        valid.sort_by_key(|i| i.start);
         let acted = valid.iter().any(|i| i.action != Action::None);
         Sent { text: self.text.clone(), issues: (fresh || acted).then_some(valid) }
     }
@@ -365,9 +427,17 @@ mod tests {
         let i = &f.issues()[0];
         assert_eq!(slice16(f.text(), i.start, i.end).as_deref(), Some("depend of"));
         assert_eq!(f.status(), Status::Typing, "the new text still needs a check");
-        // editing the mistake itself drops it
+        // fixing the mistake by hand: kept, as applied
+        f.update("So, it will depend  the review", t0 + D * 2);
+        assert!(f.issues().is_empty(), "half-way: nothing to draw");
+        f.update("So, it will depend o the review", t0 + D * 2);
         f.update("So, it will depend on the review", t0 + D * 2);
-        assert!(f.issues().is_empty());
+        assert_eq!(f.issues().len(), 1);
+        assert_eq!(f.issues()[0].action, Action::Accepted);
+        assert_eq!(f.open_issues().count(), 0);
+        let sent = f.update("", t0 + D * 3).unwrap();
+        let i = &sent.issues.expect("the writer acted")[0];
+        assert_eq!(slice16(&sent.text, i.start, i.end).as_deref(), Some("depend on"));
     }
 
     #[test]
@@ -391,6 +461,35 @@ mod tests {
         assert_eq!(slice16(&sent.text, issues[0].start, issues[0].end).as_deref(), Some("I agree"));
         assert_eq!(issues[1].action, Action::Revealed);
         assert_eq!(slice16(&sent.text, issues[1].start, issues[1].end).as_deref(), Some("depend of"));
+    }
+
+    #[test]
+    fn an_applied_fix_survives_the_app_rewriting_the_text() {
+        let t0 = Instant::now();
+        let text = "Hi team, I'm agree with the plan";
+        let mut f = Field::new(text, t0, D);
+        f.due(t0 + D).unwrap();
+        f.checked(text, vec![issue(text, "I'm agree", "I agree")], None);
+        f.accept(0).unwrap();
+        // the app reports an intermediate text (the selection deleted, then pasted), then the final one
+        f.update("Hi team,  with the plan", t0 + D);
+        f.update("Hi team, I agree with the plan", t0 + D);
+        let sent = f.update("", t0 + D * 2).unwrap();
+        let issues = sent.issues.expect("the writer acted");
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].action, Action::Accepted);
+        assert_eq!(slice16(&sent.text, issues[0].start, issues[0].end).as_deref(), Some("I agree"));
+    }
+
+    #[test]
+    fn a_rephrased_mistake_is_not_called_fixed() {
+        let t0 = Instant::now();
+        let text = "It will depend of the review";
+        let mut f = Field::new(text, t0, D);
+        f.due(t0 + D).unwrap();
+        f.checked(text, vec![issue(text, "depend of", "depend on")], None);
+        f.update("It will rely on the review", t0 + D);
+        assert!(f.issues().is_empty());
     }
 
     #[test]

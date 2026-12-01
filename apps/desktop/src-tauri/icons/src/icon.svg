@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- A page of notebook paper: the red margin rule, lines of writing, one of them underlined in pencil. -->
+  <defs>
+    <linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef0f4"/></linearGradient>
+    <filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#1f2a44" flood-opacity=".22"/></filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#p)" filter="url(#s)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#1f2a44" stroke-opacity=".08"/>
+  <rect x="292" y="100" width="20" height="824" fill="#d93a49"/>
+  <rect x="380" y="330" width="400" height="44" rx="22" fill="#1f2a44"/>
+  <rect x="380" y="470" width="300" height="44" rx="22" fill="#1f2a44"/>
+  <rect x="380" y="542" width="300" height="16" rx="8" fill="#d93a49"/>
+  <rect x="380" y="650" width="360" height="44" rx="22" fill="#1f2a44"/>
+  <rect x="380" y="722" width="170" height="16" rx="8" fill="#3b6fe0"/>
+</svg>
