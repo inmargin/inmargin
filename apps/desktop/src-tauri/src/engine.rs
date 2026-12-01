@@ -168,8 +168,9 @@ fn visible_issues(f: &Field) -> Vec<(usize, Issue)> {
     f.open_issues().map(|(n, i)| (n, i.clone())).collect()
 }
 
-/// Return presses, watched by their own thread (a tap lasts less than the engine's tick): when the last one was, and
-/// whether one was ever seen (macOS may not let an app see keys: then emptied fields count as sent, as before).
+/// Sending, watched by its own thread (a tap or a click lasts less than the engine's tick): a Return press, or a click on
+/// a button (a Send button). When the last one was, and whether a Return was ever seen (macOS may not let an app see
+/// keys: then emptied fields count as sent, as before).
 static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 static LAST_RETURN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RETURN_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -195,19 +196,28 @@ fn watch_return() {
         RETURN_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     std::thread::spawn(|| {
-        let mut was = false;
+        let (mut was, mut clicked) = (false, false);
         loop {
             let down = ax::key_down(36) || ax::key_down(76);   // Return, keypad Enter
             if down && !was {
                 mark_return(true);
             }
             was = down;
+            // A click on a button counts like a Return (it doesn't prove this Mac shows keys).
+            let click = ax::mouse_down();
+            if click && !clicked {
+                let (x, y) = ax::mouse();
+                if ax::button_at(x, y) {
+                    mark_return(false);
+                }
+            }
+            clicked = click;
             std::thread::sleep(Duration::from_millis(8));
         }
     });
 }
 
-/// A field that emptied was sent when Return was pressed just before; without it, it was cleared (select all and
+/// A field that emptied was sent when Return was pressed, or a button clicked, just before; without either, it was cleared (select all and
 /// delete, cut, a draft thrown away): not something to remember.
 fn was_sent() -> bool {
     use std::sync::atomic::Ordering;

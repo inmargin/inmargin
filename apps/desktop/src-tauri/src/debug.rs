@@ -143,6 +143,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     let (a, z) = (b["start"].as_u64().unwrap_or(0) as usize, b["end"].as_u64().unwrap_or(1) as usize);
                     match el { Some(el) => json(&el.probe(a, z)), None => err(404, "no field") }
                 }
+                ("POST", "/button-at") => json(&ax::button_at(b["x"].as_f64().unwrap_or(0.0), b["y"].as_f64().unwrap_or(0.0))),
                 ("POST", "/hit") => {
                     let el = state.lock().unwrap().current.as_ref().map(|c| c.el.clone());
                     let xs: Vec<f64> = b["xs"].as_array().map(|a| a.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default();

@@ -30,6 +30,7 @@ unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
     fn AXIsProcessTrustedWithOptions(options: Ref) -> bool;
     fn AXUIElementCreateSystemWide() -> Ref;
+    fn AXUIElementCopyElementAtPosition(application: Ref, x: f32, y: f32, element: *mut Ref) -> i32;
     fn AXUIElementCreateApplication(pid: i32) -> Ref;
     fn AXUIElementCopyAttributeValue(element: Ref, attribute: Ref, value: *mut Ref) -> i32;
     fn AXUIElementCopyParameterizedAttributeValue(element: Ref, attribute: Ref, parameter: Ref, value: *mut Ref) -> i32;
@@ -749,6 +750,26 @@ pub fn screens() -> Vec<Rect> {
             Rect { x: b.origin.x, y: b.origin.y, w: b.size.w, h: b.size.h }
         })
         .collect()
+}
+
+/// Whether what is at a screen point (element frame coordinates) is a button, or inside one (a button's icon or label
+/// answers the hit test in Electron and web apps): a click there may be sending a message.
+pub fn button_at(x: f64, y: f64) -> bool {
+    let Some(sys) = Cf::owned(unsafe { AXUIElementCreateSystemWide() }) else { return false };
+    unsafe { AXUIElementSetMessagingTimeout(sys.0, 0.25) };
+    let mut out: Ref = std::ptr::null();
+    if unsafe { AXUIElementCopyElementAtPosition(sys.0, x as f32, y as f32, &mut out) } != 0 {
+        return false;
+    }
+    let mut el = Cf::owned(out);
+    for _ in 0..4 {
+        let Some(e) = el else { return false };
+        if e.attr("AXRole").and_then(|r| r.string()).as_deref() == Some("AXButton") {
+            return true;
+        }
+        el = e.attr("AXParent");
+    }
+    false
 }
 
 /// Whether the left mouse button is down now.

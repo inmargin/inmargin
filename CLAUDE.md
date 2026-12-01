@@ -24,7 +24,7 @@ Writing coach + language memory. See README.md.
   (Slack, Chrome) answer it with the whole window: words are placed by measuring the text (CoreText) inside the
   `AXStaticText` runs' real frames. Chromium's `<textarea>` tells nothing at all: no underlines there, the badge and the
   panel still work. e2e fields: `native textarea editable chrome-editable chrome-textarea` (the lab opens its own Chrome).
-- **Sent = emptied right after Return** (a key-state watcher); clearing a field is not sending. Until a Mac has shown a
+- **Sent = emptied right after Return or a click on a button** (a key and mouse watcher; `ax::button_at` hit-tests the click); clearing a field is not sending. Until a Mac has shown a
   Return press once (`sees_return`), an emptied field counts as sent.
 - **Our floating windows never take the keyboard**: shown with `orderFrontRegardless` and placed with `setFrame` on the
   NSWindow (`engine::reveal`, `engine::place`). Tauri's `show()` makes them key, and its logical positions go wrong

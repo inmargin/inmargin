@@ -58,6 +58,17 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
       </script></body></html>
     """
 
+    var sendButton: NSButton!
+
+    @objc func sendClicked() { enter("native") }
+
+    /// The Send button's frame on screen, in the Accessibility API's coordinates (top-left origin, main screen).
+    func sendButtonFrame() -> [String: Double] {
+        let r = window.convertToScreen(sendButton.convert(sendButton.bounds, to: nil))
+        let h = NSScreen.screens.first?.frame.height ?? 0
+        return ["x": r.minX, "y": h - r.maxY, "w": r.width, "h": r.height]
+    }
+
     func applicationWillTerminate(_ n: Notification) {
         chrome?.terminate()
     }
@@ -74,7 +85,7 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         label.textColor = .secondaryLabelColor
         label.frame = NSRect(x: 12, y: 390, width: 300, height: 16)
         content.addSubview(label)
-        let scroll = NSScrollView(frame: NSRect(x: 12, y: 310, width: 536, height: 76))
+        let scroll = NSScrollView(frame: NSRect(x: 12, y: 310, width: 456, height: 76))
         scroll.borderType = .bezelBorder
         native = ChatTextView(frame: scroll.contentView.bounds)
         native.font = .systemFont(ofSize: 14)
@@ -86,6 +97,11 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         native.onSend = { [weak self] t in self?.log("native", t) }
         scroll.documentView = native
         content.addSubview(scroll)
+        // A Send button, as chat apps have: sending with the mouse, not Return.
+        sendButton = NSButton(title: "Send", target: self, action: #selector(sendClicked))
+        sendButton.bezelStyle = .rounded
+        sendButton.frame = NSRect(x: 476, y: 330, width: 72, height: 32)
+        content.addSubview(sendButton)
 
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(self, name: "sent")
@@ -260,6 +276,7 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
                     let text = url?.queryItems?.first(where: { $0.name == "text" })?.value ?? ""
                     self.type(f, text) { reply("ok") }
                 case "/enter": self.enter(f); reply("ok")
+                case "/send-button": reply(self.sendButtonFrame())
                 case "/move":
                     // to=bottom: the window's bottom on its screen's bottom (above the Dock); to=top: under the menu bar.
                     if let scr = self.window.screen ?? NSScreen.main {
