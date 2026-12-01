@@ -8,8 +8,8 @@ import { Demo } from "./Demo";
 import "./styles.css";
 
 const GITHUB = "https://github.com/inmargin/inmargin";
-/** The signed, notarized build: the latest GitHub release's .dmg. */
-const DOWNLOAD = `${GITHUB}/releases/latest`;
+/** The signed, notarized build: the latest GitHub release's .dmg (also published under this fixed name). */
+const DOWNLOAD = `${GITHUB}/releases/latest/download/InMargin.dmg`;
 /** The web app: history, mistakes, connecting agents. */
 const APP = "https://app.inmargin.dev";
 

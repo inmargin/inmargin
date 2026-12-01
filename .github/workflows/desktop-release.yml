@@ -80,7 +80,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
-          gh release create "v$VERSION" "apps/desktop/target/release/dist/InMargin-$VERSION.dmg" \
+          # Also as InMargin.dmg: a fixed name, so releases/latest/download/InMargin.dmg is always the newest.
+          cp "apps/desktop/target/release/dist/InMargin-$VERSION.dmg" apps/desktop/target/release/dist/InMargin.dmg
+          gh release create "v$VERSION" "apps/desktop/target/release/dist/InMargin-$VERSION.dmg" apps/desktop/target/release/dist/InMargin.dmg \
             --title "InMargin $VERSION" --generate-notes --target "$GITHUB_SHA"
 
       - uses: actions/upload-artifact@v4
