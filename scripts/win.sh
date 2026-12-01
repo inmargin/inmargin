@@ -37,7 +37,7 @@ ps() {
 # Starts a command on the console user's desktop (hidden PowerShell around it).
 task() {
   ps "
-\$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -WindowStyle Hidden -Command \"$1\"'
+\$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command \"$1\"'
 \$p = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
 \$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
 Register-ScheduledTask -TaskName '$2' -TaskPath '\\inmargin\\' -Action \$a -Principal \$p -Settings \$s -Force | Out-Null
@@ -86,13 +86,28 @@ cd $DIR\apps\desktop\lab
 & \"\$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe\" /nologo /target:winexe /out:inmargin-lab.exe /r:System.Web.Extensions.dll Lab.cs"
     task "& $DIR\apps\desktop\lab\inmargin-lab.exe" inmargin-lab
     sleep 3; ps "Get-Process inmargin-lab | Select-Object Id,SessionId | Format-Table -AutoSize" ;;
-  open) shift; task "Start-Process $1 $([ $# -gt 1 ] && printf -- "-ArgumentList '%s'" "${*:2}")" "open-$(basename "$1" .exe)" ;;
+  open) shift; task "Start-Process $1 $([ $# -gt 1 ] && printf -- "-ArgumentList '%s'" "${*:2}")" "open-$(n=${1##*\\}; n=${n##*/}; echo "${n%.exe}")" ;;
   tunnel)
     curl -s -m 2 "http://127.0.0.1:$PORT/state" >/dev/null || ssh -fN -o ExitOnForwardFailure=yes -L "$PORT:127.0.0.1:41718" -L "$LABPORT:127.0.0.1:41717" "$WIN"
     echo "▶ tunnel: 127.0.0.1:$PORT (app), 127.0.0.1:$LABPORT (lab)" ;;
   shot)
     out=${2:-/tmp/inmargin-win.png}
-    curl -s -XPOST "http://127.0.0.1:$PORT/screenshot" -d "{\"path\":\"C:\\\\inmargin\\\\shot.png\"}" >/dev/null
+    ps "Remove-Item $DIR\\shot.png -ErrorAction SilentlyContinue" >/dev/null
+    if curl -s -m 2 "http://127.0.0.1:$PORT/state" >/dev/null; then
+      curl -s -XPOST "http://127.0.0.1:$PORT/screenshot" -d "{\"path\":\"C:\\\\inmargin\\\\shot.png\"}" >/dev/null
+    else
+      # No dev app to ask: a DPI-aware capture of its own, on the desktop (a release build has no test door).
+      ps "Set-Content $DIR\\shot.ps1 -Value @'
+Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -Name U -Namespace W
+[W.U]::SetProcessDPIAware() | Out-Null
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+\$b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+\$i = New-Object System.Drawing.Bitmap \$b.Width,\$b.Height
+[System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(\$b.Location, [System.Drawing.Point]::Empty, \$b.Size)
+\$i.Save('$DIR\\shot.png')
+'@" >/dev/null
+      task "& $DIR\\shot.ps1" shot >/dev/null; sleep 5
+    fi
     scp -q "$WIN:C:/inmargin/shot.png" "$out" && echo "$out" ;;
   logs) ps "Get-Content $DIR\\app.log -Tail 80" ;;
   ps) shift; ps "$*" ;;
