@@ -12,7 +12,7 @@
 #   scripts/dev.sh errors                 recent error lines of every service
 #   scripts/dev.sh attach                 attach to the session
 #
-# No service means all of them. Services: auth api worker.
+# No service means all of them. Services: auth api worker mcp.
 # `up` first starts Postgres and Redis (compose.yaml, ports 41720/41721) and applies pending migrations.
 # Env: .env, then ~/.inmargin-secrets/*.env. LLM_PROVIDER=fake scripts/dev.sh restart api worker → offline answers.
 # DEV_HOST (in .env; default localhost) is the address other machines (the Mac) reach this one at; AUTH_URL/API_URL use it.
@@ -24,24 +24,25 @@ LOGS=/tmp/inmargin-dev
 HOST=${DEV_HOST:-$(sed -n 's/^DEV_HOST=//p' "$ROOT/.env" 2>/dev/null)}
 HOST=${HOST:-localhost}
 
-SERVICES=(auth api worker)
+SERVICES=(auth api worker mcp)
 
 command_for() {
   case "$1" in
     auth) echo "bun --watch apps/auth/src/index.ts" ;;
     api) echo "bun --watch apps/api/src/index.ts" ;;
     worker) echo "bun --watch apps/worker/src/index.ts" ;;
+    mcp) echo "bun --watch apps/mcp/src/index.ts" ;;
     *) echo "unknown service: $1 (use: ${SERVICES[*]})" >&2; exit 1 ;;
   esac
 }
 
 port_for() {
   case "$1" in
-    auth) echo 41710 ;; api) echo 41711 ;; *) echo "" ;;
+    auth) echo 41710 ;; api) echo 41711 ;; mcp) echo 41714 ;; *) echo "" ;;
   esac
 }
 
-VARS=(DATABASE_URL AUTH_DATABASE_URL REDIS_URL BETTER_AUTH_SECRET AUTH_URL API_URL WEB_ORIGINS LLM_PROVIDER LLM_BASE_URL LLM_API_KEY LLM_MODEL LLM_REASONING PROMPTS_DIR DEFAULT_NATIVE_LANGUAGE)
+VARS=(DATABASE_URL AUTH_DATABASE_URL REDIS_URL BETTER_AUTH_SECRET AUTH_URL API_URL MCP_URL WEB_ORIGINS LLM_PROVIDER LLM_BASE_URL LLM_API_KEY LLM_MODEL LLM_REASONING PROMPTS_DIR DEFAULT_NATIVE_LANGUAGE)
 # What the caller set (LLM_PROVIDER=fake scripts/dev.sh …) wins over the files.
 declare -A CALLER=()
 for v in "${VARS[@]}"; do [ -n "${!v-}" ] && CALLER[$v]=${!v}; done
@@ -53,6 +54,7 @@ load_env() {
   for f in "$HOME"/.inmargin-secrets/*.env; do [ -e "$f" ] && . "$f"; done
   AUTH_URL=${DEV_AUTH_URL:-http://$HOST:41710}
   API_URL=${DEV_API_URL:-http://$HOST:41711}
+  MCP_URL=${DEV_MCP_URL:-http://$HOST:41714}
   for v in "${!CALLER[@]}"; do printf -v "$v" '%s' "${CALLER[$v]}"; done
   set +a
 }

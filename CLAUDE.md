@@ -37,7 +37,7 @@ Writing coach + language memory. See README.md.
 
 ## Loop
 
-`scripts/dev.sh up|status|logs <svc>|errors`, `bun scripts/smoke.ts`, `bun run typecheck`, `bun run test`,
+`scripts/dev.sh up|status|logs <svc>|errors`, `bun scripts/smoke.ts`, `bun scripts/agents.ts` (MCP), `bun run typecheck`, `bun run test`,
 `cargo test -p inmargin-core` (apps/desktop), `scripts/mac.sh build|lab|e2e`. After changing a route:
 `bun run generate` (openapi.json + SDK).
 

@@ -13,6 +13,8 @@ import { mountMemory } from "./memory";
 const env = (k: string, d?: string) => process.env[k] ?? d ?? (() => { throw new Error(`${k} is not set`); })();
 const AUTH_URL = env("AUTH_URL", "http://localhost:41710");
 const API_URL = env("API_URL", "http://localhost:41711");
+/** Tokens issued for the API, or for the MCP server (apps/mcp), which calls the API with its caller's token. */
+const AUDIENCES = [API_URL, ...(process.env.MCP_URL ? [`${process.env.MCP_URL}/mcp`] : [])];
 const db = connect(env("DATABASE_URL"));
 const queue = new Queue("samples", { connection: new IORedis(env("REDIS_URL", "redis://localhost:41721"), { maxRetriesPerRequest: null }) });
 // Browser clients (a portal) call the API directly with a Bearer token.
@@ -25,7 +27,7 @@ const app = new OpenAPIHono<Env>({
 app.use("*", cors({ origin: ORIGINS, allowHeaders: ["authorization", "content-type"], exposeHeaders: ["www-authenticate"], maxAge: 600 }));
 app.get("/healthz", (c) => c.text("ok"));
 app.get("/v1/openapi.json", (c) => c.json(document(AUTH_URL, API_URL)));
-app.use("/v1/*", async (c, next) => (c.req.path === "/v1/openapi.json" ? next() : authenticate({ authUrl: AUTH_URL, audience: API_URL })(c, next)));
+app.use("/v1/*", async (c, next) => (c.req.path === "/v1/openapi.json" ? next() : authenticate({ authUrl: AUTH_URL, audience: AUDIENCES })(c, next)));
 for (const r of Object.values(routes)) app.on(r.method.toUpperCase(), r.path.replace(/{(\w+)}/g, ":$1"), requireScopes(r["x-scopes"]));
 
 app.openapi(routes.getMe, (c) => {

@@ -28,12 +28,13 @@ apps/desktop      the Mac app (Tauri 2 / Rust): core (a field's issues, edits, c
 apps/auth         identity provider: better-auth, OAuth 2.1 + PKCE, JWKS
 apps/api          Hono + zod-openapi: check, rewrite, samples, issues, patterns, stats
 apps/worker       BullMQ: checks samples sent without issues
+apps/mcp          MCP server (streamable HTTP, OAuth protected resource): check, rewrite and the memory, for agents
 packages/contract zod routes → openapi.json → packages/sdk (generated TypeScript client)
 packages/checker  the language model call, shared by api and worker (any OpenAI-compatible API)
 packages/db       Drizzle schema + migrations
 ```
 
-Next: `apps/mcp` (the memory for agents) and `apps/web` (history and dashboard). Studying is another app, built on
+Next: `apps/web` (history and dashboard). Studying is another app, built on
 the SDK.
 
 ## Develop
@@ -43,6 +44,7 @@ cp .env.example .env && bun install
 scripts/dev.sh up            # Postgres + Redis, migrations, auth/api/worker in tmux; logs in /tmp/inmargin-dev/
 scripts/dev.sh status        # what runs where;  scripts/dev.sh logs api [-f];  scripts/dev.sh errors
 bun scripts/smoke.ts         # the API end to end: OAuth sign-up, check, samples, worker, patterns, isolation
+bun scripts/agents.ts        # the MCP server: its OAuth challenge, a self-registered client, every tool
 LLM_PROVIDER=fake scripts/dev.sh restart api worker   # fixed answers, no model needed
 ```
 
@@ -56,6 +58,13 @@ scripts/mac.sh e2e           # type in each lab field; check what is read, drawn
 
 Once per Mac: `apps/desktop/scripts/dev-build.sh --setup` (the signing certificate), then allow "InMargin Dev" in
 Accessibility and Local Network.
+
+## Agents
+
+Any MCP client reaches InMargin at `${MCP_URL}/mcp` and signs in through OAuth on its own (e.g.
+`claude mcp add --transport http inmargin https://your-host/mcp`). Tools: `check_text`, `rewrite_text`,
+`writing_profile` (totals per language and the most frequent mistakes), `list_patterns`, `list_mistakes`,
+`search_writing`, `get_sample`. A tool shows up only when the token has its scope (`check`, `memory:read`).
 
 ## Make it yours
 
@@ -73,4 +82,4 @@ never the same text twice. Text sent to
 
 ## Status
 
-Early. Writing, checking, hints, fixes and the memory work end to end on a Mac; the study portal and MCP are next.
+Early. Writing, checking, hints, fixes and the memory work end to end on a Mac; agents reach them through MCP; the web history is next.
