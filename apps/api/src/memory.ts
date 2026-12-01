@@ -1,6 +1,6 @@
 // The writing memory: samples (what was sent) and their issues; patterns are the same mistake across samples.
 import type { OpenAPIHono, z } from "@hono/zod-openapi";
-import { patternKey, sentenceAt, words } from "@inmargin/checker";
+import { core, patternKey, sentenceAt, words } from "@inmargin/checker";
 import { routes, type CreateSample, type SampleIssue } from "@inmargin/contract";
 import { sampleIssues, samples, type Db } from "@inmargin/db";
 import { Queue } from "bullmq";
@@ -135,7 +135,7 @@ export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue) {
         const mine = recent.filter((r) => r.i.patternKey === g.key);
         const first = mine[0]!.i;
         return {
-          key: g.key, language: g.language, category: g.category as SampleIssueT["category"], original: first.original, fix: first.fix, count: g.count, revealed: g.revealed,
+          key: g.key, language: g.language, category: g.category as SampleIssueT["category"], ...core({ original: first.original, fix: first.fix, category: g.category }), count: g.count, revealed: g.revealed,
           last_seen: iso(new Date(g.lastSeen)), examples: [...new Set(mine.map((r) => sentenceAt(r.text, r.i.start, r.i.end)))].slice(0, 3),
         };
       }),

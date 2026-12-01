@@ -24,6 +24,10 @@ test("ignores case, drops missing, no-op and overlapping quotes", () => {
 test("pattern keys and sentences", () => {
   expect(patternKey({ original: "Depend  of", fix: "depend on" })).toBe("depend of→depend on");
   expect(patternKey({ original: "I’m agree", fix: "I agree" })).toBe(patternKey({ original: "I'm agree", fix: "I agree" }));
+  // a spelling slip is the word, whatever span was quoted; other kinds keep their context
+  expect(patternKey({ original: "on porpuse", fix: "on purpose", category: "spelling" })).toBe("porpuse→purpose");
+  expect(patternKey({ original: "porpuse", fix: "purpose", category: "spelling" })).toBe("porpuse→purpose");
+  expect(patternKey({ original: "depend of", fix: "depend on", category: "preposition" })).toBe("depend of→depend on");
   const t = "Hi team. It will depend of the deploy. Thanks!";
   const s = t.indexOf("depend of");
   expect(sentenceAt(t, s, s + 9)).toBe("It will depend of the deploy.");

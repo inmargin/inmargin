@@ -60,9 +60,22 @@ export function locate(text: string, found: Found[]): IssueT[] {
 
 /** The pattern a mistake belongs to: the same mistake in any sample has the same key, whatever category a model gave it
  * this time (they label the same "I'm agree" grammar one day, verb tense the next). Quotes as plain ones. */
-export const patternKey = (i: Pick<IssueT, "original" | "fix">) => {
+/** A spelling slip is about the misspelled word, whatever span the model quoted around it: "on porpuse → on purpose"
+ * and "porpuse → purpose" are the same mistake. The words both sides share are dropped. Other kinds keep their span:
+ * in "depend of → depend on" the verb is the point. */
+export function core(i: Pick<IssueT, "original" | "fix"> & { category?: string }): { original: string; fix: string } {
+  if (i.category !== "spelling") return { original: i.original, fix: i.fix };
+  const a = i.original.trim().split(/\s+/), b = i.fix.trim().split(/\s+/);
+  const same = (x?: string, y?: string) => x !== undefined && y !== undefined && plain(x).toLowerCase() === plain(y).toLowerCase();
+  let p = 0; while (p < a.length - 1 && p < b.length - 1 && same(a[p], b[p])) p++;
+  let q = 0; while (q < a.length - p - 1 && q < b.length - p - 1 && same(a[a.length - 1 - q], b[b.length - 1 - q])) q++;
+  return { original: a.slice(p, a.length - q).join(" "), fix: b.slice(p, b.length - q).join(" ") };
+}
+
+export const patternKey = (i: Pick<IssueT, "original" | "fix"> & { category?: string }) => {
   const norm = (s: string) => plain(s).trim().toLowerCase().replace(/\s+/g, " ");
-  return `${norm(i.original)}→${norm(i.fix)}`;
+  const c = core(i);
+  return `${norm(c.original)}→${norm(c.fix)}`;
 };
 
 /** The sentence around [start, end). */

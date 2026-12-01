@@ -8,7 +8,7 @@ import { prompt, render } from "./prompts";
 
 export { LlmError, enabled, MODEL } from "./llm";
 export const FAKE_LABEL = llm.FAKE ? "fake" : llm.MODEL;
-export { locate, patternKey, sentenceAt, words, type IssueT } from "./locate";
+export { core, locate, patternKey, sentenceAt, words, type IssueT } from "./locate";
 export { prompt, render, forgetPrompts } from "./prompts";
 
 export type CheckInput = { text: string; app?: string | null; language?: string | null; native_language?: string | null; hint_language?: string | null };
