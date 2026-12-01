@@ -9,7 +9,8 @@
 #   - cargo install tauri-cli --version "^2" --locked
 # Each release: bump "version" in src-tauri/tauri.conf.json (and Cargo.toml), then run this. A fresh install points at
 # INMARGIN_API_URL / INMARGIN_AUTH_URL (default: the hosted inmargin.dev); people can change them in Settings.
-# APPLE_ID / APPLE_APP_PASSWORD / APPLE_TEAM_ID replace the stored notary profile (CI).
+# APPLE_ID / APPLE_APP_PASSWORD / APPLE_TEAM_ID replace the stored notary profile (CI). With TAURI_SIGNING_PRIVATE_KEY
+# (and _PASSWORD) it also makes the signed update package.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
@@ -56,3 +57,11 @@ notarize "$DMG"
 staple "$DMG"
 spctl -a -t open --context context:primary-signature -v "$DMG"
 echo "✓ $DMG"
+
+# The in-app update: the notarized, stapled app as a .tar.gz, signed with the updater key (TAURI_SIGNING_PRIVATE_KEY
+# and its password; CI has them). The release's latest.json points at it.
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  tar -czf "$OUT/InMargin.app.tar.gz" -C "$(dirname "$APP")" InMargin.app
+  cargo tauri signer sign "$OUT/InMargin.app.tar.gz" >/dev/null
+  echo "✓ $OUT/InMargin.app.tar.gz (+ .sig)"
+fi

@@ -252,6 +252,19 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 }
                 ("POST", "/permission") => { ax::prompt_trust(); ax::request_post(); json(&"ok") }
                 ("POST", "/settings-window") => { crate::show_settings(&app); json(&"ok") }
+                // The in-app update, as the menu does it: check, or install and restart (a release build run with
+                // INMARGIN_DEBUG=1; dev builds don't update).
+                ("POST", "/update/check") => match tauri::async_runtime::block_on(crate::update::check(&app)) {
+                    Ok(_) => json(&crate::update::available()),
+                    Err(e) => err(500, &e.to_string()),
+                },
+                ("POST", "/update/install") => {
+                    let a = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = crate::update::install(a).await { eprintln!("update: {e}"); }
+                    });
+                    json(&"installing")
+                }
                 ("POST", "/welcome") => { crate::show_welcome(&app); json(&"ok") }
                 _ => err(404, "unknown"),
             };

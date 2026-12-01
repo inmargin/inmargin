@@ -6,6 +6,7 @@ mod config;
 mod debug;
 mod engine;
 mod oauth;
+mod update;
 
 use engine::{Card, CardMode, Shared};
 use inmargin_ax as ax;
@@ -29,6 +30,27 @@ const TRAY_PAUSED: &[u8] = include_bytes!("../icons/tray-paused-color.png");
 
 /// The menu's pause item, to say "Resume" while paused.
 static PAUSE_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceLock::new();
+
+/// The menu's update line: "Check for updates", or the newer version to install.
+static UPDATE_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceLock::new();
+
+/// The menu says whether a newer version is there.
+pub fn show_update(_app: &AppHandle, version: Option<&str>) {
+    if let Some(item) = UPDATE_ITEM.get() {
+        let _ = item.set_text(match version {
+            Some(v) => format!("Update to {v} and restart"),
+            None => "Check for updates".to_string(),
+        });
+        let _ = item.set_enabled(true);
+    }
+}
+
+pub fn show_update_progress(_app: &AppHandle, version: &str) {
+    if let Some(item) = UPDATE_ITEM.get() {
+        let _ = item.set_text(format!("Installing {version}…"));
+        let _ = item.set_enabled(false);
+    }
+}
 
 /// The menu's first line: who is signed in (not clickable).
 static ACCOUNT_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceLock::new();
@@ -75,6 +97,8 @@ const SHORTCUTS: [(&str, tauri_plugin_global_shortcut::Code); 5] = {
 
 #[derive(Serialize)]
 pub struct View {
+    version: String,
+    update: Option<String>,
     app: &'static str,
     name: &'static str,
     dev: bool,
@@ -102,6 +126,7 @@ pub fn view(state: &Shared) -> View {
     let memory = c.memory().to_string();
     let s = state.lock().unwrap();
     View {
+        version: env!("CARGO_PKG_VERSION").to_string(), update: update::available(),
         app: config::APP, name: config::NAME, dev: config::DEV, trusted: s.trusted, signed_in: c.refresh_token.is_some() || c.access_token.is_some(),
         email: c.email, paused: c.paused, remember: c.remember, memory, api_url: c.api_url, auth_url: c.auth_url,
         native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded,
@@ -167,6 +192,18 @@ async fn sign_in(app: AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     api::flush().await;
     Ok(())
+}
+
+/// Installs the newer version (and restarts), or says it is up to date.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    update::install(app).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
+    update::check(&app).await.map_err(|e| e.to_string())?;
+    Ok(update::available())
 }
 
 #[tauri::command]
@@ -520,6 +557,7 @@ pub fn run() {
     let state: Shared = Default::default();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, sc, event| {
@@ -566,10 +604,12 @@ pub fn run() {
             let web = MenuItem::with_id(app, "web", "Open the web app", true, None::<&str>)?;
             let open = MenuItem::with_id(app, "open", "Settings…", true, None::<&str>)?;
             let welcome = MenuItem::with_id(app, "welcome", "Welcome tour", true, None::<&str>)?;
+            let upd = MenuItem::with_id(app, "update", "Check for updates", !config::DEV, None::<&str>)?;
+            let _ = UPDATE_ITEM.set(upd.clone());
             let pause = MenuItem::with_id(app, "pause", format!("Pause {}", config::NAME), true, None::<&str>)?;
             let _ = PAUSE_ITEM.set(pause.clone());
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&account, &web, &PredefinedMenuItem::separator(app)?, &open, &welcome, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
+            let menu = Menu::with_items(app, &[&account, &web, &PredefinedMenuItem::separator(app)?, &open, &welcome, &upd, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
             #[allow(deprecated)]
             TrayIconBuilder::with_id("main")
                 .icon(Image::from_bytes(TRAY)?)
@@ -580,6 +620,16 @@ pub fn run() {
                     "open" => show_settings(app),
                     "web" => open_web(app),
                     "welcome" => show_welcome(app),
+                    "update" => {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let result = if update::available().is_some() { update::install(app.clone()).await } else { update::check(&app).await.map(|_| ()) };
+                            if let Err(e) = result {
+                                eprintln!("update: {e}");
+                                show_update(&app, update::available().as_deref());
+                            }
+                        });
+                    }
                     "pause" => {
                         let paused = !config::load().paused;
                         let _ = save(Settings { paused: Some(paused), ..Default::default() });
@@ -611,6 +661,7 @@ pub fn run() {
                 show_settings(&h);
             }
             engine::spawn(h.clone(), state.clone());
+            update::spawn(h.clone());
             if config::DEV || std::env::var("INMARGIN_DEBUG").is_ok() {
                 debug::spawn(h, state.clone());
             }
@@ -618,7 +669,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, sign_in, sign_out, request_permission, card_action, apply_rewrite, badge_click, close_card,
-            card_height, open_portal, card_nav, exclude_app, open_settings, apply_all, version, use_version, page_error, finish_welcome
+            card_height, open_portal, card_nav, exclude_app, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running InMargin");

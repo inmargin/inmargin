@@ -4,7 +4,8 @@ name: Desktop release
 # publishes both as the GitHub release v<version>.
 # A version already released is skipped, so other edits to the file don't rebuild.
 # Secrets: DEVELOPER_ID_P12 (base64) + DEVELOPER_ID_P12_PASSWORD, APPLE_ID + APPLE_APP_PASSWORD + APPLE_TEAM_ID
-# (notarization).
+# (notarization), TAURI_SIGNING_PRIVATE_KEY + _PASSWORD (the in-app updates: their packages and latest.json are
+# signed with it, and the apps check that signature against tauri.conf.json's public key).
 on:
   workflow_dispatch:
   push:
@@ -71,6 +72,8 @@ jobs:
 
       - name: Build, sign, notarize
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -83,7 +86,8 @@ jobs:
         run: |
           # Also as InMargin.dmg: a fixed name, so releases/latest/download/InMargin.dmg is always the newest.
           cp "apps/desktop/target/release/dist/InMargin-$VERSION.dmg" apps/desktop/target/release/dist/InMargin.dmg
-          gh release create "v$VERSION" "apps/desktop/target/release/dist/InMargin-$VERSION.dmg" apps/desktop/target/release/dist/InMargin.dmg \
+          D=apps/desktop/target/release/dist
+          gh release create "v$VERSION" "$D/InMargin-$VERSION.dmg" "$D/InMargin.dmg" "$D/InMargin.app.tar.gz" "$D/InMargin.app.tar.gz.sig" \
             --title "InMargin $VERSION" --generate-notes --target "$GITHUB_SHA"
 
       - uses: actions/upload-artifact@v4
@@ -124,9 +128,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           src=$(ls apps/desktop/target/release/bundle/nsis/*-setup.exe | head -1)
           # Also as InMargin-setup.exe: releases/latest/download/InMargin-setup.exe is always the newest.
           cp "$src" "InMargin-$VERSION-setup.exe"; cp "$src" InMargin-setup.exe
-          gh release upload "v$VERSION" "InMargin-$VERSION-setup.exe" InMargin-setup.exe --clobber
+          # The in-app update runs the same installer: signed with the updater key.
+          cargo tauri signer sign "InMargin-$VERSION-setup.exe" >/dev/null
+          gh release upload "v$VERSION" "InMargin-$VERSION-setup.exe" "InMargin-$VERSION-setup.exe.sig" InMargin-setup.exe --clobber
+
+  # What the apps ask for: the newest version, and where each system's signed package is.
+  manifest:
+    needs: [check, release, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          R="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          gh release download "v$VERSION" -R "$GITHUB_REPOSITORY" -p "*.sig"
+          jq -n --arg v "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg notes "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" \
+            --rawfile mac InMargin.app.tar.gz.sig --rawfile win "InMargin-$VERSION-setup.exe.sig" \
+            --arg macurl "$R/InMargin.app.tar.gz" --arg winurl "$R/InMargin-$VERSION-setup.exe" \
+            '{version: $v, notes: $notes, pub_date: $date, platforms: {
+               "darwin-aarch64": {signature: $mac, url: $macurl},
+               "windows-x86_64": {signature: $win, url: $winurl}}}' > latest.json
+          cat latest.json
+          gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" latest.json --clobber
