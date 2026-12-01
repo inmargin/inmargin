@@ -52,7 +52,7 @@ app.get("/sign-in", (c) => {
       <label>Password <input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
       <button>Sign in</button>
     </form>
-    <p class="muted small" style="margin-top:16px">New to InMargin? <a href="/sign-up?${q}">Create an account</a></p>`, c.req.query("error")));
+    <p class="muted small after">New to InMargin? <a href="/sign-up?${q}">Create an account</a></p>`, c.req.query("error")));
 });
 
 app.post("/sign-in", async (c) => {
@@ -70,7 +70,7 @@ app.get("/sign-up", (c) => {
       <label>Password <input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
       <button>Create account</button>
     </form>
-    <p class="muted small" style="margin-top:16px">Already have an account? <a href="/sign-in?${q}">Sign in</a></p>`, c.req.query("error")));
+    <p class="muted small after">Already have an account? <a href="/sign-in?${q}">Sign in</a></p>`, c.req.query("error")));
 });
 
 app.post("/sign-up", async (c) => {
