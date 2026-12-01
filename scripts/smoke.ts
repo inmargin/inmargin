@@ -51,6 +51,8 @@ const r = await im.check({ text, native_language: "pt-BR", app: "com.tinyspeck.s
 step("check finds issues", r.issues.length >= 2, r.issues.map((i) => `${i.original}→${i.fix} (${i.category})`));
 step("offsets point at the quotes", r.issues.every((i) => text.slice(i.start, i.end) === i.original));
 step("hints don't give the fix away", r.issues.every((i) => !i.hint.toLowerCase().includes(i.fix.toLowerCase())), r.issues.map((i) => i.hint));
+const fb = await im.feedback.create({ text, issue: r.issues[0]!, kind: "wrong", model: r.model, app: "com.tinyspeck.slackmacgap" });
+step("feedback on a suggestion is kept", !!fb.id, fb);
 const rw = await im.rewrite({ text: "can you explain me the informations?", tone: "formal" });
 step("rewrite", rw.text.length > 0, rw.text);
 

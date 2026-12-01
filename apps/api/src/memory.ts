@@ -2,7 +2,7 @@
 import type { OpenAPIHono, z } from "@hono/zod-openapi";
 import { core, patternKey, sentenceAt, words } from "@inmargin/checker";
 import { routes, type CreateSample, type SampleIssue } from "@inmargin/contract";
-import { sampleIssues, samples, type Db } from "@inmargin/db";
+import { feedback, sampleIssues, samples, type Db } from "@inmargin/db";
 import { Queue } from "bullmq";
 import { and, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import type { Env } from "./auth";
@@ -39,6 +39,16 @@ const range = (col: typeof samples.capturedAt | typeof sampleIssues.capturedAt, 
   [from ? gte(col, new Date(from)) : undefined, to ? lt(col, new Date(to)) : undefined];
 
 export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue) {
+  app.openapi(routes.createFeedback, async (c) => {
+    const b = c.req.valid("json");
+    const a = c.get("actor");
+    const [row] = await db.insert(feedback).values({
+      workspaceId: a.workspace, owner: a.subject, client: a.client, kind: b.kind, text: b.text, issue: b.issue, note: b.note ?? null,
+      language: b.language?.toLowerCase().split(/[-_]/)[0] ?? null, app: b.app ?? null, model: b.model ?? null,
+    }).returning();
+    return c.json({ id: row!.id, created_at: row!.createdAt.toISOString() }, 200);
+  });
+
   app.openapi(routes.createSample, async (c) => {
     const b = c.req.valid("json") as z.infer<typeof CreateSample>;
     const a = c.get("actor");

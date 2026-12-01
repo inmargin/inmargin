@@ -125,3 +125,16 @@ export const Stats = z.object({
   by_category: z.array(z.object({ category: Category, count: z.number().int() })),
   by_language: z.array(z.object({ language: z.string().nullable(), samples: z.number().int(), words: z.number().int(), issues: z.number().int() })),
 }).openapi("Stats");
+
+/** The writer says a suggestion is wrong: the signal to find where the checker goes wrong (kept, never shown back). */
+export const CreateFeedback = z.object({
+  text: z.string().min(1).max(10_000).openapi({ description: "The text that was checked" }),
+  issue: Issue.openapi({ description: "The suggestion, as the checker gave it" }),
+  kind: z.enum(["wrong", "unhelpful"]).openapi({ description: "wrong: the text was right, or the fix is wrong; unhelpful: the hint or the explanation doesn't help" }),
+  note: z.string().max(1000).nullish().openapi({ description: "What the writer said, if anything" }),
+  language: Language.nullish(),
+  app: z.string().max(200).nullish(),
+  model: z.string().max(200).nullish().openapi({ description: "The model that made the suggestion (the check's `model`)" }),
+}).openapi("CreateFeedback");
+
+export const Feedback = z.object({ id: z.string().uuid(), created_at: z.string().datetime({ offset: true }) }).openapi("Feedback");

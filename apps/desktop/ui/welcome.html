@@ -1,0 +1,174 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Welcome to InMargin</title>
+<!-- The first run: what InMargin does, sign in, Accessibility (a Mac), the writer's languages, the web app, and how to
+     use it. One step at a time; each step can be left for later, and Settings has all of it again. -->
+<style>
+  :root { color-scheme: light dark; --paper: #fbfbfc; --ink: #1f2a44; --muted: #6b7385; --line: rgba(31,42,68,.12); --rule: rgba(217,58,73,.55);
+    --red: #d93a49; --blue: #3b6fe0; --green: #1f9d6b; --field: #fff;
+    --serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif; --sans: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #16181d; --ink: #e9ecf2; --muted: #9aa2b2; --line: rgba(255,255,255,.14); --rule: rgba(255,107,120,.5);
+    --red: #ff6b78; --blue: #6f95ff; --green: #4cd69b; --field: #20232a; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.5 var(--sans); -webkit-user-select: none; cursor: default;
+    display: grid; grid-template-rows: 1fr auto; }
+  main { padding: 34px 40px 0 40px; }
+  .sheet { border-left: 1.5px solid var(--rule); padding: 2px 0 2px 26px; }
+  .wordmark { font: 600 15px/1 var(--serif); color: var(--muted); margin: 0 0 20px; }
+  h1 { font: 600 25px/1.2 var(--serif); margin: 0 0 12px; letter-spacing: -.01em; text-wrap: balance; }
+  p { margin: 0 0 12px; text-wrap: pretty; } .muted { color: var(--muted); } .small { font-size: 12.5px; }
+  .step { display: none; } .step.on { display: block; }
+  ul.points { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 10px; }
+  ul.points li { padding-left: 16px; position: relative; }
+  ul.points li::before { content: ""; position: absolute; left: 0; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--red)); }
+  ul.points b { font-weight: 600; } ul.points li.blue { --c: var(--blue); } ul.points li.green { --c: var(--green); }
+  .after { margin-top: 14px; }
+  mark { background: none; color: inherit; text-decoration: underline wavy var(--red); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+  .demo { margin: 16px 0 4px; padding: 12px 14px; border-radius: 10px; background: var(--field); box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; }
+  .done { color: var(--green); font-weight: 600; }
+  label.field { display: grid; gap: 5px; margin: 14px 0 0; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+  select { font: 14px var(--sans); color: var(--ink); background: var(--field); border: 0; border-radius: 8px; padding: 8px 10px; box-shadow: inset 0 0 0 1px var(--line); }
+  kbd { font: 500 12px/1 var(--sans); padding: 3px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line); background: var(--field); white-space: nowrap; }
+  table.keys { border-collapse: collapse; margin: 6px 0 0; } table.keys td { padding: 5px 14px 5px 0; vertical-align: top; }
+  footer { display: flex; align-items: center; gap: 10px; padding: 16px 40px 22px; }
+  .dots { display: flex; gap: 6px; margin-right: auto; } .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); } .dots i.on { background: var(--ink); }
+  button { font: 500 13.5px/1 var(--sans); border: 0; border-radius: 8px; padding: 10px 16px; color: var(--ink); background: transparent; box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
+  button.go { background: var(--ink); color: var(--paper); box-shadow: none; }
+  button.link { box-shadow: none; color: var(--muted); padding: 10px 6px; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .err { color: var(--red); font-size: 12.5px; }
+</style></head>
+<body>
+<main><div class="sheet">
+  <p class="wordmark">InMargin</p>
+
+  <section class="step" data-step="hello">
+    <h1>A second reader in the margin of everything you write.</h1>
+    <p>InMargin reads along as you type, in any app. It underlines what could be better and tells you why.</p>
+    <ul class="points">
+      <li><b>Hint first.</b> A nudge before the answer: you learn it when you find it yourself.</li>
+      <li class="blue"><b>Anywhere, any language.</b> Chat, email, documents, the browser.</li>
+      <li class="green"><b>A memory of how you write.</b> What you send shows which mistakes keep coming back.</li>
+    </ul>
+    <div class="demo">It will <mark>depend of</mark> the review.</div>
+  </section>
+
+  <section class="step" data-step="sign">
+    <h1>Sign in to start.</h1>
+    <p>Your account keeps your writing memory, and lets you see it on the web. Sign-in opens in your browser.</p>
+    <p id="sign-state" class="muted small"></p>
+    <p><button class="go" id="sign">Sign in</button></p>
+    <p class="err" id="sign-err"></p>
+  </section>
+
+  <section class="step" data-step="access">
+    <h1>Let InMargin read the field you type in.</h1>
+    <p>macOS asks you to allow it in <b>Privacy &amp; Security → Accessibility</b>. InMargin reads only the text field you
+      are typing in, never password fields, and never in apps you exclude.</p>
+    <p id="access-state" class="muted small"></p>
+    <p><button class="go" id="grant">Open System Settings</button></p>
+  </section>
+
+  <section class="step" data-step="you">
+    <h1>Tell us about your languages.</h1>
+    <p>In your own language, InMargin catches slips. In another one, it also looks for what a learner from your
+      language tends to get wrong.</p>
+    <label class="field">Your first language
+      <select id="native_language">
+        <option value="pt-BR">Português (Brasil)</option><option value="pt-PT">Português (Portugal)</option><option value="es">Español</option>
+        <option value="en">English</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="it">Italiano</option>
+        <option value="nl">Nederlands</option><option value="pl">Polski</option><option value="ru">Русский</option><option value="uk">Українська</option>
+        <option value="tr">Türkçe</option><option value="zh">中文</option><option value="ja">日本語</option><option value="ko">한국어</option>
+        <option value="ar">العربية</option><option value="hi">हिन्दी</option>
+      </select></label>
+    <label class="field">Hints and explanations in
+      <select id="hint_language"><option value="en">English</option><option value="native">My first language</option></select></label>
+  </section>
+
+  <section class="step" data-step="ready">
+    <h1>You're ready.</h1>
+    <p>Write a message anywhere. When something could be better, it gets underlined: point at it for a hint, then
+      <b>Show answer</b>, then <b>Apply fix</b>. The counter at the field's corner lists everything, with smoother versions.</p>
+    <table class="keys" id="keys"></table>
+    <p class="small muted after">Everything you send lands in your writing memory, on the web: the
+      mistakes that come back, by language. Pause it, or stop keeping messages, from <span id="where">the menu bar</span>.</p>
+    <p><button id="web">Open the web app</button></p>
+  </section>
+</div></main>
+
+<footer>
+  <div class="dots" id="dots"></div>
+  <button class="link" id="later">Set up later</button>
+  <button class="go" id="next">Get started</button>
+</footer>
+
+<script src="common.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let s = null;
+  let steps = [];
+  let at = 0;
+
+  async function refresh() {
+    s = await invoke("get_state");
+    $("sign-state").innerHTML = s.signed_in ? `<span class="done">Signed in${s.email ? ` as ${esc(s.email)}` : ""}.</span>` : "";
+    $("sign").hidden = s.signed_in;
+    $("access-state").innerHTML = s.trusted ? `<span class="done">Allowed.</span>` : "Waiting for the switch next to InMargin…";
+    $("grant").hidden = s.trusted;
+    paint();
+  }
+
+  function paint() {
+    // Accessibility is a Mac's permission: Windows has nothing to allow.
+    steps = ["hello", "sign", ...(WIN ? [] : ["access"]), "you", "ready"];
+    at = Math.min(at, steps.length - 1);
+    const name = steps[at];
+    document.querySelectorAll(".step").forEach((e) => e.classList.toggle("on", e.dataset.step === name));
+    $("dots").innerHTML = steps.map((_, i) => `<i class="${i === at ? "on" : ""}"></i>`).join("");
+    const blocked = (name === "sign" && !s?.signed_in) || (name === "access" && !s?.trusted);
+    $("next").textContent = name === "hello" ? "Get started" : name === "ready" ? "Start writing" : blocked ? "Skip for now" : "Continue";
+    $("next").className = blocked ? "" : "go";
+    $("later").hidden = name === "ready";
+  }
+
+  $("next").onclick = async () => {
+    if (steps[at] === "you") await saveLanguages();
+    if (steps[at] === "ready") return invoke("finish_welcome");
+    at++; paint();
+  };
+  $("later").onclick = () => invoke("finish_welcome");
+  $("sign").onclick = async () => {
+    $("sign-err").textContent = "";
+    $("sign").textContent = "Finish in your browser…"; $("sign").disabled = true;
+    try { await invoke("sign_in"); } catch (e) { $("sign-err").textContent = String(e); }
+    $("sign").textContent = "Sign in"; $("sign").disabled = false;
+    await refresh();
+    if (s.signed_in && steps[at] === "sign") { at++; paint(); }
+  };
+  $("grant").onclick = () => invoke("request_permission");
+  $("web").onclick = () => invoke("open_portal");
+
+  async function saveLanguages() {
+    const native = $("native_language").value;
+    await invoke("save_settings", { settings: { native_language: native, hint_language: $("hint_language").value === "native" ? native : "en" } }).catch(() => {});
+  }
+
+  const K = [["⌃⌥I", "Open the issue at the caret"], ["⌃⌥→", "Next issue"], ["⌃⌥↩", "Show the answer, then apply it"], ["⌃⌥⌫", "Ignore it"]];
+  $("keys").innerHTML = K.map(([k, what]) => `<tr><td><kbd>${keys(k)}</kbd></td><td>${what}</td></tr>`).join("");
+  $("where").textContent = WIN ? "its icon in the taskbar's corner" : "the menu bar";
+
+  (async () => {
+    await refresh();
+    // Start from what the person's settings already say.
+    const opt = [...$("native_language").options].find((o) => o.value === s.native_language);
+    if (opt) $("native_language").value = s.native_language;
+    $("hint_language").value = s.hint_language === s.native_language && s.hint_language !== "en" ? "native" : "en";
+    // Accessibility granted in System Settings: move on by itself.
+    setInterval(async () => {
+      const was = s?.trusted;
+      await refresh();
+      if (!was && s.trusted && steps[at] === "access") { at++; paint(); }
+    }, 1000);
+  })();
+</script></body></html>

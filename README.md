@@ -1,17 +1,18 @@
 # InMargin
 
-Open-source writing assistant for the Mac, in any app and any language, with the model you choose. It underlines
+Open-source writing assistant for the Mac and Windows, in any app and any language, with the model you choose. It underlines
 what could be better as you type and gives you a hint first, the answer when you ask. What you send becomes a writing
 memory you can review and search, and that agents and other apps reach through an API, an SDK and MCP.
 
 ## How it works
 
-1. **Capture**: a macOS app (Tauri 2, Rust) reads the focused text field through the Accessibility API and draws
-   underlines in a transparent overlay. It works in Slack, the browser, Mail and native apps.
+1. **Capture**: a desktop app (Tauri 2, Rust) reads the focused text field through the system's accessibility API
+   (macOS Accessibility, Windows UI Automation) and draws underlines in a transparent overlay. It works in Slack, the
+   browser, Mail and native apps.
 2. **Check**: when you pause typing (~1 s), the text goes to `/v1/check` with its language, detected on the device. A
    language model checks it as a fluent writer of that language (in your own language: slips and clarity; in another
    one: also what a learner gets wrong) and returns issues with their offsets, a category, a hint and a fix, plus a smoother version of the whole text; the
-   macOS spell checker adds the typos it let through. Hover
+   system's spell checker adds the typos it let through. Hover
    an underline for the hint; "Show answer", "Apply fix" or "Ignore" from there.
 3. **Remember**: when you send (Enter, and the field empties), the final text, its issues, and what you did with
    them (revealed, accepted, dismissed) go to `/v1/samples`; a sample sent before its check came back is checked by the
@@ -22,9 +23,9 @@ memory you can review and search, and that agents and other apps reach through a
 ## Layout
 
 ```
-apps/desktop      the Mac app (Tauri 2 / Rust): core (a field's issues, edits, checks, sends; no OS), ax (the focused
-                  text field through the Accessibility API), src-tauri (overlay, badge, hint card, settings), lab (the
-                  test target app)
+apps/desktop      the desktop app (Tauri 2 / Rust): core (a field's issues, edits, checks, sends; no OS), ax (the focused
+                  text field: mac.rs through Accessibility, win.rs through UI Automation), src-tauri (overlay, badge,
+                  hint card, settings, welcome), lab (the test target app: Lab.swift on a Mac, Lab.cs on Windows)
 apps/auth         identity provider: better-auth, OAuth 2.1 + PKCE, JWKS
 apps/api          Hono + zod-openapi: check, rewrite, samples, issues, patterns, stats
 apps/worker       BullMQ: checks samples sent without issues
@@ -62,6 +63,19 @@ scripts/mac.sh e2e           # type in each lab field; check what is read, drawn
 Once per Mac: `apps/desktop/scripts/dev-build.sh --setup` (the signing certificate), then allow "InMargin Dev" in
 Accessibility and Local Network.
 
+Windows, through `scripts/win.sh` from a dev box (`WIN=user@host` in `.env`, OpenSSH on the PC, someone signed in at
+its console): the same e2e runs against the Windows lab (an Edit, a RichEdit, the same Chrome page).
+
+```bash
+scripts/win.sh setup         # once: Rust and the Visual Studio C++ build tools
+scripts/win.sh build         # sync and build the dev app; scripts/win.sh run starts it on the PC's desktop
+scripts/win.sh lab           # the Windows lab (Lab.cs, built with the .NET Framework's compiler)
+scripts/win.sh e2e           # the same end-to-end test as the Mac's
+```
+
+The checker's model is chosen with `bun scripts/eval-check.ts` (a fixed set of chat messages: known slips to find,
+correct ones to leave alone).
+
 ## Agents
 
 Any MCP client reaches InMargin at `${MCP_URL}/mcp` and signs in through OAuth on its own (e.g.
@@ -85,8 +99,8 @@ never the same text twice. Text sent to
 
 ## License
 
-Server AGPL-3.0; the Mac app and the SDK MIT. See [LICENSING.md](LICENSING.md).
+Server AGPL-3.0; the desktop app and the SDK MIT. See [LICENSING.md](LICENSING.md).
 
 ## Status
 
-Early. Writing, checking, hints, fixes and the memory work end to end on a Mac; agents reach them through MCP, and the web app shows them.
+Early. Writing, checking, hints, fixes and the memory work end to end on a Mac and on Windows; agents reach them through MCP, and the web app shows them.

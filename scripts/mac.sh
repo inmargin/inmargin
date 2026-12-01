@@ -16,7 +16,7 @@ HOST=${DEV_HOST:-$(sed -n 's/^DEV_HOST=//p' "$ROOT/.env" 2>/dev/null)}
 
 sync() { rsync -az --delete --exclude target --exclude node_modules --exclude gen "$ROOT/apps/desktop/" "$MAC:inmargin/apps/desktop/"; }
 tunnel() {
-  pgrep -f "ssh -fN -L 41718" >/dev/null || ssh -fN -o ExitOnForwardFailure=yes -L 41718:127.0.0.1:41718 -L 41717:127.0.0.1:41717 "$MAC"
+  curl -s -m 2 http://127.0.0.1:41718/state >/dev/null || ssh -fN -o ExitOnForwardFailure=yes -L 41718:127.0.0.1:41718 -L 41717:127.0.0.1:41717 "$MAC"
   echo "▶ tunnel: 127.0.0.1:41718 (app), 127.0.0.1:41717 (lab)"
 }
 

@@ -1,5 +1,14 @@
 // Shared by the pages: Tauri's bridge, words for categories, and a word-level diff for "depend of → depend on".
 const { invoke } = window.__TAURI__.core;
+// Windows has no popover material behind our windows (the Mac draws the card on the system's blur): pages there paint
+// their own surface (html.win in the styles).
+const WIN = /Windows/.test(navigator.userAgent);
+if (WIN) document.documentElement.classList.add("win");
+/** A shortcut as this system writes it: ⌃⌥↩ on a Mac, Ctrl+Alt+Enter on Windows. */
+const keys = (k) => (WIN ? k.replace("⌃⌥", "Ctrl+Alt+").replace("↩", "↵").replace("⌫", "Backspace") : k);
+/** Acts when the button is pressed, not on click: the pages redraw as the app's state changes, and a redraw between
+ * press and release would swallow the click. */
+const press = (el, fn) => { if (el) el.onpointerdown = (e) => { if (e.button === 0) { e.preventDefault(); fn(e); } }; };
 const { listen } = window.__TAURI__.event;
 // A page's errors go to the app (GET /state on a dev build shows them): the pages have no console to read.
 const report = (msg) => invoke("page_error", { page: location.pathname, msg: String(msg).slice(0, 500) }).catch(() => {});

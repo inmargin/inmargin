@@ -3,8 +3,9 @@
 const BASE_URL = process.env.LLM_BASE_URL ?? "https://openrouter.ai/api/v1";
 const API_KEY = process.env.LLM_API_KEY ?? "";
 /** LLM_MODEL: one model, or several comma-separated (on OpenRouter the next ones are fallbacks when the first fails).
- * Default: deepseek-v4.1-flash (≈3.7 s; the subtler mistakes, clean JSON), then gpt-oss-20b (≈2.4 s, cheaper). */
-const MODELS = (process.env.LLM_MODEL || "deepseek/deepseek-v4.1-flash,openai/gpt-oss-20b").split(",").map((m) => m.trim()).filter(Boolean);
+ * Default: gemini-3.6-flash (every case of scripts/eval-check.ts, steady across runs, ≈2 s), then deepseek-v4.1-flash
+ * (≈1.3 s, cheaper, misses more). gemini-3.5-flash-lite is faster (≈0.9 s) but misses mistakes in longer messages. */
+const MODELS = (process.env.LLM_MODEL || "google/gemini-3.6-flash,deepseek/deepseek-v4.1-flash").split(",").map((m) => m.trim()).filter(Boolean);
 export const MODEL = MODELS[0]!;
 const REASONING = process.env.LLM_REASONING || "off";
 /** The model refused to answer without reasoning (learned once). */

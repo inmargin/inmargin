@@ -16,8 +16,14 @@ const umami = (): Plugin => ({
       : [],
 });
 
+// Where the identity provider and the web app are: inmargin.dev's by default, a self-hosted copy's when built with
+// AUTH_URL and WEB_URL.
+const AUTH_URL = process.env.AUTH_URL?.trim() || "https://auth.inmargin.dev";
+const WEB_URL = process.env.WEB_URL?.trim() || "https://app.inmargin.dev";
+
 export default defineConfig({
   plugins: [react(), umami()],
+  define: { __AUTH_URL__: JSON.stringify(AUTH_URL), __WEB_URL__: JSON.stringify(WEB_URL) },
   server: { host: "0.0.0.0", port: Number(process.env.SITE_PORT ?? 41715), strictPort: true },
   preview: { host: "0.0.0.0", port: Number(process.env.SITE_PORT ?? 41715), strictPort: true },
 });

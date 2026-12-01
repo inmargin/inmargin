@@ -17,8 +17,15 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
+// The Mac's menu bar takes a template (black, tinted by the system); Windows' tray shows the icon as it is.
+#[cfg(target_os = "macos")]
 const TRAY: &[u8] = include_bytes!("../icons/tray.png");
+#[cfg(target_os = "macos")]
 const TRAY_PAUSED: &[u8] = include_bytes!("../icons/tray-paused.png");
+#[cfg(not(target_os = "macos"))]
+const TRAY: &[u8] = include_bytes!("../icons/128x128.png");
+#[cfg(not(target_os = "macos"))]
+const TRAY_PAUSED: &[u8] = include_bytes!("../icons/tray-paused-color.png");
 
 /// The menu's pause item, to say "Resume" while paused.
 static PAUSE_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceLock::new();
@@ -170,7 +177,10 @@ fn sign_out() -> Result<(), String> {
 #[tauri::command]
 fn request_permission(app: AppHandle) {
     ax::prompt_trust();
+    #[cfg(target_os = "macos")]
     let _ = app.opener().open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", None::<&str>);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 /// What the writer did on the card: reveal the fix, apply it, or dismiss the issue.
@@ -184,6 +194,22 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
         "reveal" => {
             c.field.reveal(n);
             drop(s);
+            refocus_current(state);
+        }
+        "report" => {
+            // The writer says the suggestion is wrong: it goes, and the server keeps it as a signal.
+            let issue = c.field.issues()[n].clone();
+            let (text, language, app) = (c.field.text().to_string(), c.language.clone(), c.focus.bundle.clone());
+            let model = s.last_check.as_ref().map(|(m, _)| m.clone());
+            let c = s.current.as_mut().ok_or("no field")?;
+            c.field.dismiss(n);
+            s.card = None;
+            drop(s);
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = api::feedback(&text, &issue, "wrong", language.as_deref(), &app, model.as_deref()).await {
+                    eprintln!("feedback: {e}");
+                }
+            });
             refocus_current(state);
         }
         "dismiss" => {
@@ -424,8 +450,12 @@ fn card_height(app: AppHandle, state: State<Shared>, h: f64) {
 
 #[tauri::command]
 fn open_portal(app: AppHandle) {
-    let c = config::load();
-    let _ = app.opener().open_url(format!("{}/v1/patterns", c.api_url), None::<&str>);
+    open_web(&app);
+}
+
+/// The web app, in the browser: what was sent, the mistakes that come back, agents.
+pub fn open_web(app: &AppHandle) {
+    let _ = app.opener().open_url(config::load().web_url(), None::<&str>);
 }
 
 fn floating(app: &AppHandle, label: &str, page: &str, w: f64, h: f64) -> tauri::Result<tauri::WebviewWindow> {
@@ -445,6 +475,32 @@ fn floating(app: &AppHandle, label: &str, page: &str, w: f64, h: f64) -> tauri::
         .accept_first_mouse(true)
         .visible(false)
         .build()
+}
+
+/// The first run's welcome: what InMargin does, sign in, Accessibility, languages, the web app.
+pub fn show_welcome(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("welcome") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let _ = tauri::WebviewWindowBuilder::new(app, "welcome", tauri::WebviewUrl::App("welcome.html".into()))
+        .title(format!("Welcome to {}", config::NAME))
+        .inner_size(560.0, 560.0)
+        .resizable(false)
+        .center()
+        .build();
+}
+
+#[tauri::command]
+fn finish_welcome(app: AppHandle) -> Result<(), String> {
+    let mut c = config::load();
+    c.onboarded = true;
+    config::save(&c).map_err(|e| e.to_string())?;
+    if let Some(w) = app.get_webview_window("welcome") {
+        let _ = w.close();
+    }
+    Ok(())
 }
 
 pub fn show_settings(app: &AppHandle) {
@@ -507,11 +563,13 @@ pub fn run() {
 
             let account = MenuItem::with_id(app, "account", "Not signed in", false, None::<&str>)?;
             let _ = ACCOUNT_ITEM.set(account.clone());
+            let web = MenuItem::with_id(app, "web", "Open the web app", true, None::<&str>)?;
             let open = MenuItem::with_id(app, "open", "Settings…", true, None::<&str>)?;
+            let welcome = MenuItem::with_id(app, "welcome", "Welcome tour", true, None::<&str>)?;
             let pause = MenuItem::with_id(app, "pause", format!("Pause {}", config::NAME), true, None::<&str>)?;
             let _ = PAUSE_ITEM.set(pause.clone());
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&account, &PredefinedMenuItem::separator(app)?, &open, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
+            let menu = Menu::with_items(app, &[&account, &web, &PredefinedMenuItem::separator(app)?, &open, &welcome, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
             #[allow(deprecated)]
             TrayIconBuilder::with_id("main")
                 .icon(Image::from_bytes(TRAY)?)
@@ -520,6 +578,8 @@ pub fn run() {
                 .menu(&menu)
                 .on_menu_event(|app, ev| match ev.id.as_ref() {
                     "open" => show_settings(app),
+                    "web" => open_web(app),
+                    "welcome" => show_welcome(app),
                     "pause" => {
                         let paused = !config::load().paused;
                         let _ = save(Settings { paused: Some(paused), ..Default::default() });
@@ -539,8 +599,15 @@ pub fn run() {
                     }
                 }
             }
-            let c = config::load();
-            if !ax::is_trusted() || c.api_url.is_empty() || c.refresh_token.is_none() {
+            let mut c = config::load();
+            if !c.onboarded && c.refresh_token.is_some() && ax::is_trusted() {
+                // Set up before the welcome existed: nothing to show.
+                c.onboarded = true;
+                let _ = config::save(&c);
+            }
+            if !c.onboarded {
+                show_welcome(&h);
+            } else if !ax::is_trusted() || c.api_url.is_empty() || c.refresh_token.is_none() {
                 show_settings(&h);
             }
             engine::spawn(h.clone(), state.clone());
@@ -551,7 +618,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, sign_in, sign_out, request_permission, card_action, apply_rewrite, badge_click, close_card,
-            card_height, open_portal, card_nav, exclude_app, open_settings, apply_all, version, use_version, page_error
+            card_height, open_portal, card_nav, exclude_app, open_settings, apply_all, version, use_version, page_error, finish_welcome
         ])
         .run(tauri::generate_context!())
         .expect("error while running InMargin");

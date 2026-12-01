@@ -49,6 +49,7 @@
 <h2>Account</h2>
 <div class="group">
   <div class="row"><span class="label" id="signed">Not signed in<span class="sub" id="signed-sub"></span></span><button id="sign">Sign in</button></div>
+  <div class="row" id="web-row" hidden><span class="label">Your writing memory<span class="sub">What you sent, the mistakes that come back, agents.</span></span><button id="web">Open the web app</button></div>
   <details><summary>Server</summary>
     <div class="row"><label for="api_url">API</label><input type="text" id="api_url" placeholder="https://api.example.com" spellcheck="false"></div>
     <div class="row"><label for="auth_url">Sign-in</label><input type="text" id="auth_url" placeholder="https://auth.example.com" spellcheck="false"></div>
@@ -94,6 +95,7 @@
     $("signed-sub").textContent = s.signed_in ? (s.email ?? "") : "Sign in to get hints and keep your writing memory.";
     $("sign").textContent = s.signed_in ? "Sign out" : "Sign in";
     $("sign").className = s.signed_in ? "" : "go";
+    $("web-row").hidden = !s.signed_in;
     if (first) {
       $("api_url").value = s.api_url; $("auth_url").value = s.auth_url;
       $("native_language").value = s.native_language;
@@ -116,6 +118,7 @@
   } }).then(() => refresh()).catch((e) => ($("error").textContent = e));
   for (const id of ["api_url", "auth_url", "native_language", "hint_language", "paused", "memory", "excluded"]) $(id).addEventListener("change", save);
   $("grant").onclick = () => invoke("request_permission");
+  $("web").onclick = () => invoke("open_portal");
   $("sign").onclick = async () => {
     $("error").textContent = "";
     try {

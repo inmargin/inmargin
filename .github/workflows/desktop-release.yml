@@ -1,6 +1,7 @@
 name: Desktop release
-# The Mac app (apps/desktop): a push to main that bumps "version" in src-tauri/tauri.conf.json builds it,
-# signs it (Developer ID), notarizes it and publishes the .dmg as the GitHub release v<version>.
+# The desktop app (apps/desktop): a push to main that bumps "version" in src-tauri/tauri.conf.json builds it for the
+# Mac (signed with Developer ID, notarized, a .dmg) and for Windows (an NSIS installer, not code-signed yet), and
+# publishes both as the GitHub release v<version>.
 # A version already released is skipped, so other edits to the file don't rebuild.
 # Secrets: DEVELOPER_ID_P12 (base64) + DEVELOPER_ID_P12_PASSWORD, APPLE_ID + APPLE_APP_PASSWORD + APPLE_TEAM_ID
 # (notarization).
@@ -97,3 +98,35 @@ jobs:
       - name: Remove the signing keychain
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  # Windows: built after the Mac's release exists, and added to it. Not code-signed yet: SmartScreen asks once.
+  windows:
+    needs: [check, release]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop
+      - name: Tauri CLI
+        shell: bash
+        run: command -v cargo-tauri || cargo install tauri-cli --version "^2" --locked
+      - name: Build the installer
+        shell: bash
+        env:
+          INMARGIN_API_URL: https://api.inmargin.dev
+          INMARGIN_AUTH_URL: https://auth.inmargin.dev
+        run: cd apps/desktop/src-tauri && cargo tauri build --bundles nsis
+      - name: Add it to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          src=$(ls apps/desktop/target/release/bundle/nsis/*-setup.exe | head -1)
+          # Also as InMargin-setup.exe: releases/latest/download/InMargin-setup.exe is always the newest.
+          cp "$src" "InMargin-$VERSION-setup.exe"; cp "$src" InMargin-setup.exe
+          gh release upload "v$VERSION" "InMargin-$VERSION-setup.exe" InMargin-setup.exe --clobber

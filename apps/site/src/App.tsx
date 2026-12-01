@@ -4,14 +4,42 @@ import "@fontsource-variable/instrument-sans";
 import "@fontsource-variable/newsreader";
 import "@fontsource-variable/newsreader/wght-italic.css";
 import "@fontsource/jetbrains-mono/400.css";
+import { useEffect, useState } from "react";
 import { Demo } from "./Demo";
 import "./styles.css";
 
 const GITHUB = "https://github.com/inmargin/inmargin";
 /** The signed, notarized build: the latest GitHub release's .dmg (also published under this fixed name). */
 const DOWNLOAD = `${GITHUB}/releases/latest/download/InMargin.dmg`;
+/** The Windows installer, published next to it. */
+const DOWNLOAD_WIN = `${GITHUB}/releases/latest/download/InMargin-setup.exe`;
+
+/** Windows visitors get the Windows installer first (the server renders the Mac's; the client switches). */
+function useWindows() {
+  const [win, set] = useState(false);
+  useEffect(() => set(/Windows/.test(navigator.userAgent)), []);
+  return win;
+}
+
+function Downloads({ win }: { win: boolean }) {
+  return win
+    ? <><a className="btn primary" href={DOWNLOAD_WIN}>Download for Windows</a><a className="btn" href={DOWNLOAD}>Mac</a></>
+    : <><a className="btn primary" href={DOWNLOAD}>Download for Mac</a><a className="btn" href={DOWNLOAD_WIN}>Windows</a></>;
+}
 /** The web app: history, mistakes, connecting agents. */
-const APP = "https://app.inmargin.dev";
+const APP = __WEB_URL__;
+
+/** Who is signed in, asked of the identity provider once the page is up (the server renders the signed-out page). */
+function useSession() {
+  const [s, set] = useState<{ email?: string } | null>(null);
+  useEffect(() => {
+    fetch(`${__AUTH_URL__}/session`, { credentials: "include" })
+      .then((r) => r.json())
+      .then((j) => j.signed_in && set({ email: j.email }))
+      .catch(() => {});
+  }, []);
+  return s;
+}
 
 function Section({ note, id, children }: { note: string; id?: string; children: React.ReactNode }) {
   return (
@@ -30,6 +58,8 @@ const PATTERNS = [
 ];
 
 export function App() {
+  const session = useSession();
+  const win = useWindows();
   return (
     <div className="paper">
       <a className="skip" href="#main">Skip to content</a>
@@ -41,7 +71,9 @@ export function App() {
           <a href="#yours">Self-host</a>
           <a href={GITHUB}>GitHub</a>
         </nav>
-        <a className="btn small" href={APP}>Sign in</a>
+        {session
+          ? <a className="btn small" href={APP} title={session.email ? `Signed in as ${session.email}` : undefined}>Open the app</a>
+          : <a className="btn small" href={APP}>Sign in</a>}
       </header>
 
       <main id="main">
@@ -49,14 +81,13 @@ export function App() {
           <div className="hero-copy">
             <h1>A second reader in the margin of everything you write.</h1>
             <p className="lede">
-              InMargin reads along as you type in Slack, Mail or any app on your Mac. It underlines what could be better
+              InMargin reads along as you type in Slack, Mail or any app on your Mac or PC. It underlines what could be better
               and tells you why, with a hint before the answer, in any language, with the model you choose.
             </p>
             <div className="ctas">
-              <a className="btn primary" href={DOWNLOAD}>Download for Mac</a>
-              <a className="btn" href={APP}>Open the web app</a>
+              <Downloads win={win} />
             </div>
-            <p className="fine">Free and open source. macOS, Apple silicon. Or <a href={`${GITHUB}#readme`}>run your own server</a>.</p>
+            <p className="fine">Free and open source. macOS (Apple silicon) and Windows 10 and 11. Or <a href={`${GITHUB}#readme`}>run your own server</a>.</p>
           </div>
           <Demo />
         </section>
@@ -78,8 +109,8 @@ export function App() {
         <Section note="Anywhere">
           <h2>Any app, any language, any model.</h2>
           <dl className="facts">
-            <div><dt>Where you already type</dt><dd>It reads the focused text field through macOS Accessibility, so it works in Slack, Mail, Chrome, Notes and native apps. No plugin per app.</dd></div>
-            <div><dt>Whatever language you write</dt><dd>The language is detected on your Mac. In your own language it catches slips; in another one, also what a learner gets wrong, with hints in yours.</dd></div>
+            <div><dt>Where you already type</dt><dd>It reads the focused text field through the system's accessibility (macOS Accessibility, Windows UI Automation), so it works in Slack, Mail, Chrome, Notes and native apps. No plugin per app.</dd></div>
+            <div><dt>Whatever language you write</dt><dd>The language is detected on your computer. In your own language it catches slips; in another one, also what a learner gets wrong, with hints in yours.</dd></div>
             <div><dt>The model you trust</dt><dd>Any OpenAI-compatible API, hosted or local. What it is told lives in plain text files you can rewrite.</dd></div>
           </dl>
         </Section>
@@ -124,10 +155,10 @@ export function App() {
         <section className="close">
           <h2>Write the way you mean it.</h2>
           <div className="ctas">
-            <a className="btn primary" href={DOWNLOAD}>Download for Mac</a>
-            <a className="btn" href={APP}>Sign in</a>
+            <Downloads win={win} />
+            <a className="btn" href={APP}>{session ? "Open the app" : "Sign in"}</a>
           </div>
-          <p className="fine">Install it, sign in from the menu bar, and write anywhere. What you send shows up in the <a href={APP}>web app</a>.</p>
+          <p className="fine">Install it, sign in, and write anywhere. What you send shows up in the <a href={APP}>web app</a>.</p>
         </section>
       </main>
 

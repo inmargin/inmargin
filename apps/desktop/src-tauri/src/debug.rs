@@ -143,6 +143,8 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     let (a, z) = (b["start"].as_u64().unwrap_or(0) as usize, b["end"].as_u64().unwrap_or(1) as usize);
                     match el { Some(el) => json(&el.probe(a, z)), None => err(404, "no field") }
                 }
+                #[cfg(windows)]
+                ("GET", "/dpi") => json(&ax::dpi_info()),
                 ("POST", "/button-at") => json(&ax::button_at(b["x"].as_f64().unwrap_or(0.0), b["y"].as_f64().unwrap_or(0.0))),
                 ("POST", "/roles-at") => json(&ax::roles_at(b["x"].as_f64().unwrap_or(0.0), b["y"].as_f64().unwrap_or(0.0))),
                 ("POST", "/hit") => {
@@ -199,6 +201,41 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     }
                 }
                 ("POST", "/flush") => json(&tauri::async_runtime::block_on(api::flush())),
+                // Windows: the screen (or a logical rect of it) through .NET's CopyFromScreen, from this app's own
+                // desktop session.
+                #[cfg(windows)]
+                ("POST", "/screenshot") => {
+                    let out = b["path"].as_str().map(String::from).unwrap_or_else(|| std::env::temp_dir().join("inmargin-shot.png").display().to_string());
+                    let r = b.get("rect").and_then(|r| r.as_array()).map(|r| r.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect::<Vec<_>>());
+                    let (x, y, w, h) = match r.as_deref() {
+                        Some([x, y, w, h]) => { let p = ax::to_physical(ax::Rect { x: *x, y: *y, w: *w, h: *h }); (p.x, p.y, p.w, p.h) }
+                        _ => (-1.0, -1.0, -1.0, -1.0),
+                    };
+                    // A script file (no quoting through the command line); DPI aware, or Windows hands it a scaled-down
+                    // corner of a high-DPI screen.
+                    let script = format!(
+                        "Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -Name U -Namespace W\n\
+                         [W.U]::SetProcessDPIAware() | Out-Null\n\
+                         Add-Type -AssemblyName System.Windows.Forms,System.Drawing\n\
+                         $b = [System.Windows.Forms.SystemInformation]::VirtualScreen\n\
+                         if ({w} -gt 0) {{ $b = New-Object System.Drawing.Rectangle {x},{y},{w},{h} }}\n\
+                         $i = New-Object System.Drawing.Bitmap $b.Width,$b.Height\n\
+                         $g = [System.Drawing.Graphics]::FromImage($i)\n\
+                         $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)\n\
+                         $i.Save('{out}')\n",
+                        x = x.round(), y = y.round(), w = w.round(), h = h.round(), out = out.replace('\'', "''")
+                    );
+                    let file = std::env::temp_dir().join("inmargin-shot.ps1");
+                    let _ = std::fs::write(&file, script);
+                    use std::os::windows::process::CommandExt;
+                    // No console window: it would flash, and could take the keyboard.
+                    match std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", &file.display().to_string()]).creation_flags(0x0800_0000).status() {
+                        Ok(s) if s.success() => json(&out),
+                        Ok(s) => err(500, &format!("screenshot: {s}")),
+                        Err(e) => err(500, &e.to_string()),
+                    }
+                }
+                #[cfg(not(windows))]
                 ("POST", "/screenshot") => {
                     let out = b["path"].as_str().unwrap_or("/tmp/inmargin-shot.png").to_string();
                     let mut cmd = std::process::Command::new("/usr/sbin/screencapture");
@@ -215,6 +252,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 }
                 ("POST", "/permission") => { ax::prompt_trust(); ax::request_post(); json(&"ok") }
                 ("POST", "/settings-window") => { crate::show_settings(&app); json(&"ok") }
+                ("POST", "/welcome") => { crate::show_welcome(&app); json(&"ok") }
                 _ => err(404, "unknown"),
             };
             let _ = req.respond(res);

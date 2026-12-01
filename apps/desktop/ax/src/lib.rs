@@ -1,4 +1,5 @@
-//! The focused text field of whatever app is in front, read and written through the macOS Accessibility API.
+//! The focused text field of whatever app is in front, read and written through the macOS Accessibility API
+//! (mac.rs) or Windows UI Automation (win.rs).
 //! Everything is a plain value; an app that is busy or doesn't expose its text yields None, never a crash.
 //! Offsets are UTF-16 code units (CFRange), as the API counts them. Coordinates are screen points, origin at the top
 //! left of the main display, y down (the Accessibility API's own).
@@ -40,7 +41,12 @@ mod mac;
 #[cfg(target_os = "macos")]
 pub use mac::*;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+pub use win::*;
+
+#[cfg(not(any(target_os = "macos", windows)))]
 mod other {
     use super::*;
     pub fn is_trusted() -> bool { false }
@@ -84,5 +90,5 @@ mod other {
         pub fn set_text(&self, _text: &str) -> Result<(), String> { Err("not a Mac".into()) }
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub use other::*;

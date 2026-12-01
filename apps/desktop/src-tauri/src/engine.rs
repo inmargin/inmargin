@@ -220,19 +220,28 @@ fn watch_return() {
 /// A field that emptied was sent when Return was pressed, or a button clicked, just before; without either, it was cleared (select all and
 /// delete, cut, a draft thrown away): not something to remember.
 fn was_sent() -> bool {
-    use std::sync::atomic::Ordering;
-    if !RETURN_SEEN.load(Ordering::Relaxed) {
-        return true;
-    }
-    let now = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
-    now.saturating_sub(LAST_RETURN_MS.load(Ordering::Relaxed)) < 1500
+    !RETURN_SEEN.load(std::sync::atomic::Ordering::Relaxed) || return_just_pressed()
 }
 
-/// Whether a sent text belongs in the memory: written in a message box (several lines: not a search, an address bar
-/// or a form field), a few words at least, and not the same text as one sent lately.
+/// Return (or a click on a button) in the last moment.
+fn return_just_pressed() -> bool {
+    use std::sync::atomic::Ordering;
+    let now = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
+    let at = LAST_RETURN_MS.load(Ordering::Relaxed);
+    at > 0 && now.saturating_sub(at) < 1500
+}
+
+/// One-line text fields (the Accessibility roles; Windows' are named the same in ax).
+const TEXT_FIELDS: [&str; 2] = ["AXTextField", "AXComboBox"];
+
+/// Whether a sent text belongs in the memory: written in a message box, a few words at least, and not the same text as
+/// one sent lately. A message box: several lines, or a one-line box that emptied right after Return or a click on a
+/// button (WhatsApp's and many chat apps' composers are one-line fields). A search box or an address bar keeps its text
+/// after Return.
 fn worth_remembering(s: &mut State, sent: &inmargin_core::Sent, role: &str, now: Instant) -> bool {
     use std::hash::{Hash, Hasher};
-    if !was_sent() || role != "AXTextArea" || inmargin_core::text::words(&sent.text) < 3 {
+    let message_box = role == "AXTextArea" || (TEXT_FIELDS.contains(&role) && return_just_pressed());
+    if !was_sent() || !message_box || inmargin_core::text::words(&sent.text) < 3 {
         return false;
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -542,6 +551,11 @@ fn show_card(app: &AppHandle, state: &Shared) {
             place(&w, r);
             let _ = app.emit_to("card", "card", &v);
             reveal(&w);
+            // Windows: above the badge, which may have been shown after it.
+            #[cfg(windows)]
+            if let Ok(h) = w.hwnd() {
+                ax::show_no_activate(h.0 as isize);
+            }
         }
         _ => {
             let _ = w.hide();
@@ -609,7 +623,11 @@ pub fn place(w: &tauri::WebviewWindow, r: Rect) {
             let _: () = msg_send![ns as *mut AnyObject, setFrame: frame, display: true];
         });
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        ax::place_window(h.0 as isize, r);
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = w.set_position(tauri::LogicalPosition::new(r.x, r.y));
         let _ = w.set_size(tauri::LogicalSize::new(r.w, r.h));
@@ -637,7 +655,11 @@ pub fn frame_of(w: &tauri::WebviewWindow) -> Option<Rect> {
         });
         rx.recv_timeout(Duration::from_millis(500)).ok()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        w.hwnd().ok().and_then(|h| ax::window_frame(h.0 as isize))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     None
 }
 
@@ -660,6 +682,10 @@ pub fn non_activating(w: &tauri::WebviewWindow) {
             }
         });
     }
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        ax::no_activate(h.0 as isize);
+    }
 }
 
 /// Shows one of our floating windows without making it key: the keyboard stays with the app being written in.
@@ -676,7 +702,11 @@ pub fn reveal(w: &tauri::WebviewWindow) {
             let _: () = objc2::msg_send![ns, orderFrontRegardless];
         });
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        ax::show_no_activate(h.0 as isize);
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = w.show();
 }
 

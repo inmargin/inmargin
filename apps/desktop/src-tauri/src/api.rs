@@ -61,6 +61,15 @@ pub async fn rewrite(text: &str, tone: &str) -> anyhow::Result<String> {
     Ok(r["text"].as_str().unwrap_or_default().to_string())
 }
 
+/// The writer said a suggestion is wrong: kept by the server to improve the checker.
+pub async fn feedback(text: &str, issue: &Issue, kind: &str, language: Option<&str>, app: &str, model: Option<&str>) -> anyhow::Result<()> {
+    let issue = serde_json::json!({ "start": issue.start, "end": issue.end, "original": issue.original, "fix": issue.fix, "category": issue.category,
+        "severity": issue.severity, "hint": issue.hint, "explanation": issue.explanation });
+    let body = without_nulls(serde_json::json!({ "text": text, "issue": issue, "kind": kind, "language": language, "app": app, "model": model }));
+    let _: serde_json::Value = post("/v1/feedback", &body, Duration::from_secs(15)).await?;
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct Sample {
     id: String,

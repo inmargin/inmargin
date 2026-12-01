@@ -37,9 +37,33 @@ pub struct Config {
     pub target_language: String,
     /// This Mac lets the app see the Return key (seen once): an emptied field then counts as sent only after Return.
     pub sees_return: bool,
+    /// The welcome (first run) was gone through, or set aside.
+    pub onboarded: bool,
 }
 
 impl Config {
+    /// The web app (history, mistakes, agents): INMARGIN_WEB_URL when built with one, else beside the identity
+    /// provider (auth.example.com → app.example.com; a dev server's auth port 41710 → its web port 41712).
+    pub fn web_url(&self) -> String {
+        if let Some(u) = option_env!("INMARGIN_WEB_URL") {
+            return u.to_string();
+        }
+        match url::Url::parse(&self.auth_url) {
+            Ok(mut u) if u.host_str().is_some_and(|h| h.starts_with("auth.")) => {
+                let host = format!("app.{}", &u.host_str().unwrap()[5..]);
+                let _ = u.set_host(Some(&host));
+                u.origin().ascii_serialization()
+            }
+            Ok(mut u) if u.port() == Some(41710) => {
+                let _ = u.set_port(Some(41712));
+                let _ = u.set_scheme("https");
+                u.origin().ascii_serialization()
+            }
+            Ok(u) => u.origin().ascii_serialization(),
+            Err(_) => "https://app.inmargin.dev".into(),
+        }
+    }
+
     pub fn memory(&self) -> &str {
         if !self.remember { "off" } else { self.memory.as_str() }
     }
@@ -60,12 +84,16 @@ impl Default for Config {
                 "com.1password.1password".into(), "com.agilebits.onepassword7".into(), "com.bitwarden.desktop".into(),
                 "com.apple.keychainaccess".into(), "com.apple.Passwords".into(), "com.apple.Terminal".into(),
                 "com.googlecode.iterm2".into(), "dev.warp.Warp-Stable".into(), "com.mitchellh.ghostty".into(),
+                // Windows names apps by their executable.
+                "1password.exe".into(), "bitwarden.exe".into(), "keepass.exe".into(), "keepassxc.exe".into(),
+                "windowsterminal.exe".into(), "cmd.exe".into(), "powershell.exe".into(), "pwsh.exe".into(), "conhost.exe".into(),
             ],
             paused: false,
             remember: true,
             memory: "all".into(),
             target_language: "en".into(),
             sees_return: false,
+            onboarded: false,
         }
     }
 }

@@ -1,7 +1,7 @@
 // Every route of the API. apps/api implements them; nothing else is served under /v1.
 import { createRoute, z } from "@hono/zod-openapi";
 import {
-  Category, CheckRequest, CheckResult, CreateSample, ErrorBody, IssueOccurrence, Me, Page, Pattern, RewriteRequest, RewriteResult, Sample, Stats,
+  Category, CheckRequest, CheckResult, CreateFeedback, CreateSample, Feedback, ErrorBody, IssueOccurrence, Me, Page, Pattern, RewriteRequest, RewriteResult, Sample, Stats,
 } from "./schemas";
 import type { Scope } from "./scopes";
 
@@ -39,6 +39,14 @@ export const rewrite = createRoute({
   ...needs("check"),
   request: body(RewriteRequest),
   responses: { 200: json(RewriteResult, "The rewritten text"), ...errors, ...quota, ...unavailable },
+});
+
+export const createFeedback = createRoute({
+  method: "post", path: "/v1/feedback", operationId: "createFeedback", tags: ["writing"],
+  summary: "Say a suggestion is wrong", description: "Kept as a signal to improve the checker; the client drops the issue.",
+  ...needs("check"),
+  request: body(CreateFeedback),
+  responses: { 200: json(Feedback, "Kept"), ...errors },
 });
 
 export const createSample = createRoute({

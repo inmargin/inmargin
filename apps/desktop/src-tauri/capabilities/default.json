@@ -1,6 +1,6 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "windows": ["settings", "overlay", "card", "badge"],
+  "windows": ["settings", "welcome", "overlay", "card", "badge"],
   "permissions": ["core:default", "opener:default"]
 }

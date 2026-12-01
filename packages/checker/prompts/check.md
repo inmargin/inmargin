@@ -16,6 +16,7 @@ The hint is for learning: point at where to look ("Which preposition goes with '
 rule that gives it away ("'agree' is a verb, so no 'to be'" is an explanation, not a hint).
 
 Quote each mistake exactly as written, with the fewest words that still show it on its own: "depend of", not "of" and
-not "depend of the review" (the same mistake must look the same wherever it happens).
+not "depend of the review" (the same mistake must look the same wherever it happens). The fix is those same words as
+they should read, ready to put in their place: never a description of what to do.
 
 Write hints and explanations in {{hint_language}}, plainly. The rewrite stays in the text's language.

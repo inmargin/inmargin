@@ -13,6 +13,16 @@ const app = new Hono();
 const ORIGINS = (process.env.WEB_ORIGINS ?? "http://localhost:41712").split(",");
 app.use("/api/auth/oauth2/*", cors({ origin: ORIGINS, allowHeaders: ["content-type", "authorization"], maxAge: 600 }));
 
+// The landing page asks whether someone is signed in here (the session cookie: inmargin.dev and auth.inmargin.dev are
+// the same site), to offer "Open the app" instead of "Sign in". Only that: no tokens, the email to greet them.
+const SITE_ORIGINS = (process.env.SITE_ORIGINS ?? "http://localhost:41715").split(",");
+app.use("/session", cors({ origin: SITE_ORIGINS, credentials: true, maxAge: 600 }));
+app.get("/session", async (c) => {
+  const s = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null);
+  c.header("cache-control", "no-store");
+  return c.json(s?.user ? { signed_in: true, email: s.user.email, name: s.user.name } : { signed_in: false });
+});
+
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 app.get("/.well-known/openid-configuration", (c) => oauthProviderOpenIdConfigMetadata(auth)(c.req.raw));
 app.get("/.well-known/oauth-authorization-server", (c) => oauthProviderAuthServerMetadata(auth)(c.req.raw));

@@ -1,5 +1,5 @@
 // The memory database. Workspaces and users live in the identity provider: here they are only ids (text, as issued).
-import { index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 /** A text that was sent (a message, an email), as it was sent. The client picks the id, so a retry is the same sample. */
 export const samples = pgTable("samples", {
@@ -41,3 +41,19 @@ export const sampleIssues = pgTable("sample_issues", {
   index("sample_issues_workspace_pattern").on(t.workspaceId, t.patternKey),
   index("sample_issues_workspace_language").on(t.workspaceId, t.language),
 ]);
+
+/** A suggestion the writer said was wrong (or didn't help): what was checked, what was said, by which model. */
+export const feedback = pgTable("feedback", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: text("workspace_id").notNull(),
+  owner: text("owner").notNull(),
+  client: text("client"),
+  kind: text("kind").$type<"wrong" | "unhelpful">().notNull(),
+  text: text("text").notNull(),
+  issue: jsonb("issue").notNull(),
+  note: text("note"),
+  language: text("language"),
+  app: text("app"),
+  model: text("model"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("feedback_created").on(t.createdAt.desc())]);

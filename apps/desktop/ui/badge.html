@@ -30,7 +30,7 @@
   const count = (n, w) => `<text x="${w / 2}" y="9.6" text-anchor="middle" dominant-baseline="middle" fill="#fff"
       font-family="ui-rounded, -apple-system, system-ui" font-size="11" font-weight="650">${n}</text>`;
   let settle;
-  b.onclick = () => invoke("badge_click");
+  press(b, () => invoke("badge_click"));
   listen("paint", ({ payload: p }) => {
     // Only suggestions (nothing wrong, could read better): an amber check mark; a click still shows them.
     const soft = p.open && p.soft;

@@ -1,4 +1,4 @@
-// End to end on a real Mac: the dev app (inmargin Dev, its test door on :41718) watches the lab app (:41717) while
+// End to end on a real Mac or Windows PC: the dev app (inmargin Dev, its test door on :41718) watches the lab app (:41717) while
 // keys are typed into each kind of text field. Checks what the app sees and draws, the hint card, applying a fix in
 // the field, and that a sent message lands in the memory with what was done to each issue.
 //   bun scripts/e2e.ts [native|textarea|editable…]
@@ -6,17 +6,19 @@
 // Accessibility, and both ports reachable here — scripts/mac.sh tunnel does that. No keyboard events are sent: the lab
 // types into its own fields, so a test never types into another app.
 import { createClient } from "@inmargin/sdk";
+import { signUp } from "./signup";
 
 // AUTH_URL / API_URL from .env (Bun loads it): the addresses the Mac reaches the backend at.
 const AUTH = process.env.AUTH_URL ?? "http://localhost:41710";
 const API = process.env.API_URL ?? "http://localhost:41711";
 const APPDOOR = process.env.APP_DOOR ?? "http://127.0.0.1:41718";
 const LAB = process.env.LAB_DOOR ?? "http://127.0.0.1:41717";
-const FIELDS = process.argv.slice(2).length ? process.argv.slice(2) : ["native", "textarea", "editable"];
+// The Mac's lab by default; scripts/win.sh e2e points these at the Windows lab (lab/Lab.cs: an Edit, a RichEdit).
+const FIELDS = process.argv.slice(2).length ? process.argv.slice(2) : (process.env.LAB_FIELDS ?? "native textarea editable").split(" ");
 const SHOTS = process.env.SHOTS;
-const LAB_APP = "dev.inmargin.lab";
+const LAB_APP = process.env.LAB_APP ?? "dev.inmargin.lab";
 // chrome-textarea / chrome-editable: the same fields in a real Chromium (a Chrome of its own the lab opens).
-const CHROME = "com.google.Chrome";
+const CHROME = process.env.CHROME_APP ?? "com.google.Chrome";
 const appOf = (field: string) => (field.startsWith("chrome-") ? CHROME : LAB_APP);
 let chromePid = 0;   // a folder on the Mac to screenshot into, when Screen Recording is allowed
 
@@ -38,38 +40,16 @@ const until = async <T>(what: () => Promise<T>, ok: (v: T) => boolean, ms = 1500
   return v;
 };
 
-// A user of its own, signed in through the same OAuth flow the app uses (see scripts/smoke.ts).
-async function signUp(): Promise<{ access_token: string; refresh_token?: string; expires_in?: number }> {
-  const REDIRECT = "http://127.0.0.1:41719/callback";
-  const jar = new Map<string, string>();
-  const go = async (url: string, init: RequestInit = {}) => {
-    const res = await fetch(url, { ...init, redirect: "manual", headers: { ...init.headers, cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") } });
-    for (const c of res.headers.getSetCookie()) { const [kv] = c.split(";"); const i = kv!.indexOf("="); jar.set(kv!.slice(0, i), kv!.slice(i + 1)); }
-    return res;
-  };
-  const b64 = (b: ArrayBuffer | Uint8Array) => Buffer.from(b as ArrayBuffer).toString("base64url");
-  const verifier = b64(crypto.getRandomValues(new Uint8Array(32)));
-  const challenge = b64(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  const q = new URLSearchParams({ response_type: "code", client_id: "inmargin-desktop", redirect_uri: REDIRECT, state: "e",
-    scope: "openid profile email offline_access check memory:read memory:write", code_challenge: challenge, code_challenge_method: "S256", resource: API });
-  let loc = (await go(`${AUTH}/api/auth/oauth2/authorize?${q}`)).headers.get("location") ?? "";
-  const form = (o: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o) });
-  let res = await go(new URL(loc, AUTH).href.replace("/sign-in", "/sign-up"), form({ email: `e2e+${Date.now()}@inmargin.dev`, password: "e2e-password-1", name: "E2E" }));
-  loc = res.headers.get("location") ?? "";
-  while (loc && !loc.startsWith(REDIRECT)) { res = await go(new URL(loc, AUTH).href); loc = res.headers.get("location") ?? ""; }
-  const code = new URL(loc).searchParams.get("code")!;
-  const tok = await fetch(`${AUTH}/api/auth/oauth2/token`, form({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: "inmargin-desktop", code_verifier: verifier, resource: API }));
-  return tok.json() as any;
-}
-
 const st0 = await door("/state");
 if (!step("the app is allowed in Accessibility", st0.trusted, st0.idle_reason)) process.exit(1);
 await lab("/move?to=top");
 if (FIELDS.some((f) => f.startsWith("chrome-"))) {
   chromePid = await lab("/chrome/open");
-  await Bun.sleep(4000);   // Chrome starting, the page loading
+  // Chrome starting, the page loading and reporting (a first start can take a while).
+  await until(() => lab("/send-button?f=chrome"), (r) => r.w > 0, 30000);
+  await Bun.sleep(1000);
 }
-const tokens = await signUp();
+const tokens = await signUp(AUTH, API);
 await door("/session", { ...tokens, api_url: API, auth_url: AUTH });
 await door("/settings", { paused: false, remember: true });
 const im = createClient({ baseUrl: API, token: tokens.access_token });
@@ -109,9 +89,9 @@ for (const field of FIELDS) {
   step("follows the lab's field, reads what is typed", same(s?.current?.text, TEXT), s?.current ? `${s.current.role}: ${s.current.text}` : s?.idle_reason);
   const typed: string = s.current?.text ?? TEXT;
 
-  // Chromium's <textarea> says where nothing is (no ranges, no caret, no runs): no underlines there, the badge and the
+  // Chromium's <textarea> on a Mac says where nothing is (no ranges, no caret, no runs): no underlines there, the badge and the
   // panel only.
-  const placeless = field === "chrome-textarea";
+  const placeless = field === "chrome-textarea" && process.env.TARGET !== "windows";
   s = await until(() => door("/state"), (s) => s.current?.status === "checked" && (placeless || s.paint.marks.length === s.current.issues.length), 20000);
   const issues: any[] = s.current?.issues ?? [];
   if (!step("checks after the pause", s.current?.status === "checked" && issues.length >= 2, issues.map((i) => `${i.original}→${i.fix}`))) {
@@ -172,6 +152,14 @@ for (const field of FIELDS) {
   s = await until(() => door("/state"), (s) => s.current?.text === fixed, 4000);
   step("…and the app follows it", s.current?.text === fixed && s.current.issues[agree].action === "accepted", s.current?.issues.map((i: any) => `${i.original}:${i.action}`));
   if (SHOTS) await door("/screenshot", { path: `${SHOTS}/${field}-2-applied.png`, rect: [frame.x - 10, frame.y - 30, frame.w + 20, frame.h + 200] });
+
+  // "Wrong?": the writer says a suggestion is wrong; it goes from the field, and the server keeps it as a signal.
+  const other = s.current?.issues.findIndex((i: any, n: number) => n !== agree && n !== dep && i.action === "none") ?? -1;
+  if (other >= 0) {
+    const r = await door("/action", { n: other, action: "report" });
+    s = await until(() => door("/state"), (s) => s.current?.issues[other]?.action === "dismissed", 3000);
+    step("Wrong? drops the suggestion (and reports it)", r === "ok" && s.current?.issues[other]?.action === "dismissed", r);
+  }
 
   // Enter sends: the lab empties the field, the app sees it, the sample goes to the memory.
   const before = (await im.samples.list()).items.length;
@@ -249,7 +237,7 @@ if (FIELDS.includes("native")) {
 // ── Sending with the mouse: a click on a button right before the field empties counts like Return. The test can't
 // click (no events into the system stream), so it checks what can go wrong: the hit test sees the lab's Send button as a
 // button, and the text field next to it as not one.
-for (const where of ["native", "web", ...(chromePid ? ["chrome"] : [])]) {
+for (const where of ["native", ...(process.env.TARGET === "windows" ? [] : ["web"]), ...(chromePid ? ["chrome"] : [])]) {
   if (where === "chrome") await door("/front", { pid: chromePid }); else await focusLab();
   const b = await until(() => lab(`/send-button?f=${where}`), (r) => r.w > 0, 5000);
   const on = await door("/button-at", { x: b.x + b.w / 2, y: b.y + b.h / 2 });

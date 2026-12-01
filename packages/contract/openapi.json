@@ -208,6 +208,89 @@
           "text"
         ]
       },
+      "Feedback": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "created_at"
+        ]
+      },
+      "CreateFeedback": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000,
+            "description": "The text that was checked"
+          },
+          "issue": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Issue"
+              },
+              {
+                "description": "The suggestion, as the checker gave it"
+              }
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "wrong",
+              "unhelpful"
+            ],
+            "description": "wrong: the text was right, or the fix is wrong; unhelpful: the hint or the explanation doesn't help"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000,
+            "description": "What the writer said, if anything"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 2,
+            "maxLength": 16,
+            "example": "pt-BR"
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "description": "The model that made the suggestion (the check's `model`)"
+          }
+        },
+        "required": [
+          "text",
+          "issue",
+          "kind"
+        ]
+      },
       "Sample": {
         "type": "object",
         "properties": {
@@ -706,6 +789,68 @@
           },
           "503": {
             "description": "No language model is configured, or it failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/feedback": {
+      "post": {
+        "operationId": "createFeedback",
+        "tags": [
+          "writing"
+        ],
+        "summary": "Say a suggestion is wrong",
+        "description": "Kept as a signal to improve the checker; the client drops the issue.",
+        "security": [
+          {
+            "oauth2": [
+              "check"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "check"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFeedback"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Feedback"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
             "content": {
               "application/json": {
                 "schema": {

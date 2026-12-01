@@ -24,6 +24,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say a suggestion is wrong
+         * @description Kept as a signal to improve the checker; the client drops the issue.
+         */
+        post: operations["createFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/samples": {
         parameters: {
             query?: never;
@@ -228,6 +248,29 @@ export interface components {
              */
             hint_language?: string | null;
         };
+        Feedback: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        CreateFeedback: {
+            /** @description The text that was checked */
+            text: string;
+            issue: components["schemas"]["Issue"] & unknown;
+            /**
+             * @description wrong: the text was right, or the fix is wrong; unhelpful: the hint or the explanation doesn't help
+             * @enum {string}
+             */
+            kind: "wrong" | "unhelpful";
+            /** @description What the writer said, if anything */
+            note?: string | null;
+            /** @example pt-BR */
+            language?: string | null;
+            app?: string | null;
+            /** @description The model that made the suggestion (the check's `model`) */
+            model?: string | null;
+        };
         Sample: {
             /** Format: uuid */
             id: string;
@@ -410,6 +453,48 @@ export interface operations {
             };
             /** @description No language model is configured, or it failed */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFeedback"];
+            };
+        };
+        responses: {
+            /** @description Kept */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

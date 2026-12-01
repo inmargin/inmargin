@@ -100,8 +100,19 @@ pub async fn sign_in(open: impl Fn(&str)) -> anyhow::Result<()> {
             }
             let q: std::collections::HashMap<_, _> = u.query_pairs().into_owned().collect();
             let ok = q.get("state") == Some(&want) && q.contains_key("code");
-            let page = if ok { "Signed in. You can close this tab." } else { "Sign-in failed. Try again from InMargin." };
-            let html = format!("<!doctype html><meta charset=utf-8><title>InMargin</title><body style=\"font:16px system-ui;display:grid;place-items:center;height:90vh\">{page}</body>");
+            let web = crate::config::load().web_url();
+            let page = if ok {
+                format!("<h1>You're signed in</h1><p>InMargin now reads along wherever you write. What you send builds your writing memory.</p>\
+                         <p><a class=go href=\"{web}\">Open the web app</a></p><p class=muted>Or close this tab and go back to writing.</p>")
+            } else {
+                "<h1>Sign-in didn't finish</h1><p>Try again from InMargin's menu.</p>".to_string()
+            };
+            let html = format!("<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><meta name=color-scheme content=\"light dark\"><title>InMargin</title>\
+                <style>:root{{--paper:#fbfbfc;--ink:#1f2a44;--muted:#6b7385;--rule:rgba(217,58,73,.55)}}@media(prefers-color-scheme:dark){{:root{{--paper:#16181d;--ink:#e9ecf2;--muted:#9aa2b2;--rule:rgba(255,107,120,.5)}}}}\
+                body{{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--paper);color:var(--ink);font:15px/1.5 -apple-system,system-ui,'Segoe UI',sans-serif}}\
+                main{{max-width:380px;border-left:1.5px solid var(--rule);padding:4px 0 4px 28px}}h1{{font:600 26px/1.2 ui-serif,'New York',Georgia,serif;margin:0 0 14px}}\
+                .w{{font:600 17px ui-serif,'New York',Georgia,serif;color:var(--muted);margin:0 0 22px}}a.go{{display:inline-block;background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:500}}.muted{{color:var(--muted);font-size:13px}}</style>\
+                <main><p class=w>InMargin</p>{page}</main>");
             let _ = req.respond(tiny_http::Response::from_string(html).with_header("content-type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap()));
             anyhow::ensure!(ok, "{}", q.get("error_description").or(q.get("error")).cloned().unwrap_or("no code".into()));
             return Ok(q["code"].clone());

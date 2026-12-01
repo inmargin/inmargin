@@ -8,6 +8,10 @@ type Schemas = components["schemas"];
 export const operationsOf = (call: Call) => ({
   /** Find mistakes in a text. Nothing is stored. Each issue has a hint that does not give the answer, and the fix. */
   check: (body: Schemas["CheckRequest"]) => call<Schemas["CheckResult"]>("POST", `/v1/check`, "json", undefined, body),
+  feedback: {
+    /** Say a suggestion is wrong. Kept as a signal to improve the checker; the client drops the issue. */
+    create: (body: Schemas["CreateFeedback"]) => call<Schemas["Feedback"]>("POST", `/v1/feedback`, "json", undefined, body),
+  },
   issues: {
     /** Mistakes made, newest first */
     list: (query?: NonNullable<operations["listIssues"]["parameters"]["query"]>) => call<operations["listIssues"]["responses"][200]["content"]["application/json"]>("GET", `/v1/issues`, "json", query),

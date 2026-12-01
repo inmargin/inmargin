@@ -1,6 +1,6 @@
 # InMargin
 
-> Open-source writing assistant for the Mac. It reads the text field you are typing in (Slack, Mail, the browser, any app) through the Accessibility API, underlines what could be better, and gives a hint before the answer. Any language, any OpenAI-compatible model, prompts in plain text files. What you send becomes a writing memory (samples, mistakes, recurring patterns, per language) that agents read through an MCP server and apps through an API and a TypeScript SDK. Self-hostable (server AGPL-3.0, app and packages MIT).
+> Open-source writing assistant for the Mac and Windows. It reads the text field you are typing in (Slack, Mail, the browser, any app) through the system's accessibility API (macOS Accessibility, Windows UI Automation), underlines what could be better, and gives a hint before the answer. Any language, any OpenAI-compatible model, prompts in plain text files. What you send becomes a writing memory (samples, mistakes, recurring patterns, per language) that agents read through an MCP server and apps through an API and a TypeScript SDK. Self-hostable (server AGPL-3.0, app and packages MIT).
 
 ## Use it from an agent
 
@@ -13,4 +13,4 @@
 
 ## Run it
 
-- [Source and docs](https://github.com/inmargin/inmargin#readme): the Mac app (Tauri, Rust), the server (Bun, Postgres, Redis).
+- [Source and docs](https://github.com/inmargin/inmargin#readme): the desktop app (Tauri, Rust; macOS and Windows), the server (Bun, Postgres, Redis).

@@ -20,11 +20,17 @@ Writing coach + language memory. See README.md.
   frames, actions. The lab app (`apps/desktop/lab`) is the reference target; `scripts/e2e.ts` drives both. Tests never
   send keyboard events into the system stream: what has the keyboard can differ from what Accessibility calls
   frontmost, so they could land in another app. The lab types into its own fields.
+- **Windows** (`ax/src/win.rs`, UI Automation): coordinates are logical pixels (physical ÷ the monitor's scale, its
+  origin kept), so the app sizes things as on a Mac; `to_physical` places our windows. Every thread touching
+  coordinates is per-monitor DPI aware (`aware()`). Offsets: providers move by their own "characters", so a position is
+  found by moving and checking the text before it. A classic Edit without a TextPattern (WinForms) is measured with
+  EM_POSFROMCHAR. Roles are mapped to the Mac's names (`AXTextArea`, `AXButton`…). Our windows are WS_EX_NOACTIVATE.
+  Test host: `scripts/win.sh` (programs reach the desktop through a scheduled task; screenshots must be DPI aware).
 - **Where words are, per app** (`ax/src/mac.rs` `rect`): native fields answer `AXBoundsForRange`. Chromium/Electron
   (Slack, Chrome) answer it with the whole window: words are placed by measuring the text (CoreText) inside the
   `AXStaticText` runs' real frames. Chromium's `<textarea>` tells nothing at all: no underlines there, the badge and the
   panel still work. e2e fields: `native textarea editable chrome-editable chrome-textarea` (the lab opens its own Chrome).
-- **Sent = emptied right after Return or a click on a button** (a key and mouse watcher; `ax::button_at` hit-tests the click); clearing a field is not sending. Until a Mac has shown a
+- **Sent = emptied right after Return or a click on a button** (a message box: multi-line, or a one-line field that empties right after Return, as WhatsApp's) (a key and mouse watcher; `ax::button_at` hit-tests the click); clearing a field is not sending. Until a Mac has shown a
   Return press once (`sees_return`), an emptied field counts as sent.
 - **Our floating windows never take the keyboard**: shown with `orderFrontRegardless` and placed with `setFrame` on the
   NSWindow (`engine::reveal`, `engine::place`). Tauri's `show()` makes them key, and its logical positions go wrong
@@ -38,7 +44,8 @@ Writing coach + language memory. See README.md.
 ## Loop
 
 `scripts/dev.sh up|status|logs <svc>|errors`, `bun scripts/smoke.ts`, `bun scripts/agents.ts` (MCP), `bun run typecheck`, `bun run test`,
-`cargo test -p inmargin-core` (apps/desktop), `scripts/mac.sh build|lab|e2e`. After changing a route:
+`cargo test -p inmargin-core` (apps/desktop), `scripts/mac.sh build|lab|e2e`, `scripts/win.sh build|run|lab|e2e`,
+`bun scripts/eval-check.ts` (the model). After changing a route:
 `bun run generate` (openapi.json + SDK).
 
 Machine-specific notes (hosts, paths, deploy) live in `CLAUDE.local.md`, which is gitignored.
