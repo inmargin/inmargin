@@ -7,7 +7,11 @@ import "@fontsource/jetbrains-mono/400.css";
 import { Demo } from "./Demo";
 import "./styles.css";
 
-const GITHUB = "https://github.com/klosowsk/inmargin";
+const GITHUB = "https://github.com/inmargin/inmargin";
+/** The signed, notarized build: the latest GitHub release's .dmg. */
+const DOWNLOAD = `${GITHUB}/releases/latest`;
+/** The web app: history, mistakes, connecting agents. */
+const APP = "https://app.inmargin.dev";
 
 function Section({ note, id, children }: { note: string; id?: string; children: React.ReactNode }) {
   return (
@@ -37,6 +41,7 @@ export function App() {
           <a href="#yours">Self-host</a>
           <a href={GITHUB}>GitHub</a>
         </nav>
+        <a className="btn small" href={APP}>Sign in</a>
       </header>
 
       <main id="main">
@@ -48,10 +53,10 @@ export function App() {
               and tells you why, with a hint before the answer, in any language, with the model you choose.
             </p>
             <div className="ctas">
-              <a className="btn primary" href={`${GITHUB}#develop`}>Get it on GitHub</a>
-              <a className="btn" href={`${GITHUB}#readme`}>Read how it works</a>
+              <a className="btn primary" href={DOWNLOAD}>Download for Mac</a>
+              <a className="btn" href={APP}>Open the web app</a>
             </div>
-            <p className="fine">Open source. Self-hosted. For macOS. Early: you build it from source for now.</p>
+            <p className="fine">Free and open source. macOS, Apple silicon. Or <a href={`${GITHUB}#readme`}>run your own server</a>.</p>
           </div>
           <Demo />
         </section>
@@ -118,7 +123,11 @@ export function App() {
 
         <section className="close">
           <h2>Write the way you mean it.</h2>
-          <a className="btn primary" href={GITHUB}>InMargin on GitHub</a>
+          <div className="ctas">
+            <a className="btn primary" href={DOWNLOAD}>Download for Mac</a>
+            <a className="btn" href={APP}>Sign in</a>
+          </div>
+          <p className="fine">Install it, sign in from the menu bar, and write anywhere. What you send shows up in the <a href={APP}>web app</a>.</p>
         </section>
       </main>
 

@@ -23,6 +23,27 @@ const TRAY_PAUSED: &[u8] = include_bytes!("../icons/tray-paused.png");
 /// The menu's pause item, to say "Resume" while paused.
 static PAUSE_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceLock::new();
 
+/// The menu's first line: who is signed in (not clickable).
+static ACCOUNT_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceLock::new();
+
+/// Who is signed in, on the menu's first line; set only when it changes.
+pub fn show_account(c: &config::Config) {
+    static SHOWN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let signed_in = c.refresh_token.is_some() || c.access_token.is_some();
+    let text = match (signed_in, c.email.as_deref()) {
+        (false, _) => "Not signed in".to_string(),
+        (true, Some(e)) => format!("Signed in as {e}"),
+        (true, None) => "Signed in".to_string(),
+    };
+    let mut shown = SHOWN.lock().unwrap();
+    if *shown != text {
+        if let Some(item) = ACCOUNT_ITEM.get() {
+            let _ = item.set_text(&text);
+        }
+        *shown = text;
+    }
+}
+
 /// The menu bar says whether InMargin is reading: its icon (a pause sign instead of the margin rule), the tooltip and
 /// the menu item.
 pub fn show_paused(app: &AppHandle, paused: bool) {
@@ -484,11 +505,13 @@ pub fn run() {
             engine::non_activating(&badge);
             engine::non_activating(&card);
 
+            let account = MenuItem::with_id(app, "account", "Not signed in", false, None::<&str>)?;
+            let _ = ACCOUNT_ITEM.set(account.clone());
             let open = MenuItem::with_id(app, "open", "Settings…", true, None::<&str>)?;
             let pause = MenuItem::with_id(app, "pause", format!("Pause {}", config::NAME), true, None::<&str>)?;
             let _ = PAUSE_ITEM.set(pause.clone());
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
+            let menu = Menu::with_items(app, &[&account, &PredefinedMenuItem::separator(app)?, &open, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
             #[allow(deprecated)]
             TrayIconBuilder::with_id("main")
                 .icon(Image::from_bytes(TRAY)?)

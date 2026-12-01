@@ -293,6 +293,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     crate::show_paused(&app, cfg.paused);
                     tray_set = true;
                 }
+                crate::show_account(&cfg);
             }
             let signed_in = cfg.refresh_token.is_some() || cfg.access_token.is_some();
             if signed_in && last_flush.elapsed() > Duration::from_secs(20) && api::pending() > 0 {

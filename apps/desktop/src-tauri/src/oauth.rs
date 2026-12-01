@@ -18,6 +18,7 @@ static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 struct Metadata {
     authorization_endpoint: String,
     token_endpoint: String,
+    userinfo_endpoint: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,7 +118,25 @@ pub async fn sign_in(open: impl Fn(&str)) -> anyhow::Result<()> {
         .send().await?.error_for_status()?.json().await?;
     c = config::load();
     store(&mut c, t);
-    config::save(&c)
+    config::save(&c)?;
+    learn_email().await;
+    Ok(())
+}
+
+/// Who is signed in, for the settings: the id token doesn't carry the email, the userinfo endpoint does. Asked once,
+/// then kept with the tokens.
+async fn learn_email() {
+    let c = config::load();
+    let (Some(t), None) = (c.access_token.clone(), c.email.as_ref()) else { return };
+    let Ok(m) = metadata(&c).await else { return };
+    let Some(url) = m.userinfo_endpoint else { return };
+    let Ok(res) = http().get(&url).bearer_auth(&t).send().await else { return };
+    let Ok(v) = res.json::<serde_json::Value>().await else { return };
+    if let Some(e) = v.get("email").and_then(|e| e.as_str()) {
+        let mut c = config::load();
+        c.email = Some(e.to_string());
+        let _ = config::save(&c);
+    }
 }
 
 /// A valid access token, refreshed when it is about to expire.
@@ -126,6 +145,9 @@ pub async fn token() -> anyhow::Result<String> {
     let now = chrono::Utc::now().timestamp();
     if let (Some(t), Some(exp)) = (&c.access_token, c.expires_at) {
         if exp - 60 > now {
+            if c.email.is_none() {
+                tokio::spawn(learn_email());
+            }
             return Ok(t.clone());
         }
     }
