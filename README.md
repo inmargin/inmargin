@@ -30,6 +30,7 @@ apps/api          Hono + zod-openapi: check, rewrite, samples, issues, patterns,
 apps/worker       BullMQ: checks samples sent without issues
 apps/web          the web app (Vite + React): overview, what you wrote with its notes in the margin, recurring
                   mistakes, connecting agents
+apps/site         the landing page (inmargin.dev; Vite + React, prerendered)
 apps/mcp          MCP server (streamable HTTP, OAuth protected resource): check, rewrite and the memory, for agents
 packages/contract zod routes → openapi.json → packages/sdk (generated TypeScript client)
 packages/checker  the language model call, shared by api and worker (any OpenAI-compatible API)

@@ -1,0 +1,16 @@
+# InMargin
+
+> Open-source writing assistant for the Mac. It reads the text field you are typing in (Slack, Mail, the browser, any app) through the Accessibility API, underlines what could be better, and gives a hint before the answer. Any language, any OpenAI-compatible model, prompts in plain text files. What you send becomes a writing memory (samples, mistakes, recurring patterns, per language) that agents read through an MCP server and apps through an API and a TypeScript SDK. Self-hostable (server AGPL-3.0, app and packages MIT).
+
+## Use it from an agent
+
+- MCP server at `<your server>/mcp`: streamable HTTP, OAuth 2.1 protected resource. Tools: check_text, rewrite_text, writing_profile, list_patterns, list_mistakes, search_writing, get_sample.
+
+## Build on it
+
+- OpenAPI spec at `<your api>/v1/openapi.json`: check, rewrite, samples, issues, patterns, stats.
+- TypeScript SDK: `@inmargin/sdk`, a typed method per operation.
+
+## Run it
+
+- [Source and docs](https://github.com/klosowsk/inmargin#readme): the Mac app (Tauri, Rust), the server (Bun, Postgres, Redis).
