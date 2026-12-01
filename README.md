@@ -28,20 +28,22 @@ apps/desktop      the Mac app (Tauri 2 / Rust): core (a field's issues, edits, c
 apps/auth         identity provider: better-auth, OAuth 2.1 + PKCE, JWKS
 apps/api          Hono + zod-openapi: check, rewrite, samples, issues, patterns, stats
 apps/worker       BullMQ: checks samples sent without issues
+apps/web          the web app (Vite + React): overview, what you wrote with its notes in the margin, recurring
+                  mistakes, connecting agents
 apps/mcp          MCP server (streamable HTTP, OAuth protected resource): check, rewrite and the memory, for agents
 packages/contract zod routes → openapi.json → packages/sdk (generated TypeScript client)
 packages/checker  the language model call, shared by api and worker (any OpenAI-compatible API)
 packages/db       Drizzle schema + migrations
 ```
 
-Next: `apps/web` (history and dashboard). Studying is another app, built on
+Studying is another app, built on
 the SDK.
 
 ## Develop
 
 ```bash
 cp .env.example .env && bun install
-scripts/dev.sh up            # Postgres + Redis, migrations, auth/api/worker in tmux; logs in /tmp/inmargin-dev/
+scripts/dev.sh up            # Postgres + Redis, migrations, auth/api/worker/mcp/web in tmux; logs in /tmp/inmargin-dev/
 scripts/dev.sh status        # what runs where;  scripts/dev.sh logs api [-f];  scripts/dev.sh errors
 bun scripts/smoke.ts         # the API end to end: OAuth sign-up, check, samples, worker, patterns, isolation
 bun scripts/agents.ts        # the MCP server: its OAuth challenge, a self-registered client, every tool
@@ -82,4 +84,4 @@ never the same text twice. Text sent to
 
 ## Status
 
-Early. Writing, checking, hints, fixes and the memory work end to end on a Mac; agents reach them through MCP; the web history is next.
+Early. Writing, checking, hints, fixes and the memory work end to end on a Mac; agents reach them through MCP, and the web app shows them.

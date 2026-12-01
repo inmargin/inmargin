@@ -12,7 +12,7 @@
 #   scripts/dev.sh errors                 recent error lines of every service
 #   scripts/dev.sh attach                 attach to the session
 #
-# No service means all of them. Services: auth api worker mcp.
+# No service means all of them. Services: auth api worker mcp web (https, a self-signed certificate in apps/web/.cert).
 # `up` first starts Postgres and Redis (compose.yaml, ports 41720/41721) and applies pending migrations.
 # Env: .env, then ~/.inmargin-secrets/*.env. LLM_PROVIDER=fake scripts/dev.sh restart api worker → offline answers.
 # DEV_HOST (in .env; default localhost) is the address other machines (the Mac) reach this one at; AUTH_URL/API_URL use it.
@@ -24,7 +24,7 @@ LOGS=/tmp/inmargin-dev
 HOST=${DEV_HOST:-$(sed -n 's/^DEV_HOST=//p' "$ROOT/.env" 2>/dev/null)}
 HOST=${HOST:-localhost}
 
-SERVICES=(auth api worker mcp)
+SERVICES=(auth api worker mcp web)
 
 command_for() {
   case "$1" in
@@ -32,13 +32,14 @@ command_for() {
     api) echo "bun --watch apps/api/src/index.ts" ;;
     worker) echo "bun --watch apps/worker/src/index.ts" ;;
     mcp) echo "bun --watch apps/mcp/src/index.ts" ;;
+    web) echo "cd apps/web && bunx vite" ;;
     *) echo "unknown service: $1 (use: ${SERVICES[*]})" >&2; exit 1 ;;
   esac
 }
 
 port_for() {
   case "$1" in
-    auth) echo 41710 ;; api) echo 41711 ;; mcp) echo 41714 ;; *) echo "" ;;
+    auth) echo 41710 ;; api) echo 41711 ;; mcp) echo 41714 ;; web) echo 41712 ;; *) echo "" ;;
   esac
 }
 
@@ -136,7 +137,8 @@ case "$action" in
       p=$(port_for "$s")
       if running "$s"; then state=running; elif has_window "$s"; then state=stopped; else state=—; fi
       listening=""
-      [[ -n "$p" ]] && ss -ltn "sport = :$p" | grep -q LISTEN && listening="http://$HOST:$p"
+      scheme=http; [[ "$s" == web ]] && scheme=https
+      [[ -n "$p" ]] && ss -ltn "sport = :$p" | grep -q LISTEN && listening="$scheme://$HOST:$p"
       [[ -n "$p" && -z "$listening" && "$state" == running ]] && listening="(starting…)"
       printf '%-10s %-9s %-6s %s\n' "$s" "$state" "${p:-—}" "$listening"
     done
