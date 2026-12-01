@@ -41,7 +41,7 @@ jobs:
   release:
     needs: check
     if: needs.check.outputs.publish == 'true'
-    runs-on: macos-15
+    runs-on: macos-14
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
