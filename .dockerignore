@@ -1,0 +1,8 @@
+**/node_modules
+**/dist
+**/.ssr
+.env
+.env.*
+.git
+apps/desktop
+apps/web/.cert
