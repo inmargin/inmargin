@@ -9,6 +9,7 @@ name: Deploy
 #     variable REGISTRY            image registry host[:port]
 #     variable GITOPS_REPO         ssh URL of the GitOps repository
 #     variable GITOPS_PATH         directory of the manifests whose image tag is bumped
+#     variable UMAMI_WEBSITE_ID    analytics for the landing page (empty = none)
 #     secret   GITOPS_DEPLOY_KEY   write deploy key on GITOPS_REPO
 on:
   workflow_dispatch:
@@ -48,9 +49,10 @@ jobs:
       - name: Build
         env:
           REGISTRY: ${{ vars.REGISTRY }}
+          UMAMI_WEBSITE_ID: ${{ vars.UMAMI_WEBSITE_ID }}
         run: |
           set -euo pipefail
-          docker build \
+          docker build --build-arg UMAMI_WEBSITE_ID="$UMAMI_WEBSITE_ID" \
             -t "$REGISTRY/inmargin:$TAG" -t "$REGISTRY/inmargin:latest" .
 
       - name: Push
