@@ -287,5 +287,6 @@ if (FIELDS.includes("native")) {
 const patterns = await im.patterns.list({});
 step("\npatterns build up across fields", patterns.items.some((p) => p.count >= FIELDS.length), patterns.items.map((p) => `${p.key} ×${p.count}`));
 await door("/session/restore", {});   // the person's own sign-in back
+if (chromePid) await lab("/chrome/close");   // it is the person's Chrome app: don't leave ours in its place
 console.log(failures ? `\n${failures} failed` : "\ne2e ok");
 process.exit(failures ? 1 : 0);

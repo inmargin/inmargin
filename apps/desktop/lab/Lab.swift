@@ -58,6 +58,10 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
       </script></body></html>
     """
 
+    func applicationWillTerminate(_ n: Notification) {
+        chrome?.terminate()
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
         window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 560, height: 420), styleMask: [.titled, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
@@ -150,7 +154,9 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         }
     }
 
-    /// Opens (once) a Chrome of its own on the page; its process id, for the tests to bring it to the front.
+    /// Opens (once) a Chrome of its own on the page; its process id, for the tests to bring it to the front. It is the
+    /// same app as the person's Chrome: while it runs, clicking Chrome in the Dock brings this one. The tests close it
+    /// (/chrome/close) when they end.
     func openChrome() -> Int {
         if let c = chrome, c.isRunning { return Int(c.processIdentifier) }
         let p = Process()
@@ -241,6 +247,7 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
                     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
                     conn.send(content: head.data(using: .utf8)! + body, completion: .contentProcessed { _ in conn.cancel() })
                 case "/chrome/open": reply(self.openChrome())
+                case "/chrome/close": self.chrome?.terminate(); self.chrome = nil; reply("ok")
                 case "/chrome/next": reply(self.chromeQueue.isEmpty ? [:] : self.chromeQueue.removeFirst())
                 case "/chrome/report":
                     for k in ["textarea", "editable", "active"] { self.chromeState[k] = item(k) }
