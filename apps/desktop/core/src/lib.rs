@@ -1,0 +1,457 @@
+//! The state of the text field being written in, without any OS: the issues the server found, kept on their words as
+//! the text changes; when a pause in typing calls for a check; and when the text was sent (the field emptied).
+pub mod text;
+
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
+use text::{diff, len16, remap, slice16, words};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    #[default]
+    None,
+    Revealed,
+    Accepted,
+    Dismissed,
+}
+
+/// An issue as the API returns it (CheckResult.issues), plus what the writer did with it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Issue {
+    pub start: usize,
+    pub end: usize,
+    pub original: String,
+    pub fix: String,
+    pub category: String,
+    pub severity: String,
+    pub hint: String,
+    pub explanation: String,
+    #[serde(default)]
+    pub action: Action,
+}
+
+impl Issue {
+    /// Shown in the text: not dismissed, not applied.
+    pub fn open(&self) -> bool {
+        matches!(self.action, Action::None | Action::Revealed)
+    }
+    fn same(&self, o: &Issue) -> bool {
+        self.original.eq_ignore_ascii_case(&o.original) && self.fix == o.fix
+    }
+}
+
+/// A text that was sent, for POST /v1/samples. `issues` is None when the last check was not of this exact text: the
+/// server checks it then.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sent {
+    pub text: String,
+    pub issues: Option<Vec<Issue>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    /// Nothing worth checking (empty, a few characters).
+    Idle,
+    /// Changed since the last check; waiting for a pause.
+    Typing,
+    Checking,
+    /// The issues are of the text as it is.
+    Checked,
+    Failed,
+}
+
+impl Sent {
+    /// Only the sentences that hold a mistake, one per line, the issues moved onto them: what "remember only my
+    /// mistakes" keeps. None when nothing was found (or the text wasn't checked).
+    pub fn only_mistakes(&self) -> Option<Sent> {
+        let issues = self.issues.as_ref().filter(|v| !v.is_empty())?;
+        let u: Vec<u16> = self.text.encode_utf16().collect();
+        // Sentence spans: up to and including . ! ? (followed by a space or the end) or a line break.
+        let mut spans = Vec::new();
+        let mut start = 0;
+        for i in 0..u.len() {
+            let end_mark = matches!(u[i], 0x2e | 0x21 | 0x3f) && (i + 1 == u.len() || u[i + 1] == 0x20 || u[i + 1] == 0x0a);
+            if end_mark || u[i] == 0x0a {
+                spans.push((start, if u[i] == 0x0a { i } else { i + 1 }));
+                start = i + 1;
+            }
+        }
+        if start < u.len() {
+            spans.push((start, u.len()));
+        }
+        let mut text: Vec<u16> = Vec::new();
+        let mut out = Vec::new();
+        for (a, b) in spans {
+            let inside: Vec<&Issue> = issues.iter().filter(|i| i.start >= a && i.end <= b).collect();
+            if inside.is_empty() {
+                continue;
+            }
+            // Trim the sentence's leading spaces; offsets move with it.
+            let lead = u[a..b].iter().take_while(|&&c| c == 0x20).count();
+            if !text.is_empty() {
+                text.push(0x0a);
+            }
+            let base = text.len();
+            text.extend(&u[a + lead..b]);
+            for i in inside {
+                let mut j = i.clone();
+                j.start = base + i.start - a - lead;
+                j.end = base + i.end - a - lead;
+                out.push(j);
+            }
+        }
+        Some(Sent { text: String::from_utf16_lossy(&text), issues: Some(out) })
+    }
+}
+
+pub struct Field {
+    text: String,
+    issues: Vec<Issue>,
+    /// Issues dismissed or applied in this field, so a new check doesn't bring them back.
+    settled: Vec<Issue>,
+    /// The text the issues were found in, while it is still the text.
+    checked: Option<String>,
+    in_flight: Option<String>,
+    last_edit: Instant,
+    failed: bool,
+    pub rewrite: Option<String>,
+    /// A text this app wrote into the field (a version the writer chose): no new rewrite is offered for it.
+    adopted: Option<String>,
+    /// Written in another language than the one being learned: not checked, not remembered.
+    pub foreign: bool,
+    debounce: Duration,
+}
+
+/// The least text worth a check: a couple of words.
+const MIN_WORDS: usize = 2;
+
+impl Field {
+    pub fn new(text: &str, now: Instant, debounce: Duration) -> Field {
+        Field {
+            text: text.to_string(), issues: Vec::new(), settled: Vec::new(), checked: None, in_flight: None,
+            last_edit: now, failed: false, rewrite: None, adopted: None, foreign: false, debounce,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn issues(&self) -> &[Issue] {
+        &self.issues
+    }
+
+    pub fn open_issues(&self) -> impl Iterator<Item = (usize, &Issue)> {
+        self.issues.iter().enumerate().filter(|(_, i)| i.open())
+    }
+
+    pub fn status(&self) -> Status {
+        if self.foreign {
+            Status::Idle
+        } else if self.in_flight.is_some() {
+            Status::Checking
+        } else if self.checked.as_deref() == Some(self.text.as_str()) {
+            Status::Checked
+        } else if self.failed {
+            Status::Failed
+        } else if words(&self.text) < MIN_WORDS {
+            Status::Idle
+        } else {
+            Status::Typing
+        }
+    }
+
+    /// The field's text now. Returns what was sent when the text was sent: the field emptied right after holding text.
+    pub fn update(&mut self, new: &str, now: Instant) -> Option<Sent> {
+        if new == self.text {
+            return None;
+        }
+        if new.trim().is_empty() && words(&self.text) >= MIN_WORDS {
+            let sent = self.sent();
+            *self = Field::new(new, now, self.debounce);
+            return Some(sent);
+        }
+        let e = diff(&self.text, new);
+        self.issues = std::mem::take(&mut self.issues)
+            .into_iter()
+            .filter_map(|mut i| {
+                let (s, en) = remap(e, i.start, i.end)?;
+                i.start = s;
+                i.end = en;
+                Some(i)
+            })
+            .collect();
+        self.text = new.to_string();
+        self.last_edit = now;
+        self.failed = false;
+        if self.checked.as_deref() != Some(new) {
+            self.checked = None;
+            self.rewrite = None;
+        }
+        None
+    }
+
+    /// What was sent, with its issues (accepted ones over their fix) when they are of this text: it was checked as
+    /// it is, or the writer acted on some of them (what they did is worth more than a recheck of the rest). Else
+    /// None: the server checks it.
+    fn sent(&self) -> Sent {
+        let fresh = self.checked.as_deref() == Some(self.text.as_str());
+        let valid: Vec<Issue> = self
+            .issues
+            .iter()
+            .filter(|i| {
+                let want = if i.action == Action::Accepted { &i.fix } else { &i.original };
+                slice16(&self.text, i.start, i.end).as_deref() == Some(want.as_str())
+            })
+            .cloned()
+            .collect();
+        let acted = valid.iter().any(|i| i.action != Action::None);
+        Sent { text: self.text.clone(), issues: (fresh || acted).then_some(valid) }
+    }
+
+    /// The text to check, when a pause in typing calls for one. Marks it in flight.
+    pub fn due(&mut self, now: Instant) -> Option<String> {
+        if self.in_flight.is_some()
+            || self.foreign
+            || self.failed
+            || self.checked.as_deref() == Some(self.text.as_str())
+            || words(&self.text) < MIN_WORDS
+            || now.duration_since(self.last_edit) < self.debounce
+        {
+            return None;
+        }
+        self.in_flight = Some(self.text.clone());
+        self.in_flight.clone()
+    }
+
+    /// A check came back for `of` (the text it was asked about, maybe older than the text now): its issues are moved
+    /// onto the text as it is, keeping what the writer already did with the same mistakes.
+    pub fn checked(&mut self, of: &str, found: Vec<Issue>, rewrite: Option<String>) {
+        self.in_flight = None;
+        let e = diff(of, &self.text);
+        let mut next: Vec<Issue> = Vec::new();
+        for mut i in found {
+            // A model may flag its own fix and suggest the mistake back ("depend on" → "depend of"): an applied fix
+            // stays applied.
+            if self.settled.iter().any(|x| x.action == Action::Accepted && x.fix.eq_ignore_ascii_case(&i.original) && x.original.eq_ignore_ascii_case(&i.fix)) {
+                continue;
+            }
+            let Some((s, en)) = remap(e, i.start, i.end) else { continue };
+            if slice16(&self.text, s, en).as_deref() != Some(i.original.as_str()) {
+                continue;
+            }
+            i.start = s;
+            i.end = en;
+            if self.settled.iter().any(|x| x.same(&i) && x.action == Action::Dismissed) {
+                i.action = Action::Dismissed;
+            } else if let Some(prev) = self.issues.iter().find(|x| x.same(&i) && x.start == i.start) {
+                i.action = prev.action;
+            }
+            next.push(i);
+        }
+        // Applied fixes stay in the record: they are in the text now, as their fix.
+        next.extend(self.issues.iter().filter(|i| i.action == Action::Accepted).cloned());
+        next.sort_by_key(|i| i.start);
+        self.issues = next;
+        if of == self.text {
+            self.checked = Some(of.to_string());
+            self.rewrite = if self.adopted.as_deref() == Some(of) { None } else { rewrite };
+        }
+    }
+
+    /// The writer chose a version of the whole text and it is in the field now.
+    pub fn adopt(&mut self, text: &str, now: Instant) {
+        self.update(text, now);
+        self.adopted = Some(text.to_string());
+    }
+
+    pub fn check_failed(&mut self) {
+        self.in_flight = None;
+        self.failed = true;
+    }
+
+    /// The issue at a UTF-16 offset (the caret), if one is open there.
+    pub fn issue_at(&self, offset: usize) -> Option<usize> {
+        self.open_issues().find(|(_, i)| offset >= i.start && offset <= i.end).map(|(n, _)| n)
+    }
+
+    pub fn reveal(&mut self, n: usize) {
+        if let Some(i) = self.issues.get_mut(n) {
+            if i.action == Action::None {
+                i.action = Action::Revealed;
+            }
+        }
+    }
+
+    pub fn dismiss(&mut self, n: usize) {
+        if let Some(i) = self.issues.get_mut(n) {
+            i.action = Action::Dismissed;
+            self.settled.push(i.clone());
+        }
+    }
+
+    /// Applies an issue's fix to the text here (the caller writes the same into the app): returns the span to
+    /// replace, in the text as it was, and the replacement. The other issues move with it.
+    pub fn accept(&mut self, n: usize) -> Option<(usize, usize, String)> {
+        let i = self.issues.get(n)?.clone();
+        if !i.open() || slice16(&self.text, i.start, i.end).as_deref() != Some(i.original.as_str()) {
+            return None;
+        }
+        let units: Vec<u16> = self.text.encode_utf16().collect();
+        let mut out: Vec<u16> = units[..i.start].to_vec();
+        out.extend(i.fix.encode_utf16());
+        out.extend(&units[i.end..]);
+        let new = String::from_utf16(&out).ok()?;
+        let shift = len16(&i.fix) as isize - (i.end - i.start) as isize;
+        let was_checked = self.checked.as_deref() == Some(self.text.as_str());
+        for (k, x) in self.issues.iter_mut().enumerate() {
+            if k == n {
+                x.action = Action::Accepted;
+                x.end = x.start + len16(&x.fix);
+            } else if x.start >= i.end {
+                x.start = (x.start as isize + shift) as usize;
+                x.end = (x.end as isize + shift) as usize;
+            }
+        }
+        self.settled.push(self.issues[n].clone());
+        self.text = new.clone();
+        // An applied fix doesn't make the text unchecked: the rest of it was checked.
+        if was_checked {
+            self.checked = Some(new);
+        }
+        Some((i.start, i.end, i.fix))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn issue(text: &str, original: &str, fix: &str) -> Issue {
+        let at = text.find(original).unwrap();
+        let start = len16(&text[..at]);
+        Issue {
+            start, end: start + len16(original), original: original.into(), fix: fix.into(), category: "preposition".into(),
+            severity: "error".into(), hint: "h".into(), explanation: "e".into(), action: Action::None,
+        }
+    }
+
+    const D: Duration = Duration::from_millis(1000);
+
+    #[test]
+    fn checks_after_a_pause_only() {
+        let t0 = Instant::now();
+        let mut f = Field::new("", t0, D);
+        f.update("It will", t0);
+        assert_eq!(f.due(t0 + Duration::from_millis(500)), None);
+        f.update("It will depend of", t0 + Duration::from_millis(600));
+        assert_eq!(f.due(t0 + Duration::from_millis(1200)), None);
+        assert_eq!(f.due(t0 + Duration::from_millis(1700)).as_deref(), Some("It will depend of"));
+        assert_eq!(f.status(), Status::Checking);
+        assert_eq!(f.due(t0 + Duration::from_millis(3000)), None, "one at a time");
+    }
+
+    #[test]
+    fn issues_follow_their_words_and_late_results_are_moved() {
+        let t0 = Instant::now();
+        let text = "It will depend of the review";
+        let mut f = Field::new(text, t0, D);
+        f.due(t0 + D).unwrap();
+        // typed more at the start while the check was out
+        f.update("So, it will depend of the review", t0 + D);
+        f.checked(text, vec![issue(text, "depend of", "depend on")], None);
+        let i = &f.issues()[0];
+        assert_eq!(slice16(f.text(), i.start, i.end).as_deref(), Some("depend of"));
+        assert_eq!(f.status(), Status::Typing, "the new text still needs a check");
+        // editing the mistake itself drops it
+        f.update("So, it will depend on the review", t0 + D * 2);
+        assert!(f.issues().is_empty());
+    }
+
+    #[test]
+    fn accept_dismiss_reveal_and_send() {
+        let t0 = Instant::now();
+        let text = "I'm agree, it will depend of the review";
+        let mut f = Field::new(text, t0, D);
+        f.due(t0 + D).unwrap();
+        f.checked(text, vec![issue(text, "I'm agree", "I agree"), issue(text, "depend of", "depend on")], Some("x".into()));
+        f.reveal(1);
+        let (s, e, fix) = f.accept(0).unwrap();
+        assert_eq!((s, e, fix.as_str()), (0, 9, "I agree"));
+        assert_eq!(f.text(), "I agree, it will depend of the review");
+        assert_eq!(f.status(), Status::Checked);
+        // the app's text arrives, the same as predicted: nothing changes
+        assert_eq!(f.update("I agree, it will depend of the review", t0 + D), None);
+        let sent = f.update("", t0 + D * 2).expect("emptied: sent");
+        let issues = sent.issues.expect("checked text");
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].action, Action::Accepted);
+        assert_eq!(slice16(&sent.text, issues[0].start, issues[0].end).as_deref(), Some("I agree"));
+        assert_eq!(issues[1].action, Action::Revealed);
+        assert_eq!(slice16(&sent.text, issues[1].start, issues[1].end).as_deref(), Some("depend of"));
+    }
+
+    #[test]
+    fn dismissed_stays_dismissed_and_unchecked_text_is_sent_without_issues() {
+        let t0 = Instant::now();
+        let text = "it will depend of the review";
+        let mut f = Field::new(text, t0, D);
+        f.due(t0 + D).unwrap();
+        f.checked(text, vec![issue(text, "depend of", "depend on")], None);
+        f.dismiss(0);
+        assert_eq!(f.open_issues().count(), 0);
+        f.update("it will depend of the review today", t0 + D);
+        let t2 = f.due(t0 + D * 3).unwrap();
+        f.checked(&t2, vec![issue(&t2, "depend of", "depend on")], None);
+        assert_eq!(f.open_issues().count(), 0, "a recheck doesn't bring it back");
+        f.update("it will depend of the review today!", t0 + D * 4);
+        let sent = f.update("", t0 + D * 4).unwrap();
+        assert_eq!(sent.issues.map(|v| v.len()), Some(1), "acted on: kept, though the text moved on");
+        // nothing acted on and not checked as sent: the server checks it
+        let mut g = Field::new("", t0, D);
+        g.update("it will depend of the review", t0);
+        assert_eq!(g.update("", t0 + D).unwrap().issues, None);
+        assert_eq!(f.update("", t0 + D * 5), None);
+    }
+
+    #[test]
+    fn no_loops_an_applied_fix_stays_and_a_chosen_version_gets_no_new_rewrite() {
+        let t0 = Instant::now();
+        let text = "it will depend of the review";
+        let mut f = Field::new(text, t0, D);
+        f.due(t0 + D).unwrap();
+        f.checked(text, vec![issue(text, "depend of", "depend on")], None);
+        f.accept(0).unwrap();
+        let fixed = f.text().to_string();
+        f.update(&format!("{fixed}."), t0 + D * 2);
+        let t2 = f.due(t0 + D * 4).unwrap();
+        f.checked(&t2, vec![issue(&t2, "depend on", "depend of")], Some("it depends on the review.".into()));
+        assert_eq!(f.open_issues().count(), 0, "the fix isn't undone");
+        f.adopt("It will depend on the review.", t0 + D * 5);
+        let t3 = f.due(t0 + D * 7).unwrap();
+        f.checked(&t3, vec![], Some("The review will decide.".into()));
+        assert_eq!(f.rewrite, None, "no rewrite of a version the writer chose");
+    }
+
+    #[test]
+    fn only_the_sentences_with_mistakes() {
+        let text = "Hi team. It will depend of the review! All good here.\nI’m agree too";
+        let sent = Sent { text: text.into(), issues: Some(vec![issue(text, "depend of", "depend on"), issue(text, "I’m agree", "I agree")]) };
+        let m = sent.only_mistakes().unwrap();
+        assert_eq!(m.text, "It will depend of the review!\nI’m agree too");
+        for i in m.issues.unwrap() {
+            assert_eq!(slice16(&m.text, i.start, i.end).as_deref(), Some(i.original.as_str()));
+        }
+        assert_eq!(Sent { text: "fine".into(), issues: Some(vec![]) }.only_mistakes(), None);
+        assert_eq!(Sent { text: "unchecked".into(), issues: None }.only_mistakes(), None);
+    }
+
+    #[test]
+    fn one_word_cleared_is_not_a_send() {
+        let t0 = Instant::now();
+        let mut f = Field::new("hello", t0, D);
+        assert_eq!(f.update("", t0), None);
+    }
+}

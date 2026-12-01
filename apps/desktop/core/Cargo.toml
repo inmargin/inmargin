@@ -1,0 +1,10 @@
+[package]
+name = "inmargin-core"
+description = "A text field being written in: its issues, kept in place as the text changes, when to check it, when it was sent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

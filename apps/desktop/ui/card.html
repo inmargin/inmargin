@@ -1,0 +1,139 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; --ink: #1f2a44; --muted: #6b7385; --line: rgba(31,42,68,.12); --red: #d93a49; --blue: #3b6fe0; --green: #1f9d6b; --purple: #8e4ec6; --amber: #e0a100;
+    --wash: rgba(255,255,255,.55); }
+  @media (prefers-color-scheme: dark) { :root { --ink: #eef0f5; --muted: #b7bdc9; --line: rgba(255,255,255,.14); --wash: rgba(255,255,255,.08);
+    --red: #ff6b78; --green: #4cd69b; --blue: #6f95ff; --purple: #b98af0; --amber: #f2c14e; } }
+  html { overflow-y: auto; } /* one scroll, the card's own, only past the tallest it gets */
+  html, body { margin: 0; background: transparent; font: 13px/1.4 -apple-system, system-ui, sans-serif; color: var(--ink); -webkit-user-select: none; cursor: default; }
+  .card { padding: 12px 14px 12px 17px; position: relative; }
+  /* The margin rule: the one thing to remember — red pencil for a mistake, blue for a suggestion. */
+  .card::before { content: ""; position: absolute; left: 7px; top: 12px; bottom: 12px; width: 3px; border-radius: 2px; background: var(--rule, var(--red)); }
+  .correctness { --rule: var(--red); } .words { --rule: var(--blue); } .clarity { --rule: var(--green); } .tone { --rule: var(--purple); }
+  .soft { --rule: var(--amber); }
+  .card.panel::before { display: none; } .card.panel { padding-left: 14px; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .kind { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .note { font: 15px/1.38 ui-serif, "New York", Georgia, serif; margin: 3px 0 10px; text-wrap: pretty; }
+  .answer { font-size: 14px; margin: -2px 0 4px; }
+  del { color: var(--red); text-decoration-thickness: 1.5px; }
+  ins { color: var(--green); text-decoration: none; font-weight: 600; }
+  .why { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; text-wrap: pretty; }
+  .actions { display: flex; gap: 6px; align-items: center; }
+  button { font: 500 12.5px/1 -apple-system, system-ui, sans-serif; border: 0; border-radius: 6px; padding: 6px 11px; color: var(--ink); background: var(--wash);
+    box-shadow: inset 0 0 0 .5px var(--line); }
+  button.go { background: var(--blue); color: #fff; box-shadow: none; }
+  button.quiet { background: none; box-shadow: none; color: var(--muted); padding: 6px 4px; margin-left: auto; }
+  button:hover { filter: brightness(1.06); } button:active { filter: brightness(.92); }
+  button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+  .x { background: none; box-shadow: none; color: var(--muted); font-size: 16px; padding: 0 2px; line-height: 1; }
+  .nav { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .nav button { background: none; box-shadow: none; color: var(--muted); padding: 2px 5px; font-size: 14px; line-height: 1; }
+  .nav button:hover { color: var(--ink); filter: none; }
+  kbd { font: 500 10.5px/1 -apple-system, system-ui; opacity: .7; margin-left: 6px; letter-spacing: .02em; }
+  button.go kbd { opacity: .8; }
+  .foot { display: flex; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: .5px solid var(--line); }
+  .foot button { background: none; box-shadow: none; color: var(--muted); padding: 4px 0; }
+  .foot button:hover { color: var(--ink); filter: none; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0; }
+  .status { color: var(--muted); font-size: 12.5px; margin: 6px 0 2px; }
+  .list { margin: 6px 0 0; }
+  .item { position: relative; padding: 9px 0 9px 12px; border-top: .5px solid var(--line); }
+  .item::before { content: ""; position: absolute; left: 0; top: 11px; bottom: 11px; width: 3px; border-radius: 2px; background: var(--rule, var(--red)); }
+  .groups { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0 2px; font-size: 12px; color: var(--muted); }
+  .groups span { display: inline-flex; align-items: center; gap: 5px; }
+  .groups i { width: 8px; height: 8px; border-radius: 50%; background: var(--rule); }
+  .tabs { display: flex; gap: 2px; margin: 6px 0 8px; padding: 2px; border-radius: 7px; background: var(--wash); box-shadow: inset 0 0 0 .5px var(--line); }
+  .tabs button { flex: 1; background: none; box-shadow: none; padding: 5px 4px; font-size: 12px; color: var(--muted); }
+  .tabs button.on { background: var(--bg-tab, rgba(255,255,255,.9)); color: var(--ink); box-shadow: 0 .5px 1.5px rgba(31,42,68,.18); }
+  @media (prefers-color-scheme: dark) { .tabs button.on { --bg-tab: rgba(255,255,255,.14); } }
+  .version { min-height: 3em; }
+  .actions.all { margin: 8px 0 2px; }
+  .version.loading { color: var(--muted); font-style: italic; }
+  .item .note { font-size: 14px; margin: 1px 0 7px; }
+  .rewrite { margin-top: 10px; padding-top: 10px; border-top: .5px solid var(--line); }
+  .rewrite p { font: 14px/1.42 ui-serif, "New York", Georgia, serif; margin: 4px 0 9px; white-space: pre-wrap; -webkit-user-select: text; }
+</style></head>
+<body><div class="card" id="card"></div>
+<script src="common.js"></script>
+<script>
+  // The hint first; the answer only when asked for. On a hover: one issue. From the badge: the panel, with every
+  // issue and a smoother version of the whole text. Actions go back to the app being written in.
+  const card = document.getElementById("card");
+  const act = (n, action) => invoke("card_action", { n, action }).catch((e) => console.warn(e));
+  const kind = (i) => CATEGORY[i.category] ?? "Suggestion";
+  // Shortcut hints on the buttons, in the card only (the panel lists many).
+  const k = (keys, on) => (on ? `<kbd>${keys}</kbd>` : "");
+  const body = (n, i, keys) => i.action === "revealed"
+    ? `<div class="answer">${diff(i.original, i.fix)}</div><p class="why">${esc(i.explanation)}</p>
+       <div class="actions"><button class="go" data-n="${n}" data-a="accept">Apply fix${k("⌃⌥↩", keys)}</button><button class="quiet" data-n="${n}" data-a="dismiss">Ignore${k("⌃⌥⌫", keys)}</button></div>`
+    : `<div class="actions"><button data-n="${n}" data-a="reveal">Show answer${k("⌃⌥↩", keys)}</button><button class="quiet" data-n="${n}" data-a="dismiss">Ignore${k("⌃⌥⌫", keys)}</button></div>`;
+  function render(v) {
+    if (!v) return;
+    if (v.mode === "issue" && v.issue) {
+      const [n, i] = v.issue;
+      card.className = `card ${group(i.category, i.severity)}`;
+      const [at, of] = v.position;
+      const nav = of > 1 ? `<span class="nav"><button id="prev" aria-label="Previous (⌃⌥←)">‹</button>${at} of ${of}<button id="next" aria-label="Next (⌃⌥→)">›</button></span>` : "";
+      card.innerHTML = `<div class="top"><span class="kind">${kind(i)}</span>${nav}</div><p class="note">${esc(i.hint)}</p>${body(n, i, true)}`;
+      if (of > 1) {
+        document.getElementById("prev").onclick = () => invoke("card_nav", { dir: -1 });
+        document.getElementById("next").onclick = () => invoke("card_nav", { dir: 1 });
+      }
+    } else {
+      card.className = "card panel";
+      const count = v.issues.length;
+      const status = v.status === "checking" ? "Checking…" : v.status === "typing" ? "Checks when you pause typing." : v.status === "failed" ? "Couldn't check this text. Open InMargin's settings to see why." : count ? "" : "Nothing to fix here.";
+      const groups = {};
+      for (const [, i] of v.issues) groups[group(i.category, i.severity)] = (groups[group(i.category, i.severity)] ?? 0) + 1;
+      card.innerHTML = `
+        <div class="top"><h2>${count ? `${count} to look at` : "Reads well"}</h2><button class="x" id="close" aria-label="Close">×</button></div>
+        ${count ? `<div class="groups">${Object.entries(groups).map(([g, n]) => `<span class="${g}"><i></i>${n} ${GROUP_NAME[g]}</span>`).join("")}</div>
+          <div class="actions all"><button class="go" id="all">Fix all ${count}</button></div>` : ""}
+        ${status ? `<p class="status">${status}</p>` : ""}
+        ${count ? `<div class="list">${v.issues.map(([n, i]) => `<div class="item ${group(i.category, i.severity)}"><span class="kind">${kind(i)}</span><p class="note">${esc(i.hint)}</p>${body(n, i, false)}</div>`).join("")}</div>` : ""}
+        ${v.status === "checked" ? `<div class="rewrite"><span class="kind">Versions</span>
+          <div class="tabs" role="tablist">${TONES.map(([t, label]) => `<button role="tab" data-tone="${t}" class="${t === tone ? "on" : ""}">${label}</button>`).join("")}</div>
+          <p class="version" id="version"></p><div class="actions"><button class="go" id="rw">Use this version</button></div></div>` : ""}
+        <div class="foot"><button id="pause">Pause in ${esc(v.app_name || "this app")}</button><button id="settings">Settings</button></div>`;
+      document.getElementById("pause").onclick = () => invoke("exclude_app", { bundle: v.app });
+      document.getElementById("settings").onclick = () => invoke("open_settings");
+      document.getElementById("close").onclick = () => invoke("close_card");
+      const all = document.getElementById("all");
+      if (all) all.onclick = () => invoke("apply_all").catch((e) => console.warn(e));
+      if (document.getElementById("version")) {
+        card.querySelectorAll("[data-tone]").forEach((b) => (b.onclick = () => { tone = b.dataset.tone; render(view); }));
+        showVersion(v);
+        document.getElementById("rw").onclick = () => { const t = versions.get(tone); if (t) invoke("use_version", { text: t }).catch((e) => console.warn(e)); };
+      }
+    }
+    card.querySelectorAll("button[data-a]").forEach((b) => (b.onclick = () => act(Number(b.dataset.n), b.dataset.a)));
+    requestAnimationFrame(() => invoke("card_height", { h: Math.ceil(card.getBoundingClientRect().height) }));
+  }
+  // Versions of the whole text: the fixes alone (here), the natural one (came with the check), and tones (asked for).
+  const TONES = [["fixes", "Fixed"], ["natural", "Natural"], ["formal", "Formal"], ["concise", "Shorter"], ["casual", "Casual"]];
+  let tone = "fixes", view = null, versionsOf = "";
+  const versions = new Map();
+  function justFixes(v) {
+    // The field's text, every open fix applied (last first, so offsets hold).
+    let t = v.text ?? "";
+    for (const [, i] of [...v.issues].sort((a, b) => b[1].start - a[1].start)) {
+      t = t.slice(0, i.start) + i.fix + t.slice(i.end);
+    }
+    return t;
+  }
+  function showVersion(v) {
+    if (versionsOf !== v.text) { versions.clear(); versionsOf = v.text; }
+    if (!versions.has("fixes")) versions.set("fixes", justFixes(v));
+    if (!versions.has("natural")) versions.set("natural", v.rewrite ?? versions.get("fixes"));
+    const el = document.getElementById("version"), use = document.getElementById("rw");
+    const t = versions.get(tone);
+    if (t !== undefined) { el.className = "version"; el.textContent = t; use.disabled = false; return; }
+    el.className = "version loading"; el.textContent = "Writing it…"; use.disabled = true;
+    const asked = tone;
+    invoke("version", { tone: asked }).then((text) => { versions.set(asked, text); if (tone === asked) render(view); })
+      .catch((e) => { el.textContent = `Couldn't write it: ${e}`; });
+  }
+  listen("card", ({ payload }) => { view = payload; render(payload); });
+</script></body></html>

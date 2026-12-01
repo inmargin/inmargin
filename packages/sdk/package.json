@@ -1,0 +1,13 @@
+{
+  "name": "@inmargin/sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "TypeScript client of the inmargin API: check, rewrite, and your writing memory",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "generate": "bun --filter @inmargin/contract openapi && openapi-typescript ../contract/openapi.json -o src/schema.d.ts && bun scripts/client.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": { "openapi-typescript": "7.13.0" }
+}

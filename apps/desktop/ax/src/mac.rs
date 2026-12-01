@@ -1,0 +1,848 @@
+// Plain Core Foundation / Accessibility calls with their status codes. Every element read has a short messaging
+// timeout, so a hung app costs at most that, once.
+use crate::{Focus, Rect};
+use std::collections::HashSet;
+use std::ffi::{c_char, c_void};
+use std::sync::Mutex;
+
+type Ref = *const c_void;
+const UTF8: u32 = 0x0800_0100;
+const AX_POINT: u32 = 1;
+const AX_SIZE: u32 = 2;
+const AX_RECT: u32 = 3;
+const AX_RANGE: u32 = 4;
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct CGPoint { x: f64, y: f64 }
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct CGSize { w: f64, h: f64 }
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct CGRect { origin: CGPoint, size: CGSize }
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct CFRange { location: isize, length: isize }
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: Ref) -> bool;
+    fn AXUIElementCreateSystemWide() -> Ref;
+    fn AXUIElementCreateApplication(pid: i32) -> Ref;
+    fn AXUIElementCopyAttributeValue(element: Ref, attribute: Ref, value: *mut Ref) -> i32;
+    fn AXUIElementCopyParameterizedAttributeValue(element: Ref, attribute: Ref, parameter: Ref, value: *mut Ref) -> i32;
+    fn AXUIElementSetAttributeValue(element: Ref, attribute: Ref, value: Ref) -> i32;
+    fn AXUIElementSetMessagingTimeout(element: Ref, seconds: f32) -> i32;
+    fn AXUIElementGetPid(element: Ref, pid: *mut i32) -> i32;
+    fn AXUIElementCopyAttributeNames(element: Ref, names: *mut Ref) -> i32;
+    fn AXUIElementCopyParameterizedAttributeNames(element: Ref, names: *mut Ref) -> i32;
+    fn AXValueCreate(kind: u32, value: *const c_void) -> Ref;
+    fn AXValueGetTypeID() -> usize;
+    fn AXValueGetType(value: Ref) -> u32;
+    fn AXValueGetValue(value: Ref, kind: u32, out: *mut c_void) -> bool;
+    static kAXTrustedCheckOptionPrompt: Ref;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventCreate(source: Ref) -> Ref;
+    fn CGEventGetLocation(event: Ref) -> CGPoint;
+    fn CGEventCreateKeyboardEvent(source: Ref, key: u16, down: bool) -> Ref;
+    fn CGEventSetFlags(event: Ref, flags: u64);
+    fn CGEventPost(tap: u32, event: Ref);
+    fn CGEventKeyboardSetUnicodeString(event: Ref, len: usize, chars: *const u16);
+    fn CGEventPostToPid(pid: i32, event: Ref);
+    fn CGPreflightPostEventAccess() -> bool;
+    fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGDisplayBounds(display: u32) -> CGRect;
+    fn CGEventSourceButtonState(source: i32, button: u32) -> bool;
+    fn CGEventSourceKeyState(source: i32, key: u16) -> bool;
+    fn CGRequestPostEventAccess() -> bool;
+}
+
+#[link(name = "CoreText", kind = "framework")]
+unsafe extern "C" {
+    fn CTFontCreateWithName(name: Ref, size: f64, matrix: *const c_void) -> Ref;
+    fn CTLineCreateWithAttributedString(s: Ref) -> Ref;
+    fn CTLineGetTypographicBounds(line: Ref, ascent: *mut f64, descent: *mut f64, leading: *mut f64) -> f64;
+    static kCTFontAttributeName: Ref;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFBooleanTrue: Ref;
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    static kCFTypeArrayCallBacks: c_void;
+    static kCFTypeDictionaryValueCallBacks: c_void;
+    fn CFRelease(cf: Ref);
+    fn CFAttributedStringCreate(alloc: Ref, s: Ref, attributes: Ref) -> Ref;
+    fn CFNumberCreate(alloc: Ref, kind: isize, value: *const c_void) -> Ref;
+    fn CFArrayCreate(alloc: Ref, values: *const Ref, count: isize, callbacks: *const c_void) -> Ref;
+    fn CFArrayGetCount(array: Ref) -> isize;
+    fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
+    fn CFRetain(cf: Ref) -> Ref;
+    fn CFHash(cf: Ref) -> usize;
+    fn CFGetTypeID(cf: Ref) -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFDictionaryCreate(alloc: Ref, keys: *const Ref, values: *const Ref, n: isize, kcb: *const c_void, vcb: *const c_void) -> Ref;
+    fn CFStringCreateWithBytes(alloc: Ref, bytes: *const u8, len: isize, encoding: u32, external: u8) -> Ref;
+    fn CFStringGetLength(s: Ref) -> isize;
+    fn CFStringGetMaximumSizeForEncoding(len: isize, encoding: u32) -> isize;
+    fn CFStringGetCString(s: Ref, buf: *mut c_char, size: isize, encoding: u32) -> u8;
+}
+
+/// An owned CF reference.
+struct Cf(Ref);
+
+impl Drop for Cf {
+    fn drop(&mut self) {
+        unsafe { CFRelease(self.0) }
+    }
+}
+
+impl Clone for Cf {
+    fn clone(&self) -> Cf {
+        Cf(unsafe { CFRetain(self.0) })
+    }
+}
+
+impl Cf {
+    fn owned(r: Ref) -> Option<Cf> {
+        (!r.is_null()).then_some(Cf(r))
+    }
+    fn str(s: &str) -> Cf {
+        Cf(unsafe { CFStringCreateWithBytes(std::ptr::null(), s.as_ptr(), s.len() as isize, UTF8, 0) })
+    }
+    fn attr(&self, name: &str) -> Option<Cf> {
+        let name = Cf::str(name);
+        let mut out: Ref = std::ptr::null();
+        let status = unsafe { AXUIElementCopyAttributeValue(self.0, name.0, &mut out) };
+        if status != 0 {
+            if !out.is_null() {
+                unsafe { CFRelease(out) };
+            }
+            return None;
+        }
+        Cf::owned(out)
+    }
+    fn param(&self, name: &str, p: &Cf) -> Option<Cf> {
+        let name = Cf::str(name);
+        let mut out: Ref = std::ptr::null();
+        let status = unsafe { AXUIElementCopyParameterizedAttributeValue(self.0, name.0, p.0, &mut out) };
+        if status != 0 {
+            if !out.is_null() {
+                unsafe { CFRelease(out) };
+            }
+            return None;
+        }
+        Cf::owned(out)
+    }
+    fn set(&self, name: &str, v: Ref) -> bool {
+        let name = Cf::str(name);
+        unsafe { AXUIElementSetAttributeValue(self.0, name.0, v) == 0 }
+    }
+    fn string(&self) -> Option<String> {
+        string(self.0)
+    }
+}
+
+fn string(r: Ref) -> Option<String> {
+    if r.is_null() || unsafe { CFGetTypeID(r) != CFStringGetTypeID() } {
+        return None;
+    }
+    let size = unsafe { CFStringGetMaximumSizeForEncoding(CFStringGetLength(r), UTF8) } + 1;
+    let mut buf = vec![0u8; size.max(1) as usize];
+    if unsafe { CFStringGetCString(r, buf.as_mut_ptr() as *mut c_char, size, UTF8) } == 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    buf.truncate(end);
+    String::from_utf8(buf).ok()
+}
+
+/// The items of a CF array, retained (the array may go first).
+fn items(r: Ref) -> Vec<Cf> {
+    if r.is_null() {
+        return Vec::new();
+    }
+    (0..unsafe { CFArrayGetCount(r) }).filter_map(|i| Cf::owned(unsafe { CFRetain(CFArrayGetValueAtIndex(r, i)) })).collect()
+}
+
+fn ax_value<T: Default>(v: &Cf, kind: u32) -> Option<T> {
+    if unsafe { CFGetTypeID(v.0) != AXValueGetTypeID() || AXValueGetType(v.0) != kind } {
+        return None;
+    }
+    let mut out = T::default();
+    unsafe { AXValueGetValue(v.0, kind, &mut out as *mut T as *mut c_void) }.then_some(out)
+}
+
+fn range_value(start: usize, end: usize) -> Cf {
+    let r = CFRange { location: start as isize, length: end.saturating_sub(start) as isize };
+    Cf(unsafe { AXValueCreate(AX_RANGE, &r as *const CFRange as *const c_void) })
+}
+
+pub fn is_trusted() -> bool {
+    unsafe { AXIsProcessTrusted() }
+}
+
+/// Shows the system's "allow Accessibility" prompt (once per app signature).
+pub fn prompt_trust() {
+    unsafe {
+        let keys = [kAXTrustedCheckOptionPrompt];
+        let values = [kCFBooleanTrue];
+        let d = CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), values.as_ptr(), 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        AXIsProcessTrustedWithOptions(d);
+        CFRelease(d);
+    }
+}
+
+/// Apps whose tree was already switched on (Electron, Chrome build theirs only when asked).
+static AWAKE: Mutex<Option<HashSet<i32>>> = Mutex::new(None);
+
+/// Electron apps (Slack, VS Code…) and Chromium browsers expose their text only to assistive apps that say so.
+fn wake(app: &Cf, pid: i32) {
+    let mut g = AWAKE.lock().unwrap();
+    let set = g.get_or_insert_with(HashSet::new);
+    if set.insert(pid) {
+        unsafe {
+            app.set("AXManualAccessibility", kCFBooleanTrue);
+            app.set("AXEnhancedUserInterface", kCFBooleanTrue);
+        }
+    }
+}
+
+const TEXT_ROLES: [&str; 4] = ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"];
+
+struct MarkerRef(Cf);
+unsafe impl Send for MarkerRef {}
+/// The text markers of the last field walked: (element hash, its text) → a marker per UTF-16 offset.
+static MARKERS: Mutex<Option<((usize, String), Vec<MarkerRef>)>> = Mutex::new(None);
+
+/// The focused element of the frontmost app.
+#[derive(Clone)]
+pub struct Element(Cf);
+unsafe impl Send for Element {}
+unsafe impl Sync for Element {}
+
+pub fn bundle_of(pid: i32) -> String {
+    use objc2_app_kit::NSRunningApplication;
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .and_then(|a| a.bundleIdentifier())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+pub fn frontmost_pid() -> Option<i32> {
+    // The Accessibility API first: it is current. The workspace's answer (read off the main thread) can lag behind,
+    // but it knows apps the Accessibility API doesn't (a second Chrome instance).
+    let ax = Cf::owned(unsafe { AXUIElementCreateSystemWide() }).and_then(|sys| {
+        unsafe { AXUIElementSetMessagingTimeout(sys.0, 0.25) };
+        let app = sys.attr("AXFocusedApplication")?;
+        let mut pid = 0;
+        (unsafe { AXUIElementGetPid(app.0, &mut pid) } == 0).then_some(pid)
+    });
+    ax.or_else(|| {
+        use objc2_app_kit::NSWorkspace;
+        NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier())
+    })
+}
+
+/// What is focused now, and a handle to it.
+pub fn focus() -> Option<(Focus, Element)> {
+    let pid = frontmost_pid()?;
+    let app = Cf::owned(unsafe { AXUIElementCreateApplication(pid) })?;
+    unsafe { AXUIElementSetMessagingTimeout(app.0, 0.25) };
+    wake(&app, pid);
+    let el = app.attr("AXFocusedUIElement")?;
+    unsafe { AXUIElementSetMessagingTimeout(el.0, 0.25) };
+    let role = el.attr("AXRole").and_then(|r| r.string()).unwrap_or_default();
+    let subrole = el.attr("AXSubrole").and_then(|r| r.string()).unwrap_or_default();
+    let secure = subrole == "AXSecureTextField" || role == "AXSecureTextField";
+    let is_text = TEXT_ROLES.contains(&role.as_str());
+    let text = if is_text && !secure { el.attr("AXValue").and_then(|v| v.string()) } else { None };
+    let selection = if is_text && !secure {
+        el.attr("AXSelectedTextRange").and_then(|v| ax_value::<CFRange>(&v, AX_RANGE)).map(|r| (r.location.max(0) as usize, (r.location + r.length).max(0) as usize))
+    } else {
+        None
+    };
+    let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT));
+    let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE));
+    let frame = pos.zip(size).map(|(p, s)| Rect { x: p.x, y: p.y, w: s.w, h: s.h });
+    let id = (unsafe { CFHash(el.0) } as u64) ^ ((pid as u64) << 40);
+    Some((Focus { pid, bundle: bundle_of(pid), role, secure, text, selection, frame, id }, Element(el)))
+}
+
+impl Element {
+    pub fn text(&self) -> Option<String> {
+        self.0.attr("AXValue").and_then(|v| v.string())
+    }
+
+    fn rect(&self, start: usize, end: usize) -> Option<Rect> {
+        // Chromium answers AXBoundsForRange on an editable area with the whole window: its text lives in
+        // AXStaticText children, which answer for their own text.
+        let chromium = self.0.attr("ChromeAXNodeId").is_some();
+        let r = if chromium {
+            self.run_rect(start, end).or_else(|| self.marker_rect(start, end))
+        } else {
+            self.0.param("AXBoundsForRange", &range_value(start, end)).and_then(|v| ax_value::<CGRect>(&v, AX_RECT))
+        }?;
+        // An answer bigger than the field itself (Chromium's whole window) is no answer.
+        let field = self.0.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE));
+        if field.is_some_and(|f| r.size.w > f.w + 40.0 || r.size.h > f.h + 40.0) {
+            return None;
+        }
+        (r.size.w > 0.0 || r.size.h > 0.0).then_some(Rect { x: r.origin.x, y: r.origin.y, w: r.size.w, h: r.size.h })
+    }
+
+    /// Where the caret (or selection) is on screen, by Chromium's text markers.
+    pub fn caret_rect(&self) -> Option<Rect> {
+        let range = self.0.attr("AXSelectedTextMarkerRange")?;
+        let v = self.0.param("AXBoundsForTextMarkerRange", &range)?;
+        let r = ax_value::<CGRect>(&v, AX_RECT)?;
+        Some(Rect { x: r.origin.x, y: r.origin.y, w: r.size.w, h: r.size.h })
+    }
+
+    /// The character at a point of the screen (AXRangeForPosition), as a UTF-16 offset.
+    pub fn index_at(&self, x: f64, y: f64) -> Option<usize> {
+        let p = CGPoint { x, y };
+        let v = Cf(unsafe { AXValueCreate(AX_POINT, &p as *const CGPoint as *const c_void) });
+        let r = self.0.param("AXRangeForPosition", &v)?;
+        ax_value::<CFRange>(&r, AX_RANGE).map(|r| r.location.max(0) as usize)
+    }
+
+    /// How one range is placed, step by step (diagnostics).
+    pub fn probe(&self, start: usize, end: usize) -> serde_json::Value {
+        let r = |x: Option<CGRect>| x.map(|r| [r.origin.x, r.origin.y, r.size.w, r.size.h]);
+        let text = self.text().unwrap_or_default();
+        serde_json::json!({
+            "chromium": self.0.attr("ChromeAXNodeId").is_some(),
+            "run_rect": r(self.run_rect(start, end)),
+            "marker_rect": r(self.marker_rect(start, end)),
+            "rect": self.rect(start, end),
+            "measure_all_15": measure(&text, 15.0),
+            "measure_It_15": measure("It", 15.0),
+            "caret": self.caret_rect(),
+        })
+    }
+
+    /// The runs as (start, length, frame), for diagnostics.
+    pub fn runs_info(&self) -> Vec<(usize, usize, Option<[f64; 4]>)> {
+        self.runs().iter().map(|(el, at, len)| {
+            let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT));
+            let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE));
+            (*at, *len, pos.zip(size).map(|(p, s)| [p.x, p.y, s.w, s.h]))
+        }).collect()
+    }
+
+    /// The text runs (AXStaticText descendants) of a Chromium field, each with where its text starts in the field's.
+    fn runs(&self) -> Vec<(Cf, usize, usize)> {
+        let Some(text) = self.text() else { return Vec::new() };
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut out = Vec::new();
+        let mut cursor = 0usize;
+        fn collect(el: &Cf, depth: usize, out: &mut Vec<(Cf, String)>) {
+            if depth > 6 {
+                return;
+            }
+            for k in el.attr("AXChildren").map(|c| items(c.0)).unwrap_or_default() {
+                if k.attr("AXRole").and_then(|r| r.string()).as_deref() == Some("AXStaticText") {
+                    if let Some(v) = k.attr("AXValue").and_then(|v| v.string()) {
+                        out.push((k, v));
+                    }
+                } else {
+                    collect(&k, depth + 1, out);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        collect(&self.0, 0, &mut found);
+        for (el, v) in found {
+            let vu: Vec<u16> = v.encode_utf16().collect();
+            if vu.is_empty() {
+                continue;
+            }
+            // Where this run's text is in the field's, from where the last one ended (paragraph breaks between).
+            let at = (cursor..=units.len().saturating_sub(vu.len())).find(|&i| units[i..i + vu.len()] == vu[..]);
+            if let Some(at) = at {
+                out.push((el, at, vu.len()));
+                cursor = at + vu.len();
+            }
+        }
+        out
+    }
+
+    /// Where a range is inside one text run of a Chromium field. Chromium (Slack) doesn't say where words are, only
+    /// where each run's box is: the words' places are measured (CoreText, calibrated to the run's real width) and,
+    /// for a run that wraps, its lines laid out again the way the field does.
+    fn run_rect(&self, start: usize, end: usize) -> Option<CGRect> {
+        let runs = self.runs();
+        let (el, at, len) = runs.iter().find(|(_, at, len)| start >= *at && end <= at + len)?;
+        let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT))?;
+        let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE))?;
+        let text: Vec<u16> = self.text()?.encode_utf16().collect();
+        let run: Vec<u16> = text[*at..at + len].to_vec();
+        let (a, b) = (start - at, end - at);
+        const LINE: f64 = 22.0;   // a line's height in a chat box at the usual 15 pt
+        let lines = ((size.h / LINE).round() as usize).max(1);
+        let line_h = size.h / lines as f64;
+        let font = (line_h / 1.47).clamp(10.0, 24.0);
+        let width = |u: &[u16]| measure(&String::from_utf16_lossy(u), font);
+        if lines == 1 {
+            let scale = size.w / width(&run).max(1.0);
+            let x = pos.x + width(&run[..a]) * scale;
+            return Some(CGRect { origin: CGPoint { x, y: pos.y }, size: CGSize { w: width(&run[a..b]) * scale, h: size.h } });
+        }
+        // Wrapped: break at spaces where the field would (its width is the run's widest line).
+        let max_w = self.0.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE)).map_or(size.w, |s| (s.w - 26.0).max(size.w));
+        let mut line_start = 0usize;
+        let mut row = 0usize;
+        let mut breaks = vec![0usize];
+        let mut last_space = None;
+        for i in 0..run.len() {
+            if run[i] == 0x20 {
+                last_space = Some(i + 1);
+            }
+            if width(&run[line_start..=i]) > max_w {
+                if let Some(sp) = last_space.filter(|&s| s > line_start) {
+                    line_start = sp;
+                    breaks.push(sp);
+                    row += 1;
+                }
+            }
+        }
+        let _ = row;
+        let line_of = |i: usize| breaks.iter().rposition(|&s| s <= i).unwrap_or(0);
+        let (la, lb) = (line_of(a), line_of(b.saturating_sub(1).max(a)));
+        if la != lb {
+            return None;   // spans lines: bounds() asks character by character
+        }
+        let from = breaks[la];
+        let x = pos.x + width(&run[from..a]);
+        Some(CGRect { origin: CGPoint { x, y: pos.y + la as f64 * line_h }, size: CGSize { w: width(&run[a..b]), h: line_h } })
+    }
+
+    /// Bounds of a range inside one text run, asked of the run (Chromium): it answers the same box for any range, so
+    /// unused; kept for apps that do.
+    #[allow(dead_code)]
+    fn run_rect_asked(&self, start: usize, end: usize) -> Option<CGRect> {
+        let runs = self.runs();
+        let (el, at, len) = runs.iter().find(|(_, at, len)| start >= *at && end <= at + len)?;
+        let local = range_value(start - at, end - at);
+        let v = el.param("AXBoundsForRange", &local).and_then(|v| ax_value::<CGRect>(&v, AX_RECT));
+        if let Some(r) = v.filter(|r| r.size.w > 0.0 && r.size.w < 4000.0) {
+            return Some(r);
+        }
+        // No answer: estimate inside the run's own frame, by the share of its characters (one line runs).
+        let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT))?;
+        let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE))?;
+        let per = size.w / (*len).max(1) as f64;
+        Some(CGRect { origin: CGPoint { x: pos.x + per * (start - at) as f64, y: pos.y }, size: CGSize { w: per * (end - start) as f64, h: size.h } })
+    }
+
+    /// Chromium and Electron apps (Slack) answer ranges only as "text markers": the field's start marker, walked
+    /// forward one character at a time to each end, then the bounds of the range between them. The walk is kept per
+    /// text (markers for every offset), so each range is one call after the first.
+    fn marker_rect(&self, start: usize, end: usize) -> Option<CGRect> {
+        let text = self.text()?;
+        let len = text.encode_utf16().count();
+        if end > len {
+            return None;
+        }
+        let mut cache = MARKERS.lock().unwrap();
+        let key = (unsafe { CFHash(self.0 .0) }, text.clone());
+        if cache.as_ref().map(|(k, _)| k) != Some(&key) {
+            let mut marks = Vec::with_capacity(len + 1);
+            let mut m = self.0.attr("AXStartTextMarker")?;
+            marks.push(MarkerRef(m.clone()));
+            for _ in 0..len {
+                m = self.0.param("AXNextTextMarkerForTextMarker", &m)?;
+                marks.push(MarkerRef(m.clone()));
+            }
+            *cache = Some((key, marks));
+        }
+        let marks = &cache.as_ref()?.1;
+        let pair = [marks.get(start)?.0 .0, marks.get(end)?.0 .0];
+        let arr = Cf(unsafe { CFArrayCreate(std::ptr::null(), pair.as_ptr(), 2, &kCFTypeArrayCallBacks) });
+        let range = self.0.param("AXTextMarkerRangeForUnorderedTextMarkers", &arr)?;
+        let v = self.0.param("AXBoundsForTextMarkerRange", &range)?;
+        ax_value::<CGRect>(&v, AX_RECT)
+    }
+
+    /// Where `[start, end)` is on screen: one rectangle per line it covers. When the whole range has no answer, or
+    /// spans lines, character by character, grouped by line.
+    pub fn bounds(&self, start: usize, end: usize) -> Vec<Rect> {
+        let all = self.rect(start, end);
+        let first = self.rect(start, start + 1);
+        match (all, first) {
+            (Some(all), Some(first)) if all.h <= first.h * 1.5 => return vec![all],
+            (Some(all), None) => return vec![all],
+            _ => {}
+        }
+        let Some(first) = first.or_else(|| (start..end).find_map(|i| self.rect(i, i + 1))) else { return Vec::new() };
+        let mut lines: Vec<Rect> = Vec::new();
+        for i in start..end {
+            let Some(c) = self.rect(i, i + 1) else { continue };
+            if c.w <= 0.0 {
+                continue;
+            }
+            match lines.last_mut() {
+                Some(l) if (l.y - c.y).abs() < first.h * 0.5 => {
+                    let right = (l.x + l.w).max(c.x + c.w);
+                    l.x = l.x.min(c.x);
+                    l.w = right - l.x;
+                }
+                _ => lines.push(c),
+            }
+        }
+        lines
+    }
+
+    /// The element's subtree, a few levels deep: role, frame, value (diagnostics).
+    pub fn tree(&self, depth: usize) -> serde_json::Value {
+        fn walk(el: &Cf, depth: usize) -> serde_json::Value {
+            let role = el.attr("AXRole").and_then(|r| r.string()).unwrap_or_default();
+            let value = el.attr("AXValue").and_then(|v| v.string()).map(|v| v.chars().take(80).collect::<String>());
+            let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT));
+            let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE));
+            let kids: Vec<serde_json::Value> = if depth == 0 { Vec::new() } else {
+                el.attr("AXChildren").map(|c| items(c.0)).unwrap_or_default().iter().take(30).map(|k| walk(k, depth - 1)).collect()
+            };
+            serde_json::json!({ "role": role, "value": value, "frame": pos.zip(size).map(|(p, s)| [p.x, p.y, s.w, s.h]), "children": kids })
+        }
+        walk(&self.0, depth)
+    }
+
+    /// What the element answers to: its attributes, and its parameterized ones (diagnostics).
+    pub fn describe(&self) -> (Vec<String>, Vec<String>) {
+        let list = |f: unsafe extern "C" fn(Ref, *mut Ref) -> i32| {
+            let mut out: Ref = std::ptr::null();
+            if unsafe { f(self.0 .0, &mut out) } != 0 || out.is_null() {
+                return Vec::new();
+            }
+            let arr = Cf(out);
+            (0..unsafe { CFArrayGetCount(arr.0) }).filter_map(|i| string(unsafe { CFArrayGetValueAtIndex(arr.0, i) })).collect()
+        };
+        (list(AXUIElementCopyAttributeNames), list(AXUIElementCopyParameterizedAttributeNames))
+    }
+
+    fn select(&self, start: usize, end: usize) -> bool {
+        self.0.set("AXSelectedTextRange", range_value(start, end).0)
+    }
+
+    /// Replaces `[start, end)` with `with`, trying in turn: the Accessibility API's selected text; selecting the range
+    /// and pasting (the clipboard is put back); setting the whole value. Ok when the text then reads as expected,
+    /// else what each way did.
+    pub fn replace(&self, start: usize, end: usize, with: &str) -> Result<(), String> {
+        let Some(before) = self.text() else { return Err("no text".into()) };
+        let expected = splice(&before, start, end, with);
+        let wait_for = |ms: u64| {
+            for _ in 0..(ms / 30).max(1) {
+                if self.text().as_deref() == Some(expected.as_str()) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            false
+        };
+        let mut tried = Vec::new();
+        let selected = self.select(start, end);
+        tried.push(format!("select:{selected}"));
+        if selected {
+            let s = Cf::str(with);
+            let set = self.0.set("AXSelectedText", s.0);
+            tried.push(format!("selected-text:{set}"));
+            if set && wait_for(150) {
+                return Ok(());
+            }
+            let pid = { let mut p = 0; unsafe { AXUIElementGetPid(self.0 .0, &mut p) }; p };
+            if self.text().as_deref() == Some(before.as_str()) && frontmost_pid() == Some(pid) && self.select(start, end) {
+                paste(with);
+                tried.push("paste".into());
+                if wait_for(400) {
+                    return Ok(());
+                }
+            }
+        }
+        if self.text().as_deref() == Some(before.as_str()) {
+            let v = Cf::str(&expected);
+            let set = self.0.set("AXValue", v.0);
+            tried.push(format!("value:{set}"));
+            if set && wait_for(200) {
+                let caret = start + with.encode_utf16().count();
+                self.select(caret, caret);
+                return Ok(());
+            }
+        }
+        Err(tried.join(" "))
+    }
+
+    /// Replaces the whole text.
+    pub fn set_text(&self, text: &str) -> Result<(), String> {
+        let len = self.text().map(|t| t.encode_utf16().count()).unwrap_or(0);
+        self.replace(0, len, text)
+    }
+}
+
+fn splice(s: &str, start: usize, end: usize, with: &str) -> String {
+    let u: Vec<u16> = s.encode_utf16().collect();
+    let mut out: Vec<u16> = u[..start.min(u.len())].to_vec();
+    out.extend(with.encode_utf16());
+    out.extend(&u[end.min(u.len())..]);
+    String::from_utf16_lossy(&out)
+}
+
+/// Types `text` with ⌘V, then puts the clipboard back as it was.
+fn paste(text: &str) {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    use objc2_foundation::NSString;
+    let pb = NSPasteboard::generalPasteboard();
+    let kind = unsafe { NSPasteboardTypeString };
+    let saved = pb.stringForType(kind);
+    pb.clearContents();
+    pb.setString_forType(&NSString::from_str(text), kind);
+    const V: u16 = 9;
+    const COMMAND: u64 = 1 << 20;
+    unsafe {
+        for down in [true, false] {
+            let e = CGEventCreateKeyboardEvent(std::ptr::null(), V, down);
+            CGEventSetFlags(e, COMMAND);
+            CGEventPost(0, e);
+            CFRelease(e);
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    pb.clearContents();
+    if let Some(s) = saved {
+        pb.setString_forType(&s, kind);
+    }
+}
+
+/// The mouse, in the same coordinates as element frames.
+pub fn mouse() -> (f64, f64) {
+    unsafe {
+        let e = CGEventCreate(std::ptr::null());
+        if e.is_null() {
+            return (0.0, 0.0);
+        }
+        let p = CGEventGetLocation(e);
+        CFRelease(e);
+        (p.x, p.y)
+    }
+}
+
+/// Brings an app back to the front (after a click in our card took it away).
+pub fn activate(pid: i32) {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    if let Some(a) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+        #[allow(deprecated)]
+        a.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+    }
+}
+
+/// Where synthetic keys go: the app that has the keyboard, or one process directly (tests: nothing else can get them).
+#[derive(Clone, Copy)]
+pub enum Target {
+    Focused,
+    Pid(i32),
+}
+
+fn post(e: Ref, to: Target) {
+    unsafe {
+        match to {
+            Target::Focused => CGEventPost(0, e),
+            Target::Pid(pid) => CGEventPostToPid(pid, e),
+        }
+    }
+}
+
+/// Types text one character at a time, as a keyboard would (tests, the lab).
+pub fn type_text(text: &str, delay: std::time::Duration, to: Target) {
+    for ch in text.encode_utf16().collect::<Vec<u16>>().chunks(1) {
+        if ch == [10] {
+            key(36, 0, to);
+        } else {
+            for down in [true, false] {
+                unsafe {
+                    let e = CGEventCreateKeyboardEvent(std::ptr::null(), 0, down);
+                    CGEventKeyboardSetUnicodeString(e, ch.len(), ch.as_ptr());
+                    post(e, to);
+                    CFRelease(e);
+                }
+            }
+        }
+        std::thread::sleep(delay);
+    }
+}
+
+/// Presses a key (a virtual key code: 36 is Return, 51 Delete) with modifier flags (1 << 20 is ⌘).
+pub fn key(code: u16, flags: u64, to: Target) {
+    for down in [true, false] {
+        unsafe {
+            let e = CGEventCreateKeyboardEvent(std::ptr::null(), code, down);
+            if flags != 0 {
+                CGEventSetFlags(e, flags);
+            }
+            post(e, to);
+            CFRelease(e);
+        }
+    }
+}
+
+/// The process of a running app, by bundle id.
+pub fn pid_of(bundle: &str) -> Option<i32> {
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSString;
+    NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle)).firstObject().map(|a| a.processIdentifier())
+}
+
+/// Brings the app with this bundle id to the front through the Accessibility API (works where a plain activation is
+/// refused by macOS). True when it is in front afterwards.
+pub fn bring_to_front(bundle: &str) -> bool {
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSString;
+    let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle));
+    let Some(a) = apps.firstObject() else { return false };
+    bring_pid_to_front(a.processIdentifier())
+}
+
+/// Brings one process's app to the front (Accessibility's AXFrontmost).
+pub fn bring_pid_to_front(pid: i32) -> bool {
+    if let Some(app) = Cf::owned(unsafe { AXUIElementCreateApplication(pid) }) {
+        unsafe { app.set("AXFrontmost", kCFBooleanTrue) };
+    }
+    for _ in 0..20 {
+        if frontmost_pid() == Some(pid) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    false
+}
+
+/// The bundle id of the app in front.
+pub fn frontmost_bundle() -> Option<String> {
+    frontmost_pid().map(bundle_of)
+}
+
+/// Whether this app may post keyboard events (Accessibility, as macOS checks it for posting).
+pub fn can_post() -> bool {
+    unsafe { CGPreflightPostEventAccess() }
+}
+
+pub fn request_post() -> bool {
+    unsafe { CGRequestPostEventAccess() }
+}
+
+/// Every display, in the same coordinates as element frames (global, origin at the main display's top left).
+pub fn screens() -> Vec<Rect> {
+    let mut ids = [0u32; 16];
+    let mut n = 0u32;
+    if unsafe { CGGetActiveDisplayList(16, ids.as_mut_ptr(), &mut n) } != 0 {
+        return Vec::new();
+    }
+    ids[..n as usize]
+        .iter()
+        .map(|&d| {
+            let b = unsafe { CGDisplayBounds(d) };
+            Rect { x: b.origin.x, y: b.origin.y, w: b.size.w, h: b.size.h }
+        })
+        .collect()
+}
+
+/// Whether the left mouse button is down now.
+pub fn mouse_down() -> bool {
+    unsafe { CGEventSourceButtonState(0, 0) }
+}
+
+/// An app's name as people see it ("Slack"), by process.
+pub fn name_of(pid: i32) -> String {
+    use objc2_app_kit::NSRunningApplication;
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid).and_then(|a| a.localizedName()).map(|s| s.to_string()).unwrap_or_default()
+}
+
+#[link(name = "NaturalLanguage", kind = "framework")]
+unsafe extern "C" {}
+
+/// The language a text is mostly in ("en", "pt"…), on-device (NaturalLanguage). None when it can't tell.
+pub fn language(text: &str) -> Option<String> {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSString;
+    let s = NSString::from_str(text);
+    let lang: *mut AnyObject = unsafe { msg_send![class!(NLLanguageRecognizer), dominantLanguageForString: &*s] };
+    if lang.is_null() {
+        return None;
+    }
+    let lang: &NSString = unsafe { &*(lang as *const NSString) };
+    Some(lang.to_string())
+}
+
+/// A word the system's spell checker doesn't know, with its first suggestion. UTF-16 offsets.
+pub struct Misspelling {
+    pub start: usize,
+    pub end: usize,
+    pub word: String,
+    pub guess: String,
+}
+
+/// Misspelled words, by the macOS spell checker (local, the user's own dictionary included). AppKit: call it on the
+/// main thread.
+pub fn misspellings(text: &str, lang: &str) -> Vec<Misspelling> {
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2::{class, msg_send};
+    use objc2_foundation::{NSArray, NSRange, NSString};
+    let checker: *mut AnyObject = unsafe { msg_send![class!(NSSpellChecker), sharedSpellChecker] };
+    if checker.is_null() {
+        return Vec::new();
+    }
+    let s = NSString::from_str(text);
+    let lang = NSString::from_str(lang);
+    let len = s.length();
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at < len {
+        let r: NSRange = unsafe {
+            msg_send![checker, checkSpellingOfString: &*s, startingAt: at as isize, language: &*lang, wrap: Bool::NO,
+                      inSpellDocumentWithTag: 0isize, wordCount: std::ptr::null_mut::<isize>()]
+        };
+        if r.length == 0 || r.location >= len {
+            break;
+        }
+        let guesses: *mut NSArray<NSString> = unsafe {
+            msg_send![checker, guessesForWordRange: r, inString: &*s, language: &*lang, inSpellDocumentWithTag: 0isize]
+        };
+        let guess = if guesses.is_null() { None } else { unsafe { &*guesses }.firstObject().map(|g| g.to_string()) };
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let word = String::from_utf16_lossy(&units[r.location..(r.location + r.length).min(units.len())]);
+        if let Some(guess) = guess {
+            out.push(Misspelling { start: r.location, end: r.location + r.length, word, guess });
+        }
+        at = r.location + r.length;
+    }
+    out
+}
+
+/// Whether a key (virtual key code) is down now.
+pub fn key_down(code: u16) -> bool {
+    unsafe { CGEventSourceKeyState(0, code) }
+}
+
+/// The width of a text in the system's UI font at a size, in points (CoreText; any thread).
+fn measure(text: &str, size: f64) -> f64 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    unsafe {
+        let name = Cf::str(".AppleSystemUIFont");
+        let font = Cf(CTFontCreateWithName(name.0, size, std::ptr::null()));
+        let keys = [kCTFontAttributeName];
+        let values = [font.0];
+        let attrs = Cf(CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), values.as_ptr(), 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+        let s = Cf::str(text);
+        let attributed = Cf(CFAttributedStringCreate(std::ptr::null(), s.0, attrs.0));
+        let line = Cf(CTLineCreateWithAttributedString(attributed.0));
+        CTLineGetTypographicBounds(line.0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut())
+    }
+}

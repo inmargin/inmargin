@@ -1,0 +1,130 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>InMargin</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f2f3f6; --group: #ffffff; --ink: #1f2a44; --muted: #6b7385; --line: rgba(31,42,68,.1); --red: #d93a49; --blue: #3b6fe0; --green: #1f9d6b; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b1d23; --group: #262931; --ink: #e9ecf3; --muted: #9aa1b2; --line: rgba(255,255,255,.08); } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 22px 20px 28px; background: var(--bg); color: var(--ink); font: 13px/1.4 -apple-system, system-ui, sans-serif; -webkit-user-select: none; cursor: default; }
+  header { display: flex; align-items: center; gap: 10px; margin: 0 4px 18px; }
+  .mark { width: 30px; height: 30px; border-radius: 8px; background: var(--group); box-shadow: inset 0 0 0 .5px var(--line); position: relative; }
+  .mark::before { content: ""; position: absolute; left: 8px; top: 7px; bottom: 7px; width: 2.5px; border-radius: 2px; background: var(--red); }
+  .mark::after { content: ""; position: absolute; left: 14px; right: 7px; top: 10px; height: 10px;
+    background: linear-gradient(var(--muted) 0 0) 0 0 / 100% 1.5px no-repeat, linear-gradient(var(--muted) 0 0) 0 50% / 80% 1.5px no-repeat, linear-gradient(var(--muted) 0 0) 0 100% / 90% 1.5px no-repeat; opacity: .6; }
+  h1 { font: 600 17px/1.2 -apple-system, system-ui; margin: 0; }
+  header p { margin: 1px 0 0; color: var(--muted); font-size: 12px; }
+  h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 18px 12px 6px; }
+  .group { background: var(--group); border-radius: 10px; box-shadow: inset 0 0 0 .5px var(--line); }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 7px 12px; }
+  .row + .row { border-top: .5px solid var(--line); }
+  .row label, .row .label { flex: 1; }
+  .sub { display: block; color: var(--muted); font-size: 11.5px; margin-top: 1px; }
+  input[type=text], select { font: inherit; color: var(--ink); background: transparent; border: 0; text-align: right; max-width: 220px; padding: 2px 0; outline: none; }
+  input[type=text]::placeholder { color: var(--muted); opacity: .7; }
+  select { -webkit-appearance: none; padding-right: 2px; color: var(--muted); }
+  textarea { font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--ink); width: 100%; min-height: 70px; border: 0; background: transparent; resize: vertical; outline: none; padding: 0; }
+  button { font: 500 12.5px/1 -apple-system, system-ui; border: 0; border-radius: 6px; padding: 7px 12px; color: var(--ink); background: var(--bg); box-shadow: inset 0 0 0 .5px var(--line); }
+  button.go { background: var(--blue); color: #fff; box-shadow: none; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
+  /* A switch, as on a Mac */
+  .switch { appearance: none; -webkit-appearance: none; width: 32px; height: 19px; border-radius: 10px; background: color-mix(in srgb, var(--muted) 35%, transparent); position: relative; transition: background .15s; margin: 0; }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+  .switch:checked { background: var(--green); } .switch:checked::after { transform: translateX(13px); }
+  .state { font-size: 12px; font-weight: 500; } .state.ok { color: var(--green); } .state.bad { color: var(--red); }
+  .alert { margin: 0 0 4px; padding: 12px; border-radius: 10px; background: color-mix(in srgb, var(--red) 9%, var(--group)); display: grid; gap: 8px; }
+  .alert p { margin: 0; } .alert button { justify-self: start; }
+  .note { color: var(--muted); font-size: 11.5px; margin: 6px 12px 0; }
+  .err { color: var(--red); font-size: 12px; margin: 8px 12px 0; word-break: break-word; -webkit-user-select: text; }
+  details summary { list-style: none; } details summary::-webkit-details-marker { display: none; }
+  details summary { color: var(--muted); font-size: 12px; padding: 8px 12px; } details[open] summary { border-bottom: .5px solid var(--line); }
+  @media (prefers-reduced-motion: reduce) { .switch, .switch::after { transition: none; } }
+</style></head>
+<body>
+<header><div class="mark" aria-hidden="true"></div><div><h1 id="title">InMargin</h1><p id="tag">Hints on what you write, in any app.</p></div></header>
+
+<div class="alert" id="perm" hidden>
+  <p><b>Allow inmargin to read what you type.</b> It needs Accessibility access to see the text field you're in and underline what could be better. Password fields are never read.</p>
+  <button class="go" id="grant">Open Accessibility settings</button>
+</div>
+
+<h2>Account</h2>
+<div class="group">
+  <div class="row"><span class="label" id="signed">Not signed in<span class="sub" id="signed-sub"></span></span><button id="sign">Sign in</button></div>
+  <details><summary>Server</summary>
+    <div class="row"><label for="api_url">API</label><input type="text" id="api_url" placeholder="https://api.example.com" spellcheck="false"></div>
+    <div class="row"><label for="auth_url">Sign-in</label><input type="text" id="auth_url" placeholder="https://auth.example.com" spellcheck="false"></div>
+  </details>
+</div>
+
+<h2>Languages</h2>
+<div class="group">
+  <div class="row"><label for="native_language">My first language</label><select id="native_language">
+    <option value="pt-BR">Portuguese (Brazil)</option><option value="pt-PT">Portuguese (Portugal)</option><option value="es">Spanish</option>
+    <option value="fr">French</option><option value="de">German</option><option value="it">Italian</option><option value="zh">Chinese</option>
+    <option value="ja">Japanese</option><option value="ko">Korean</option><option value="ru">Russian</option><option value="hi">Hindi</option></select></div>
+  <div class="row"><label for="hint_language">Write hints in</label><select id="hint_language"><option value="en">English</option><option value="native">My first language</option></select></div>
+</div>
+
+<h2>While I type</h2>
+<div class="group">
+  <div class="row"><label for="paused">Pause inmargin<span class="sub">Nothing is read or underlined.</span></label><input type="checkbox" class="switch" id="paused"></div>
+  <div class="row"><label for="memory">Remember<span class="sub">What you send, in any language, to look back on. Never searches, address bars or drafts you delete.</span></label><select id="memory">
+    <option value="all">Everything I send</option><option value="mistakes">Only sentences with a mistake</option><option value="off">Nothing</option></select></div>
+</div>
+
+<h2>Never read in these apps</h2>
+<div class="group"><div class="row"><textarea id="excluded" spellcheck="false" aria-label="Bundle ids of apps to skip, one per line"></textarea></div></div>
+<p class="note">One app per line, by bundle id. Terminals and password managers are on the list to start.</p>
+
+<h2>Right now</h2>
+<div class="group">
+  <div class="row"><span class="label">Watching</span><span class="state" id="watching"></span></div>
+  <div class="row"><span class="label">Last check</span><span class="state" id="last"></span></div>
+  <div class="row"><span class="label">Sent today</span><span class="state" id="sent"></span></div>
+</div>
+<p class="err" id="error"></p>
+
+<script src="common.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let s = null;
+  async function refresh(first) {
+    s = await invoke("get_state");
+    $("title").textContent = s.name;
+    $("perm").hidden = s.trusted;
+    $("signed").firstChild.textContent = s.signed_in ? "Signed in" : "Not signed in";
+    $("signed-sub").textContent = s.signed_in ? (s.email ?? "") : "Sign in to get hints and keep your writing memory.";
+    $("sign").textContent = s.signed_in ? "Sign out" : "Sign in";
+    $("sign").className = s.signed_in ? "" : "go";
+    if (first) {
+      $("api_url").value = s.api_url; $("auth_url").value = s.auth_url;
+      $("native_language").value = s.native_language;
+      $("hint_language").value = s.hint_language === s.native_language && s.hint_language !== "en" ? "native" : "en";
+      $("memory").value = s.memory; $("excluded").value = s.excluded.join("\n");
+    }
+    $("paused").checked = s.paused;
+    const watching = !s.trusted ? ["Needs Accessibility access", "bad"] : s.paused ? ["Paused", ""] : !s.signed_in ? ["Sign in to start", "bad"]
+      : s.idle_reason ? [s.idle_reason[0].toUpperCase() + s.idle_reason.slice(1), ""] : [s.focused ?? "—", "ok"];
+    $("watching").textContent = watching[0]; $("watching").className = `state ${watching[1]}`;
+    $("last").textContent = s.last_check ? `${(s.last_check[1] / 1000).toFixed(1)} s` : "—";
+    $("last").title = s.last_check ? s.last_check[0] : "";
+    $("sent").textContent = `${s.sent}${s.pending ? ` (${s.pending} waiting to upload)` : ""}`;
+    $("error").textContent = s.last_error ? `Last error: ${s.last_error}` : "";
+  }
+  const save = () => invoke("save_settings", { settings: {
+    api_url: $("api_url").value, auth_url: $("auth_url").value, native_language: $("native_language").value,
+    hint_language: $("hint_language").value === "native" ? $("native_language").value : "en",
+    paused: $("paused").checked, memory: $("memory").value, excluded: $("excluded").value.split("\n"),
+  } }).then(() => refresh()).catch((e) => ($("error").textContent = e));
+  for (const id of ["api_url", "auth_url", "native_language", "hint_language", "paused", "memory", "excluded"]) $(id).addEventListener("change", save);
+  $("grant").onclick = () => invoke("request_permission");
+  $("sign").onclick = async () => {
+    $("error").textContent = "";
+    try {
+      if (s.signed_in) await invoke("sign_out");
+      else { $("sign").textContent = "Finish in your browser…"; await invoke("sign_in"); }
+    } catch (e) { $("error").textContent = e; }
+    refresh();
+  };
+  listen("settings", () => refresh(true));
+  refresh(true); setInterval(refresh, 1000);
+</script></body></html>

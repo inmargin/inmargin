@@ -1,0 +1,14 @@
+# The Mac app: core (what a text field's state is: issues, edits, checks, sends — no OS), ax (reading and writing the
+# focused text field through the macOS Accessibility API) and src-tauri (the app: overlay, hint card, settings).
+[workspace]
+resolver = "3"
+members = ["core", "ax", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

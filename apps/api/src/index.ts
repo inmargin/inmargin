@@ -1,0 +1,65 @@
+// The resource server. Every route comes from @inmargin/contract; this file only implements them.
+import { OpenAPIHono } from "@hono/zod-openapi";
+import * as checker from "@inmargin/checker";
+import { document, routes } from "@inmargin/contract";
+import { connect } from "@inmargin/db";
+import { Queue } from "bullmq";
+import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
+import IORedis from "ioredis";
+import { authenticate, requireScopes, type Env } from "./auth";
+import { mountMemory } from "./memory";
+
+const env = (k: string, d?: string) => process.env[k] ?? d ?? (() => { throw new Error(`${k} is not set`); })();
+const AUTH_URL = env("AUTH_URL", "http://localhost:41710");
+const API_URL = env("API_URL", "http://localhost:41711");
+const db = connect(env("DATABASE_URL"));
+const queue = new Queue("samples", { connection: new IORedis(env("REDIS_URL", "redis://localhost:41721"), { maxRetriesPerRequest: null }) });
+// Browser clients (a portal) call the API directly with a Bearer token.
+const ORIGINS = env("WEB_ORIGINS", "http://localhost:41712").split(",");
+
+const app = new OpenAPIHono<Env>({
+  defaultHook: (r, c) => (r.success ? undefined : c.json({ error: "invalid_request", message: r.error.message }, 400)),
+});
+
+app.use("*", cors({ origin: ORIGINS, allowHeaders: ["authorization", "content-type"], exposeHeaders: ["www-authenticate"], maxAge: 600 }));
+app.get("/healthz", (c) => c.text("ok"));
+app.get("/v1/openapi.json", (c) => c.json(document(AUTH_URL, API_URL)));
+app.use("/v1/*", async (c, next) => (c.req.path === "/v1/openapi.json" ? next() : authenticate({ authUrl: AUTH_URL, audience: API_URL })(c, next)));
+for (const r of Object.values(routes)) app.on(r.method.toUpperCase(), r.path.replace(/{(\w+)}/g, ":$1"), requireScopes(r["x-scopes"]));
+
+app.openapi(routes.getMe, (c) => {
+  const a = c.get("actor");
+  return c.json({ subject: a.subject, workspace: a.workspace, scopes: [...a.scopes], client: a.client }, 200);
+});
+
+const unavailable = (e: unknown) => {
+  if (e instanceof checker.LlmError) return Response.json({ error: "unavailable", message: e.message }, { status: 503 });
+  throw e;
+};
+
+app.openapi(routes.check, async (c) => {
+  if (!checker.enabled) return c.json({ error: "unavailable", message: "no language model is configured" }, 503);
+  try {
+    return c.json(await checker.check(c.req.valid("json")), 200);
+  } catch (e) {
+    return unavailable(e) as never;
+  }
+});
+
+app.openapi(routes.rewrite, async (c) => {
+  if (!checker.enabled) return c.json({ error: "unavailable", message: "no language model is configured" }, 503);
+  try {
+    return c.json(await checker.rewrite(c.req.valid("json")), 200);
+  } catch (e) {
+    return unavailable(e) as never;
+  }
+});
+
+mountMemory(app, db, queue);
+
+app.onError((e, c) => (e instanceof HTTPException ? e.getResponse() : (console.error(e), c.json({ error: "server_error", message: "unexpected error" }, 500))));
+
+const port = Number(process.env.API_PORT ?? 41711);
+console.log(`api on :${port} (auth ${AUTH_URL}, audience ${API_URL}, model ${checker.FAKE_LABEL})`);
+export default { port, hostname: "0.0.0.0", fetch: app.fetch };

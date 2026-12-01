@@ -1,0 +1,18 @@
+{
+  "name": "@inmargin/worker",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@inmargin/checker": "workspace:*",
+    "@inmargin/db": "workspace:*",
+    "bullmq": "6.3.10",
+    "drizzle-orm": "0.45.3",
+    "ioredis": "6.0.0"
+  }
+}

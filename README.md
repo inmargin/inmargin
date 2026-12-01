@@ -1,0 +1,76 @@
+# InMargin
+
+Open-source writing assistant for the Mac, in any app and any language, with the model you choose. It underlines
+what could be better as you type and gives you a hint first, the answer when you ask. What you send becomes a writing
+memory you can review and search, and that agents and other apps reach through an API, an SDK and MCP.
+
+## How it works
+
+1. **Capture**: a macOS app (Tauri 2, Rust) reads the focused text field through the Accessibility API and draws
+   underlines in a transparent overlay. It works in Slack, the browser, Mail and native apps.
+2. **Check**: when you pause typing (~1 s), the text goes to `/v1/check` with its language, detected on the device. A
+   language model checks it as a fluent writer of that language (in your own language: slips and clarity; in another
+   one: also what a learner gets wrong) and returns issues with their offsets, a category, a hint and a fix, plus a smoother version of the whole text; the
+   macOS spell checker adds the typos it let through. Hover
+   an underline for the hint; "Show answer", "Apply fix" or "Ignore" from there.
+3. **Remember**: when you send (Enter, and the field empties), the final text, its issues, and what you did with
+   them (revealed, accepted, dismissed) go to `/v1/samples`; a sample sent before its check came back is checked by the
+   worker. The same mistake across samples is a pattern: "depend of → depend on, 7× this week".
+4. **Build on it**: everything is per language (samples, issues, patterns, stats), and other apps (a study app, a
+   dashboard, an agent) read it through the SDK or MCP.
+
+## Layout
+
+```
+apps/desktop      the Mac app (Tauri 2 / Rust): core (a field's issues, edits, checks, sends; no OS), ax (the focused
+                  text field through the Accessibility API), src-tauri (overlay, badge, hint card, settings), lab (the
+                  test target app)
+apps/auth         identity provider: better-auth, OAuth 2.1 + PKCE, JWKS
+apps/api          Hono + zod-openapi: check, rewrite, samples, issues, patterns, stats
+apps/worker       BullMQ: checks samples sent without issues
+packages/contract zod routes → openapi.json → packages/sdk (generated TypeScript client)
+packages/checker  the language model call, shared by api and worker (any OpenAI-compatible API)
+packages/db       Drizzle schema + migrations
+```
+
+Next: `apps/mcp` (the memory for agents) and `apps/web` (history and dashboard). Studying is another app, built on
+the SDK.
+
+## Develop
+
+```bash
+cp .env.example .env && bun install
+scripts/dev.sh up            # Postgres + Redis, migrations, auth/api/worker in tmux; logs in /tmp/inmargin-dev/
+scripts/dev.sh status        # what runs where;  scripts/dev.sh logs api [-f];  scripts/dev.sh errors
+bun scripts/smoke.ts         # the API end to end: OAuth sign-up, check, samples, worker, patterns, isolation
+LLM_PROVIDER=fake scripts/dev.sh restart api worker   # fixed answers, no model needed
+```
+
+The Mac app, from a Mac (or through `scripts/mac.sh` from a dev box: `MAC` and `DEV_HOST` in `.env`):
+
+```bash
+scripts/mac.sh build         # build, sign with a local dev certificate, install "InMargin Dev"
+scripts/mac.sh lab           # the lab app: a native field, a <textarea>, a contenteditable
+scripts/mac.sh e2e           # type in each lab field; check what is read, drawn, applied, sent and remembered
+```
+
+Once per Mac: `apps/desktop/scripts/dev-build.sh --setup` (the signing certificate), then allow "InMargin Dev" in
+Accessibility and Local Network.
+
+## Make it yours
+
+The model is any OpenAI-compatible API (`LLM_BASE_URL`, `LLM_MODEL`, a comma-separated list for fallbacks). What it is
+told lives in text files, [`packages/checker/prompts`](packages/checker/prompts): put your own versions in a folder and
+point `PROMPTS_DIR` there to change how strict it is, what it flags, or the voice of its hints, without forking.
+
+## Privacy
+
+Password fields (`AXSecureTextField`) are never read, apps can be excluded, and the menu bar pauses it. Any language is
+checked. What goes to the memory is your choice: everything you send, only the
+sentences with a mistake, or nothing; and only from message boxes (never a search, an address bar or a form field),
+never the same text twice. Text sent to
+`/v1/check` reaches an LLM: self-hosters should point it at a local model or a provider with zero data retention.
+
+## Status
+
+Early. Writing, checking, hints, fixes and the memory work end to end on a Mac; the study portal and MCP are next.

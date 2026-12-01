@@ -1,0 +1,44 @@
+# InMargin
+
+Writing coach + language memory. See README.md.
+
+## Rules
+
+- **Contract first.** Routes are defined in `packages/contract` before `apps/api` implements them. Every client
+  (desktop, mcp, study, CLI) goes through the generated SDK. `/v1` only grows.
+- **InMargin is a writing assistant, not a study app.** Studying (and anything else built on the memory) is another
+  app, a client of the SDK, webhooks or MCP; it never touches these tables.
+- **Any language.** The device detects a text's language (`NLLanguageRecognizer`) and sends it; samples and issues
+  carry `language`, and every memory route filters by it. Hints come in the text's language when it is the writer's own.
+- **Own IdP from day one** (`apps/auth`), and the api only verifies tokens. Every row has a `workspace_id`.
+- **The LLM is the main checker** (any OpenAI-compatible API; default a fast cheap model, reasoning off). LanguageTool as an instant typo pass is an idea, not built. Hints come before answers and never contain the fix.
+- **Store everything sent, plus explicit issues and user actions.** Never read `AXSecureTextField`, and honor the
+  app exclusion list and pause.
+- **Offsets are UTF-16 code units** everywhere (the Accessibility API's and JavaScript's). Match quotes ignoring
+  typographic quotes: macOS turns ' into ’ as people type.
+- **Desktop testing.** The dev build has a test door on 127.0.0.1:41718 (`src-tauri/src/debug.rs`): state, real window
+  frames, actions. The lab app (`apps/desktop/lab`) is the reference target; `scripts/e2e.ts` drives both. Tests never
+  send keyboard events into the system stream: what has the keyboard can differ from what Accessibility calls
+  frontmost, so they could land in another app. The lab types into its own fields.
+- **Where words are, per app** (`ax/src/mac.rs` `rect`): native fields answer `AXBoundsForRange`. Chromium/Electron
+  (Slack, Chrome) answer it with the whole window: words are placed by measuring the text (CoreText) inside the
+  `AXStaticText` runs' real frames. Chromium's `<textarea>` tells nothing at all: no underlines there, the badge and the
+  panel still work. e2e fields: `native textarea editable chrome-editable chrome-textarea` (the lab opens its own Chrome).
+- **Sent = emptied right after Return** (a key-state watcher); clearing a field is not sending. Until a Mac has shown a
+  Return press once (`sees_return`), an emptied field counts as sent.
+- **Our floating windows never take the keyboard**: shown with `orderFrontRegardless` and placed with `setFrame` on the
+  NSWindow (`engine::reveal`, `engine::place`). Tauri's `show()` makes them key, and its logical positions go wrong
+  across monitors of different scales.
+
+- **No inline `style=""` in the pages** (`apps/desktop/ui`): Tauri hashes the CSP, which turns off `'unsafe-inline'`, so
+  style attributes are silently dropped. Set positions through `element.style`. Page JS errors reach `/state`
+  (`page_errors`) on a dev build; `/eval` runs JS in a page and `/screenshot` captures the screen (needs Screen
+  Recording for "InMargin Dev").
+
+## Loop
+
+`scripts/dev.sh up|status|logs <svc>|errors`, `bun scripts/smoke.ts`, `bun run typecheck`, `bun run test`,
+`cargo test -p inmargin-core` (apps/desktop), `scripts/mac.sh build|lab|e2e`. After changing a route:
+`bun run generate` (openapi.json + SDK).
+
+Machine-specific notes (hosts, paths, deploy) live in `CLAUDE.local.md`, which is gitignored.

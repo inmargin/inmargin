@@ -1,0 +1,535 @@
+// InMargin for the Mac: a menu-bar app. It follows the text field you type in (engine.rs), underlines what the
+// server found in a click-through overlay, shows a hint card on hover, and a badge with the count at the field's
+// corner that opens the panel (every issue, and the rewrite). Settings: sign-in, languages, excluded apps.
+mod api;
+mod config;
+mod debug;
+mod engine;
+mod oauth;
+
+use engine::{Card, CardMode, Shared};
+use inmargin_ax as ax;
+use serde::Serialize;
+use std::time::Duration;
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+
+const TRAY: &[u8] = include_bytes!("../icons/tray.png");
+const TRAY_PAUSED: &[u8] = include_bytes!("../icons/tray-paused.png");
+
+/// The menu's pause item, to say "Resume" while paused.
+static PAUSE_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceLock::new();
+
+/// The menu bar says whether InMargin is reading: its icon (a pause sign instead of the margin rule), the tooltip and
+/// the menu item.
+pub fn show_paused(app: &AppHandle, paused: bool) {
+    if let Some(tray) = app.tray_by_id("main") {
+        if let Ok(icon) = Image::from_bytes(if paused { TRAY_PAUSED } else { TRAY }) {
+            let _ = tray.set_icon(Some(icon));
+            let _ = tray.set_icon_as_template(true);
+        }
+        let _ = tray.set_tooltip(Some(if paused { format!("{} is paused", config::NAME) } else { config::NAME.to_string() }));
+    }
+    if let Some(item) = PAUSE_ITEM.get() {
+        let _ = item.set_text(if paused { format!("Resume {}", config::NAME) } else { format!("Pause {}", config::NAME) });
+    }
+}
+
+/// ⌃⌥ and: I opens the issue at the caret (or goes to the next), → and ← move between issues, ↩ shows the answer and
+/// then applies it, ⌫ ignores it.
+const SHORTCUTS: [(&str, tauri_plugin_global_shortcut::Code); 5] = {
+    use tauri_plugin_global_shortcut::Code;
+    [("open", Code::KeyI), ("next", Code::ArrowRight), ("prev", Code::ArrowLeft), ("primary", Code::Enter), ("ignore", Code::Backspace)]
+};
+
+#[derive(Serialize)]
+pub struct View {
+    app: &'static str,
+    name: &'static str,
+    dev: bool,
+    trusted: bool,
+    signed_in: bool,
+    email: Option<String>,
+    paused: bool,
+    remember: bool,
+    memory: String,
+    api_url: String,
+    auth_url: String,
+    native_language: String,
+    hint_language: String,
+    excluded: Vec<String>,
+    idle_reason: String,
+    last_error: Option<String>,
+    last_check: Option<(String, u64)>,
+    focused: Option<String>,
+    sent: usize,
+    pending: usize,
+}
+
+pub fn view(state: &Shared) -> View {
+    let c = config::load();
+    let memory = c.memory().to_string();
+    let s = state.lock().unwrap();
+    View {
+        app: config::APP, name: config::NAME, dev: config::DEV, trusted: s.trusted, signed_in: c.refresh_token.is_some() || c.access_token.is_some(),
+        email: c.email, paused: c.paused, remember: c.remember, memory, api_url: c.api_url, auth_url: c.auth_url,
+        native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded,
+        idle_reason: s.idle_reason.clone(), last_error: s.last_error.clone(), last_check: s.last_check.clone(),
+        focused: s.current.as_ref().map(|c| c.focus.bundle.clone()), sent: s.sent, pending: api::pending(),
+    }
+}
+
+#[tauri::command]
+fn get_state(state: State<Shared>) -> View {
+    view(&state)
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct Settings {
+    api_url: Option<String>,
+    auth_url: Option<String>,
+    native_language: Option<String>,
+    hint_language: Option<String>,
+    excluded: Option<Vec<String>>,
+    paused: Option<bool>,
+    remember: Option<bool>,
+    memory: Option<String>,
+    target_language: Option<String>,
+}
+
+pub fn save(s: Settings) -> Result<(), String> {
+    let mut c = config::load();
+    let server_changed = s.api_url.as_ref().is_some_and(|u| *u != c.api_url) || s.auth_url.as_ref().is_some_and(|u| *u != c.auth_url);
+    if let Some(v) = s.api_url { c.api_url = v.trim().trim_end_matches('/').into(); }
+    if let Some(v) = s.auth_url { c.auth_url = v.trim().trim_end_matches('/').into(); }
+    if let Some(v) = s.native_language { c.native_language = v; }
+    if let Some(v) = s.hint_language { c.hint_language = v; }
+    if let Some(v) = s.excluded { c.excluded = v.into_iter().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).collect(); }
+    if let Some(v) = s.paused { c.paused = v; }
+    if let Some(v) = s.remember { c.remember = v; }
+    if let Some(v) = s.memory.filter(|m| ["all", "mistakes", "off"].contains(&m.as_str())) {
+        c.remember = v != "off";
+        c.memory = v;
+    }
+    if let Some(v) = s.target_language { c.target_language = v; }
+    // Tokens of one server mean nothing to another.
+    if server_changed {
+        c.access_token = None;
+        c.refresh_token = None;
+        c.email = None;
+    }
+    config::save(&c).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_settings(settings: Settings) -> Result<(), String> {
+    save(settings)
+}
+
+#[tauri::command]
+async fn sign_in(app: AppHandle) -> Result<(), String> {
+    let opener = app.clone();
+    oauth::sign_in(move |url| {
+        let _ = opener.opener().open_url(url, None::<&str>);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    api::flush().await;
+    Ok(())
+}
+
+#[tauri::command]
+fn sign_out() -> Result<(), String> {
+    oauth::sign_out().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn request_permission(app: AppHandle) {
+    ax::prompt_trust();
+    let _ = app.opener().open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", None::<&str>);
+}
+
+/// What the writer did on the card: reveal the fix, apply it, or dismiss the issue.
+pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<(), String> {
+    let mut s = state.lock().unwrap();
+    // Working through the issues with a pinned card (a click, the shortcuts): after one, on to the next.
+    let pinned = s.card.as_ref().is_some_and(|k| k.pinned && k.mode == CardMode::Issue);
+    let c = s.current.as_mut().ok_or("no field")?;
+    anyhow_issue(c.field.issues().len(), n)?;
+    match action {
+        "reveal" => {
+            c.field.reveal(n);
+            drop(s);
+            refocus_current(state);
+        }
+        "dismiss" => {
+            c.field.dismiss(n);
+            s.card = None;
+            drop(s);
+            refocus_current(state);
+        }
+        "accept" => {
+            let (start, end, fix) = c.field.accept(n).ok_or("that issue is gone")?;
+            let (el, pid) = (c.el.clone(), c.focus.pid);
+            s.card = None;
+            s.applying = true;
+            drop(s);
+            refocus(pid);
+            let done = el.replace(start, end, &fix);
+            state.lock().unwrap().applying = false;
+            done.map_err(|e| format!("{} didn't take the change ({e})", ax::bundle_of(pid)))?;
+        }
+        _ => return Err(format!("unknown action {action}")),
+    }
+    if pinned && action != "reveal" {
+        // Give the engine a tick to place the issues in the changed text first.
+        std::thread::sleep(Duration::from_millis(150));
+        engine::nav(state, 0);
+    }
+    engine::paint(app, state);
+    Ok(())
+}
+
+/// The global shortcuts, by name: `open` (the issue at the caret, or the next one), `next`, `prev`, `primary` (show
+/// the answer; pressed again, apply it), `ignore`.
+pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), String> {
+    let current = {
+        let s = state.lock().unwrap();
+        let card = s.card.as_ref().filter(|k| k.mode == CardMode::Issue).and_then(|k| k.issue);
+        card.and_then(|n| s.current.as_ref().and_then(|c| c.field.issues().get(n).map(|i| (n, i.action))))
+    };
+    match (name, current) {
+        ("open", None) | ("next", None) | ("prev", None) => engine::nav(state, 0),
+        ("open", Some(_)) | ("next", Some(_)) => engine::nav(state, 1),
+        ("prev", Some(_)) => engine::nav(state, -1),
+        ("primary", Some((n, inmargin_core::Action::Revealed))) => return act(app, state, n, "accept"),
+        ("primary", Some((n, _))) => return act(app, state, n, "reveal"),
+        ("ignore", Some((n, _))) => return act(app, state, n, "dismiss"),
+        ("primary", None) | ("ignore", None) => return Err("no issue open: ⌃⌥I opens one".into()),
+        _ => return Err(format!("unknown shortcut {name}")),
+    }
+    Ok(())
+}
+
+/// Applies every open fix, last first so the earlier ones keep their place in the text.
+pub fn fix_all(app: &AppHandle, state: &Shared) -> Result<usize, String> {
+    let mut s = state.lock().unwrap();
+    let c = s.current.as_mut().ok_or("no field")?;
+    let mut open: Vec<(usize, usize)> = c.field.open_issues().map(|(n, i)| (n, i.start)).collect();
+    open.sort_by_key(|&(_, start)| std::cmp::Reverse(start));
+    let mut edits = Vec::new();
+    for (n, _) in open {
+        if let Some(e) = c.field.accept(n) {
+            edits.push(e);
+        }
+    }
+    let (el, pid) = (c.el.clone(), c.focus.pid);
+    s.card = None;
+    s.applying = true;
+    drop(s);
+    refocus(pid);
+    let mut failed = None;
+    for (start, end, fix) in &edits {
+        if let Err(e) = el.replace(*start, *end, fix) {
+            failed = Some(e);
+            break;
+        }
+    }
+    state.lock().unwrap().applying = false;
+    engine::paint(app, state);
+    match failed {
+        Some(e) => Err(format!("{} didn't take every change ({e})", ax::bundle_of(pid))),
+        None => Ok(edits.len()),
+    }
+}
+
+#[tauri::command]
+async fn apply_all(app: AppHandle, state: State<'_, Shared>) -> Result<usize, String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || fix_all(&app, &st)).await.map_err(|e| e.to_string())?
+}
+
+/// Another version of the field's text in a tone (formal, concise, casual…), asked of the server when wanted.
+#[tauri::command]
+async fn version(state: State<'_, Shared>, tone: String) -> Result<String, String> {
+    let text = state.lock().unwrap().current.as_ref().map(|c| c.field.text().to_string()).ok_or("no field")?;
+    api::rewrite(&text, &tone).await.map_err(|e| e.to_string())
+}
+
+/// Puts a version in place of the whole text.
+pub fn use_text(app: &AppHandle, state: &Shared, text: &str) -> Result<(), String> {
+    let mut s = state.lock().unwrap();
+    let c = s.current.as_ref().ok_or("no field")?;
+    let (el, pid) = (c.el.clone(), c.focus.pid);
+    s.card = None;
+    s.applying = true;
+    drop(s);
+    refocus(pid);
+    let done = el.set_text(text);
+    {
+        let mut s = state.lock().unwrap();
+        s.applying = false;
+        if done.is_ok() {
+            if let Some(c) = s.current.as_mut() {
+                c.field.adopt(text, std::time::Instant::now());
+            }
+        }
+    }
+    done.map_err(|e| format!("the app didn't take the change ({e})"))?;
+    engine::paint(app, state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn use_version(app: AppHandle, state: State<'_, Shared>, text: String) -> Result<(), String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || use_text(&app, &st, &text)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn page_error(state: State<Shared>, page: String, msg: String) {
+    eprintln!("page {page}: {msg}");
+    let mut s = state.lock().unwrap();
+    s.page_errors.push(format!("{page}: {msg}"));
+    let n = s.page_errors.len();
+    if n > 20 {
+        s.page_errors.drain(..n - 20);
+    }
+}
+
+#[tauri::command]
+fn card_nav(state: State<Shared>, dir: i32) {
+    engine::nav(&state, dir);
+    let st = state.inner().clone();
+    std::thread::spawn(move || refocus_current(&st));
+}
+
+/// "Pause in this app": the app joins the never-read list.
+#[tauri::command]
+fn exclude_app(state: State<Shared>, bundle: String) -> Result<(), String> {
+    let mut c = config::load();
+    if !c.excluded.contains(&bundle) {
+        c.excluded.push(bundle);
+    }
+    config::save(&c).map_err(|e| e.to_string())?;
+    state.lock().unwrap().card = None;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_settings(app: AppHandle, state: State<Shared>) {
+    state.lock().unwrap().card = None;
+    show_settings(&app);
+}
+
+fn anyhow_issue(len: usize, n: usize) -> Result<(), String> {
+    if n < len { Ok(()) } else { Err(format!("no issue {n}")) }
+}
+
+/// The app being written in, given the keyboard back if a click on our windows took it.
+fn refocus_current(state: &Shared) {
+    let pid = state.lock().unwrap().current.as_ref().map(|c| c.focus.pid);
+    if let Some(pid) = pid {
+        refocus(pid);
+    }
+}
+
+/// A click on our card may have brought this app to the front: give the keyboard back to the app being written in.
+fn refocus(pid: i32) {
+    if ax::frontmost_pid() == Some(std::process::id() as i32) {
+        ax::activate(pid);
+        std::thread::sleep(Duration::from_millis(180));
+    }
+}
+
+#[tauri::command]
+async fn card_action(app: AppHandle, state: State<'_, Shared>, n: usize, action: String) -> Result<(), String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || act(&app, &st, n, &action)).await.map_err(|e| e.to_string())?
+}
+
+pub fn use_rewrite(app: &AppHandle, state: &Shared) -> Result<(), String> {
+    let mut s = state.lock().unwrap();
+    let c = s.current.as_ref().ok_or("no field")?;
+    let text = c.field.rewrite.clone().ok_or("no rewrite")?;
+    let (el, pid) = (c.el.clone(), c.focus.pid);
+    s.card = None;
+    s.applying = true;
+    drop(s);
+    refocus(pid);
+    let done = el.set_text(&text);
+    state.lock().unwrap().applying = false;
+    done.map_err(|e| format!("the app didn't take the change ({e})"))?;
+    engine::paint(app, state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn apply_rewrite(app: AppHandle, state: State<'_, Shared>) -> Result<(), String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || use_rewrite(&app, &st)).await.map_err(|e| e.to_string())?
+}
+
+pub fn toggle_panel(state: &Shared) {
+    let mut s = state.lock().unwrap();
+    if s.card.as_ref().is_some_and(|c| c.mode == CardMode::Panel) {
+        s.card = None;
+    } else if let Some(frame) = s.current.as_ref().and_then(|c| c.focus.frame) {
+        s.card = Some(Card::panel(frame));
+    }
+}
+
+#[tauri::command]
+fn badge_click(state: State<Shared>) {
+    toggle_panel(&state);
+    let st = state.inner().clone();
+    std::thread::spawn(move || refocus_current(&st));
+}
+
+#[tauri::command]
+fn close_card(state: State<Shared>) {
+    state.lock().unwrap().card = None;
+    let st = state.inner().clone();
+    std::thread::spawn(move || refocus_current(&st));
+}
+
+#[tauri::command]
+fn card_height(app: AppHandle, state: State<Shared>, h: f64) {
+    engine::card_height(&app, &state, h.clamp(40.0, 620.0));
+}
+
+#[tauri::command]
+fn open_portal(app: AppHandle) {
+    let c = config::load();
+    let _ = app.opener().open_url(format!("{}/v1/patterns", c.api_url), None::<&str>);
+}
+
+fn floating(app: &AppHandle, label: &str, page: &str, w: f64, h: f64) -> tauri::Result<tauri::WebviewWindow> {
+    tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(page.into()))
+        .title(config::NAME)
+        .inner_size(w, h)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .focusable(false)
+        // A click on a window that isn't key is otherwise only "activate": the card's buttons would need two.
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()
+}
+
+pub fn show_settings(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let _ = tauri::WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App("index.html".into()))
+        .title(config::NAME)
+        .inner_size(440.0, 720.0)
+        .resizable(false)
+        .build();
+}
+
+pub fn run() {
+    let state: Shared = Default::default();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, sc, event| {
+                    use tauri_plugin_global_shortcut::ShortcutState;
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let Some(name) = SHORTCUTS.iter().find(|(_, code)| sc.key == *code).map(|(n, _)| *n) else { return };
+                    let (app, state) = (app.clone(), app.state::<Shared>().inner().clone());
+                    std::thread::spawn(move || {
+                        if let Err(e) = shortcut(&app, &state, name) {
+                            eprintln!("shortcut {name}: {e}");
+                        }
+                    });
+                })
+                .build(),
+        )
+        .manage(state.clone())
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let h = app.handle().clone();
+            let overlay = floating(&h, "overlay", "overlay.html", 400.0, 100.0)?;
+            overlay.set_ignore_cursor_events(true)?;
+            // The hint card: the system's popover material, corners and shadow.
+            let card = floating(&h, "card", "card.html", 340.0, 160.0)?;
+            #[cfg(target_os = "macos")]
+            {
+                let _ = card.set_effects(tauri::utils::config::WindowEffectsConfig {
+                    effects: vec![tauri::window::Effect::Popover],
+                    state: Some(tauri::window::EffectState::Active),
+                    radius: Some(12.0),
+                    color: None,
+                    ..Default::default()
+                });
+                let _ = card.set_shadow(true);
+            }
+            let badge = floating(&h, "badge", "badge.html", 34.0, 22.0)?;
+            engine::non_activating(&badge);
+            engine::non_activating(&card);
+
+            let open = MenuItem::with_id(app, "open", "Settings…", true, None::<&str>)?;
+            let pause = MenuItem::with_id(app, "pause", format!("Pause {}", config::NAME), true, None::<&str>)?;
+            let _ = PAUSE_ITEM.set(pause.clone());
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
+            #[allow(deprecated)]
+            TrayIconBuilder::with_id("main")
+                .icon(Image::from_bytes(TRAY)?)
+                .icon_as_template(true)
+                .tooltip(config::NAME)
+                .menu(&menu)
+                .on_menu_event(|app, ev| match ev.id.as_ref() {
+                    "open" => show_settings(app),
+                    "pause" => {
+                        let paused = !config::load().paused;
+                        let _ = save(Settings { paused: Some(paused), ..Default::default() });
+                        show_paused(app, paused);
+                        let _ = app.emit("settings", ());
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+
+            {
+                use tauri_plugin_global_shortcut::{GlobalShortcutExt, Modifiers, Shortcut};
+                for (name, code) in SHORTCUTS {
+                    if let Err(e) = app.global_shortcut().register(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), code)) {
+                        eprintln!("shortcut {name}: {e}");
+                    }
+                }
+            }
+            let c = config::load();
+            if !ax::is_trusted() || c.api_url.is_empty() || c.refresh_token.is_none() {
+                show_settings(&h);
+            }
+            engine::spawn(h.clone(), state.clone());
+            if config::DEV || std::env::var("INMARGIN_DEBUG").is_ok() {
+                debug::spawn(h, state.clone());
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state, save_settings, sign_in, sign_out, request_permission, card_action, apply_rewrite, badge_click, close_card,
+            card_height, open_portal, card_nav, exclude_app, open_settings, apply_all, version, use_version, page_error
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running InMargin");
+}

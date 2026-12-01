@@ -1,0 +1,1517 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "InMargin API",
+    "version": "0.1.0",
+    "license": {
+      "name": "MIT",
+      "url": "https://opensource.org/license/mit"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:41711"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "oauth2": {
+        "type": "oauth2",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "http://localhost:41710/api/auth/oauth2/authorize",
+            "tokenUrl": "http://localhost:41710/api/auth/oauth2/token",
+            "scopes": {
+              "check": "Send text to be checked or rewritten (it is not stored)",
+              "memory:read": "Read your writing memory: samples, issues and patterns",
+              "memory:write": "Add to your writing memory"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "CheckResult": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "description": "The text's language (ISO 639-1)",
+            "example": "en"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            }
+          },
+          "rewrite": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The whole text as a fluent writer would say it, when it reads unnaturally; null when it is fine"
+          },
+          "model": {
+            "type": "string"
+          },
+          "took_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "language",
+          "issues",
+          "rewrite",
+          "model",
+          "took_ms"
+        ]
+      },
+      "Issue": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Where `original` starts in the text, in UTF-16 code units"
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Where it ends (exclusive)"
+          },
+          "original": {
+            "type": "string",
+            "description": "The text as written",
+            "example": "depend of"
+          },
+          "fix": {
+            "type": "string",
+            "description": "What to write instead",
+            "example": "depend on"
+          },
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "suggestion"
+            ],
+            "description": "error: wrong; suggestion: correct but unnatural"
+          },
+          "hint": {
+            "type": "string",
+            "description": "A nudge that does not give the answer away",
+            "example": "Check the preposition after this verb."
+          },
+          "explanation": {
+            "type": "string",
+            "description": "Why, once the fix is shown"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "original",
+          "fix",
+          "category",
+          "severity",
+          "hint",
+          "explanation"
+        ]
+      },
+      "Category": {
+        "type": "string",
+        "enum": [
+          "grammar",
+          "preposition",
+          "article",
+          "verb_tense",
+          "word_choice",
+          "collocation",
+          "word_order",
+          "false_friend",
+          "spelling",
+          "punctuation",
+          "tone",
+          "clarity",
+          "other"
+        ],
+        "description": "What kind of mistake it is"
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ]
+      },
+      "CheckRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000
+          },
+          "language": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 16,
+            "example": "pt-BR",
+            "description": "The text's language when the client knows it (detected on the device); else the model tells"
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "description": "Where it is being written: a bundle id or a site",
+            "example": "com.tinyspeck.slackmacgap"
+          },
+          "native_language": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 16,
+            "example": "pt-BR",
+            "description": "The writer's first language; shapes hints and the mistakes looked for"
+          },
+          "hint_language": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 16,
+            "example": "pt-BR",
+            "description": "Language of hints and explanations for text in another language than the writer's own; text in their own language gets hints in it. Default English"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "Sample": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string"
+          },
+          "original": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "typing",
+              "rewrite",
+              "manual"
+            ]
+          },
+          "captured_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "checked": {
+            "type": "boolean",
+            "description": "false until the server has checked a sample sent without issues"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SampleIssue"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "original",
+          "app",
+          "language",
+          "source",
+          "captured_at",
+          "created_at",
+          "checked",
+          "issues"
+        ]
+      },
+      "SampleIssue": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Issue"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/Action"
+              }
+            }
+          }
+        ]
+      },
+      "Action": {
+        "type": "string",
+        "enum": [
+          "none",
+          "revealed",
+          "accepted",
+          "dismissed"
+        ],
+        "default": "none",
+        "description": "What the writer did with an issue: none, revealed (asked for the fix), accepted (applied it), dismissed"
+      },
+      "CreateSample": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Chosen by the client: sending it again is the same sample"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "The text as it was sent"
+          },
+          "original": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20000,
+            "description": "For a rewrite: the text before it"
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 2,
+            "maxLength": 16,
+            "example": "pt-BR",
+            "description": "The text's language (ISO 639-1), when known; the server's check tells otherwise"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "typing",
+              "rewrite",
+              "manual"
+            ],
+            "default": "typing"
+          },
+          "captured_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "issues": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SampleIssue"
+            },
+            "maxItems": 200,
+            "description": "The issues found while writing, with what the writer did; offsets in `text` as sent, where an accepted issue spans its fix (it was applied). null: the server checks it"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "captured_at",
+          "issues"
+        ]
+      },
+      "Me": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "The user id"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "The workspace the token acts in"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The OAuth client that obtained the token"
+          }
+        },
+        "required": [
+          "subject",
+          "workspace",
+          "scopes",
+          "client"
+        ]
+      },
+      "Stats": {
+        "type": "object",
+        "properties": {
+          "samples": {
+            "type": "integer"
+          },
+          "words": {
+            "type": "integer"
+          },
+          "issues": {
+            "type": "integer"
+          },
+          "issues_per_100_words": {
+            "type": "number"
+          },
+          "by_category": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "category": {
+                  "$ref": "#/components/schemas/Category"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "category",
+                "count"
+              ]
+            }
+          },
+          "by_language": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "language": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "samples": {
+                  "type": "integer"
+                },
+                "words": {
+                  "type": "integer"
+                },
+                "issues": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "language",
+                "samples",
+                "words",
+                "issues"
+              ]
+            }
+          }
+        },
+        "required": [
+          "samples",
+          "words",
+          "issues",
+          "issues_per_100_words",
+          "by_category",
+          "by_language"
+        ]
+      },
+      "IssueOccurrence": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SampleIssue"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "sample_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "app": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "language": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "captured_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "sentence": {
+                "type": "string",
+                "description": "The sentence of the sample it is in"
+              }
+            },
+            "required": [
+              "id",
+              "sample_id",
+              "app",
+              "language",
+              "captured_at",
+              "sentence"
+            ]
+          }
+        ]
+      },
+      "Pattern": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "original→fix, lowercased, plain quotes",
+            "example": "depend of→depend on"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "original": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "revealed": {
+            "type": "integer",
+            "description": "How many times the fix was asked for"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Recent sentences it was in"
+          }
+        },
+        "required": [
+          "key",
+          "language",
+          "category",
+          "original",
+          "fix",
+          "count",
+          "revealed",
+          "last_seen",
+          "examples"
+        ]
+      },
+      "RewriteResult": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "took_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "text",
+          "model",
+          "took_ms"
+        ]
+      },
+      "RewriteRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "neutral",
+              "formal",
+              "casual",
+              "concise",
+              "friendly"
+            ],
+            "default": "neutral"
+          },
+          "native_language": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 16,
+            "example": "pt-BR"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/v1/check": {
+      "post": {
+        "operationId": "check",
+        "tags": [
+          "writing"
+        ],
+        "summary": "Find mistakes in a text",
+        "description": "Nothing is stored. Each issue has a hint that does not give the answer, and the fix.",
+        "security": [
+          {
+            "oauth2": [
+              "check"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "check"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The issues, in text order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No language model is configured, or it failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/samples": {
+      "post": {
+        "operationId": "createSample",
+        "tags": [
+          "memory"
+        ],
+        "summary": "Remember a text that was sent",
+        "description": "Idempotent by `id`. Sent without issues, the server checks it in the background.",
+        "security": [
+          {
+            "oauth2": [
+              "memory:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:write"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSample"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sample",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sample"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listSamples",
+        "tags": [
+          "memory"
+        ],
+        "summary": "What was written, newest first",
+        "security": [
+          {
+            "oauth2": [
+              "memory:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:read"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "`next` from the previous page"
+            },
+            "required": false,
+            "description": "`next` from the previous page",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Only samples containing these words"
+            },
+            "required": false,
+            "description": "Only samples containing these words",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 16,
+              "description": "Only text in this language (ISO 639-1)",
+              "example": "pt"
+            },
+            "required": false,
+            "description": "Only text in this language (ISO 639-1)",
+            "name": "language",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Captured at or after"
+            },
+            "required": false,
+            "description": "Captured at or after",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Captured before"
+            },
+            "required": false,
+            "description": "Captured before",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of samples",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Sample"
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Cursor for the next page; null at the end"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/samples/{id}": {
+      "delete": {
+        "operationId": "deleteSample",
+        "tags": [
+          "memory"
+        ],
+        "summary": "Forget a sample",
+        "security": [
+          {
+            "oauth2": [
+              "memory:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:write"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Forgotten"
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "getSample",
+        "tags": [
+          "memory"
+        ],
+        "summary": "A sample with its issues",
+        "security": [
+          {
+            "oauth2": [
+              "memory:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:read"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sample",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sample"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "operationId": "getMe",
+        "tags": [
+          "identity"
+        ],
+        "summary": "Who the token is",
+        "security": [
+          {
+            "oauth2": []
+          }
+        ],
+        "x-scopes": [],
+        "responses": {
+          "200": {
+            "description": "The token's subject, workspace and scopes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stats": {
+      "get": {
+        "operationId": "getStats",
+        "tags": [
+          "memory"
+        ],
+        "summary": "How much was written and how many mistakes, by category",
+        "security": [
+          {
+            "oauth2": [
+              "memory:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:read"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 16,
+              "description": "Only text in this language (ISO 639-1)",
+              "example": "pt"
+            },
+            "required": false,
+            "description": "Only text in this language (ISO 639-1)",
+            "name": "language",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Captured at or after"
+            },
+            "required": false,
+            "description": "Captured at or after",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Captured before"
+            },
+            "required": false,
+            "description": "Captured before",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stats"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/issues": {
+      "get": {
+        "operationId": "listIssues",
+        "tags": [
+          "memory"
+        ],
+        "summary": "Mistakes made, newest first",
+        "security": [
+          {
+            "oauth2": [
+              "memory:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:read"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/Category"
+            },
+            "required": false,
+            "description": "What kind of mistake it is",
+            "name": "category",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 400,
+              "description": "Only this pattern's occurrences (Pattern.key)"
+            },
+            "required": false,
+            "description": "Only this pattern's occurrences (Pattern.key)",
+            "name": "pattern",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 16,
+              "description": "Only text in this language (ISO 639-1)",
+              "example": "pt"
+            },
+            "required": false,
+            "description": "Only text in this language (ISO 639-1)",
+            "name": "language",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Captured at or after"
+            },
+            "required": false,
+            "description": "Captured at or after",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Captured before"
+            },
+            "required": false,
+            "description": "Captured before",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of issues",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/IssueOccurrence"
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Cursor for the next page; null at the end"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/patterns": {
+      "get": {
+        "operationId": "listPatterns",
+        "tags": [
+          "memory"
+        ],
+        "summary": "Mistakes that repeat, most frequent first",
+        "security": [
+          {
+            "oauth2": [
+              "memory:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:read"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 20
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/Category"
+            },
+            "required": false,
+            "description": "What kind of mistake it is",
+            "name": "category",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "required": false,
+            "name": "min_count",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 16,
+              "description": "Only text in this language (ISO 639-1)",
+              "example": "pt"
+            },
+            "required": false,
+            "description": "Only text in this language (ISO 639-1)",
+            "name": "language",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Captured at or after"
+            },
+            "required": false,
+            "description": "Captured at or after",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Captured before"
+            },
+            "required": false,
+            "description": "Captured before",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Patterns",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Pattern"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/rewrite": {
+      "post": {
+        "operationId": "rewrite",
+        "tags": [
+          "writing"
+        ],
+        "summary": "Rewrite a text in a tone",
+        "description": "Nothing is stored; send the result as a sample (source rewrite) if it is used.",
+        "security": [
+          {
+            "oauth2": [
+              "check"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "check"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RewriteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The rewritten text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewriteResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No language model is configured, or it failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}

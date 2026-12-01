@@ -1,0 +1,291 @@
+// End to end on a real Mac: the dev app (inmargin Dev, its test door on :41718) watches the lab app (:41717) while
+// keys are typed into each kind of text field. Checks what the app sees and draws, the hint card, applying a fix in
+// the field, and that a sent message lands in the memory with what was done to each issue.
+//   bun scripts/e2e.ts [native|textarea|editable…]
+// Needs: the backend (scripts/dev.sh up), "inmargin Dev" and "inmargin Lab" open on the Mac, the app allowed in
+// Accessibility, and both ports reachable here — scripts/mac.sh tunnel does that. No keyboard events are sent: the lab
+// types into its own fields, so a test never types into another app.
+import { createClient } from "@inmargin/sdk";
+
+// AUTH_URL / API_URL from .env (Bun loads it): the addresses the Mac reaches the backend at.
+const AUTH = process.env.AUTH_URL ?? "http://localhost:41710";
+const API = process.env.API_URL ?? "http://localhost:41711";
+const APPDOOR = process.env.APP_DOOR ?? "http://127.0.0.1:41718";
+const LAB = process.env.LAB_DOOR ?? "http://127.0.0.1:41717";
+const FIELDS = process.argv.slice(2).length ? process.argv.slice(2) : ["native", "textarea", "editable"];
+const SHOTS = process.env.SHOTS;
+const LAB_APP = "dev.inmargin.lab";
+// chrome-textarea / chrome-editable: the same fields in a real Chromium (a Chrome of its own the lab opens).
+const CHROME = "com.google.Chrome";
+const appOf = (field: string) => (field.startsWith("chrome-") ? CHROME : LAB_APP);
+let chromePid = 0;   // a folder on the Mac to screenshot into, when Screen Recording is allowed
+
+let failures = 0;
+const step = (name: string, ok: boolean, detail?: unknown) => {
+  console.log(`${ok ? "✓" : "✗"} ${name}`, detail === undefined ? "" : typeof detail === "string" ? detail : JSON.stringify(detail));
+  if (!ok) failures++;
+  return ok;
+};
+const door = async (path: string, body?: unknown) => {
+  const r = await fetch(`${APPDOOR}${path}`, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return r.json() as Promise<any>;
+};
+const lab = async (path: string) => (await fetch(`${LAB}${path}`)).json() as Promise<any>;
+const until = async <T>(what: () => Promise<T>, ok: (v: T) => boolean, ms = 15000): Promise<T> => {
+  const end = Date.now() + ms;
+  let v = await what();
+  while (!ok(v) && Date.now() < end) { await Bun.sleep(200); v = await what(); }
+  return v;
+};
+
+// A user of its own, signed in through the same OAuth flow the app uses (see scripts/smoke.ts).
+async function signUp(): Promise<{ access_token: string; refresh_token?: string; expires_in?: number }> {
+  const REDIRECT = "http://127.0.0.1:41719/callback";
+  const jar = new Map<string, string>();
+  const go = async (url: string, init: RequestInit = {}) => {
+    const res = await fetch(url, { ...init, redirect: "manual", headers: { ...init.headers, cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") } });
+    for (const c of res.headers.getSetCookie()) { const [kv] = c.split(";"); const i = kv!.indexOf("="); jar.set(kv!.slice(0, i), kv!.slice(i + 1)); }
+    return res;
+  };
+  const b64 = (b: ArrayBuffer | Uint8Array) => Buffer.from(b as ArrayBuffer).toString("base64url");
+  const verifier = b64(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  const q = new URLSearchParams({ response_type: "code", client_id: "inmargin-desktop", redirect_uri: REDIRECT, state: "e",
+    scope: "openid profile email offline_access check memory:read memory:write", code_challenge: challenge, code_challenge_method: "S256", resource: API });
+  let loc = (await go(`${AUTH}/api/auth/oauth2/authorize?${q}`)).headers.get("location") ?? "";
+  const form = (o: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o) });
+  let res = await go(new URL(loc, AUTH).href.replace("/sign-in", "/sign-up"), form({ email: `e2e+${Date.now()}@inmargin.dev`, password: "e2e-password-1", name: "E2E" }));
+  loc = res.headers.get("location") ?? "";
+  while (loc && !loc.startsWith(REDIRECT)) { res = await go(new URL(loc, AUTH).href); loc = res.headers.get("location") ?? ""; }
+  const code = new URL(loc).searchParams.get("code")!;
+  const tok = await fetch(`${AUTH}/api/auth/oauth2/token`, form({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: "inmargin-desktop", code_verifier: verifier, resource: API }));
+  return tok.json() as any;
+}
+
+const st0 = await door("/state");
+if (!step("the app is allowed in Accessibility", st0.trusted, st0.idle_reason)) process.exit(1);
+await lab("/move?to=top");
+if (FIELDS.some((f) => f.startsWith("chrome-"))) {
+  chromePid = await lab("/chrome/open");
+  await Bun.sleep(4000);   // Chrome starting, the page loading
+}
+const tokens = await signUp();
+await door("/session", { ...tokens, api_url: API, auth_url: AUTH });
+await door("/settings", { paused: false, remember: true });
+const im = createClient({ baseUrl: API, token: tokens.access_token });
+step("the app is signed in", (await until(() => door("/state"), (s) => s.signed_in)).signed_in);
+
+// Each run's own text: the app doesn't remember the same message twice (12 h), so a repeated run would send nothing.
+const RUN = String(Date.now() % 100000);
+const BASE = `Hi team, I'm agree with the plan but it will depend of the review ${RUN}`;
+// Fields may turn ' into ’ as it is typed (macOS smart quotes): compare without quote styles.
+const same = (a?: string, b?: string) => a !== undefined && b !== undefined && a.replace(/[‘’]/g, "'") === b.replace(/[‘’]/g, "'");
+for (const field of FIELDS) {
+  console.log(`\n── ${field}`);
+  // Each field its own text too: the same message twice isn't remembered.
+  const TEXT = `${BASE} ${field}`;
+  await lab("/reset");
+  // Bring the lab to the front and focus the field, until the app follows it (macOS can take a moment).
+  // Bring the lab to the front, focus the field, type. On a Mac someone is also using, the keyboard can be taken
+  // away mid-way: then again, up to three times (the app refuses to type anywhere but the lab).
+  let s: any = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await lab("/reset");
+    let active = "";
+    for (let tries = 0; tries < 4 && active !== field; tries++) {
+      await door("/front", appOf(field) === CHROME ? { pid: chromePid } : { bundle: LAB_APP });
+      await lab(`/focus?f=${field}`);
+      active = await until(() => lab(`/active?f=${field}`), (a) => a === field, 2500);
+    }
+    if (active !== field) continue;
+    await Bun.sleep(300);
+    s = await until(() => door("/state"), (s) => s.current?.bundle === appOf(field) && s.current.text.trim() === "", 3000);
+    // The lab types into its field itself (its input path, no keyboard events: nothing can reach another app).
+    await lab(`/type?f=${field}&text=${encodeURIComponent(TEXT)}`);
+    s = await until(() => door("/state"), (s) => same(s.current?.text, TEXT), 8000);
+    if (same(s.current?.text, TEXT)) break;
+    console.log(`   attempt ${attempt}: lab has ${JSON.stringify(await lab(`/text?f=${field}`))}, app sees ${JSON.stringify(s.current?.text ?? s.idle_reason)}`);
+  }
+  step("follows the lab's field, reads what is typed", same(s?.current?.text, TEXT), s?.current ? `${s.current.role}: ${s.current.text}` : s?.idle_reason);
+  const typed: string = s.current?.text ?? TEXT;
+
+  // Chromium's <textarea> says where nothing is (no ranges, no caret, no runs): no underlines there, the badge and the
+  // panel only.
+  const placeless = field === "chrome-textarea";
+  s = await until(() => door("/state"), (s) => s.current?.status === "checked" && (placeless || s.paint.marks.length === s.current.issues.length), 20000);
+  const issues: any[] = s.current?.issues ?? [];
+  if (!step("checks after the pause", s.current?.status === "checked" && issues.length >= 2, issues.map((i) => `${i.original}→${i.fix}`))) {
+    console.log("   state:", JSON.stringify({ status: s.current?.status, text: s.current?.text, last_check: s.last_check, last_error: s.last_error, idle: s.idle_reason }));
+  }
+  const frame = s.current?.frame;
+  const rects: [number, any[]][] = s.current?.rects ?? [];
+  const inside = (r: any) => frame && r.x >= frame.x - 2 && r.y >= frame.y - 2 && r.x + r.w <= frame.x + frame.w + 2 && r.y + r.h <= frame.y + frame.h + 2;
+  if (placeless) {
+    step("a field that tells no places: no underlines, the badge counts them all", s.paint.marks.length === 0 && s.paint.open === issues.length && !!s.windows.badge, { open: s.paint.open });
+  } else {
+  step("every issue has a place on screen, inside the field", rects.length === issues.length && rects.every(([, rs]) => rs.length > 0 && rs.every(inside)), rects.map(([n, rs]) => [n, rs.map((r: any) => [Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h)])]));
+  step("the overlay paints them", s.paint.visible && s.paint.marks.length === issues.length && s.paint.open === issues.length);
+  const near = (a: any, b: any) => a && b && ["x", "y", "w"].every((k) => Math.abs(a[k] - b[k]) < 2);
+  step("the overlay window sits on the field", near(s.windows.overlay, frame), { overlay: s.windows.overlay, field: frame });
+  const badge = s.windows.badge;
+  step("the badge sits in the field's bottom right corner", badge && badge.x > frame.x + frame.w - 50 && badge.x + badge.w <= frame.x + frame.w && badge.y + badge.h <= frame.y + frame.h && badge.y > frame.y + frame.h - 40, badge);
+  if (SHOTS) await door("/screenshot", { path: `${SHOTS}/${field}-1-underlines.png`, rect: [frame.x - 10, frame.y - 30, frame.w + 20, frame.h + 200] });
+
+  }
+  // The hint card: a hover opens it, its page draws it (and reports its height), the answer isn't in it yet.
+  if (!placeless) {
+  await door("/hover", { n: 0 });
+  let card = await until(() => door("/state"), (s) => s.card && s.card.rect.h !== 140 && s.card_view?.issue, 4000);
+  const v = card.card_view;
+  const hovered = rects.find(([n]) => n === 0)?.[1][0];
+  const cw = card.windows.card;
+  const placed = hovered && cw && (Math.abs(cw.y - (hovered.y + hovered.h + 6)) < 2 || Math.abs(cw.y + cw.h - (hovered.y - 6)) < 2);
+  step("a hover opens the hint card next to its words, drawn", !!v && !!cw && cw.h > 40 && cw.h < 400 && placed,
+    { card: cw, words: hovered, hint: v?.issue?.[1]?.hint });
+  }
+  await Bun.sleep(800);   // a person reads the hint before reaching for the badge
+  const opened = await door("/panel", {});
+  const p0 = await until(() => door("/state"), (s) => s.card_view?.mode === "panel", 3000);
+  if (p0.card_view?.mode !== "panel") console.log("   panel didn't open:", JSON.stringify(opened), JSON.stringify(p0.card), p0.current?.bundle, p0.idle_reason);
+  await Bun.sleep(600);   // its page draws, then reports its height
+  const card = await door("/state");
+  const panel = card.windows.card;
+  // Under the field, or above it when the screen ends first; right edges aligned (the badge's corner).
+  const under = panel && Math.abs(panel.y - (frame.y + frame.h + 6)) < 2, over = panel && Math.abs(panel.y + panel.h - (frame.y - 6)) < 2;
+  step("the badge opens the panel next to the field, right edges aligned, with every issue and the smoother version",
+    card.card_view?.mode === "panel" && card.card_view.issues.length === issues.length && !!card.card_view.rewrite && panel
+      && (under || over) && Math.abs(panel.x + panel.w - (frame.x + frame.w)) < 2 && panel.h !== 320,
+    { panel, field: frame });
+  await door("/panel", {});
+
+  // The writer asks for the answer to the first issue, applies it, and ignores the second.
+  const agree = issues.findIndex((i) => /agree/i.test(i.original));
+  const dep = issues.findIndex((i) => /depend/i.test(i.original));
+  if (!step("found both planted mistakes", agree >= 0 && dep >= 0)) continue;
+  await door("/action", { n: dep, action: "reveal" });
+  s = await door("/state");
+  step("reveal marks it", s.current.issues[dep].action === "revealed");
+  const accepted = await door("/action", { n: agree, action: "accept" });
+  const fixed = typed.replace(issues[agree].original, issues[agree].fix);
+  const labText = await until(() => lab(`/text?f=${field}`), (t) => t === fixed, 4000);
+  step("applying writes the fix into the field", labText === fixed, accepted.error ?? labText);
+  s = await until(() => door("/state"), (s) => s.current?.text === fixed, 4000);
+  step("…and the app follows it", s.current?.text === fixed && s.current.issues[agree].action === "accepted", s.current?.issues.map((i: any) => `${i.original}:${i.action}`));
+  if (SHOTS) await door("/screenshot", { path: `${SHOTS}/${field}-2-applied.png`, rect: [frame.x - 10, frame.y - 30, frame.w + 20, frame.h + 200] });
+
+  // Enter sends: the lab empties the field, the app sees it, the sample goes to the memory.
+  const before = (await im.samples.list()).items.length;
+  await door("/return", {});
+  await lab(`/enter?f=${field}`);
+  const sentLog = await until(() => lab("/sent"), (l) => l.length === 1, 4000);
+  step("the lab sent it", sentLog.length === 1 && sentLog[0].text === fixed, sentLog);
+  s = await until(() => door("/state"), (s) => s.pending === 0 && s.current?.text === "", 8000);
+  const samples = await until(() => im.samples.list(), (p) => p.items.length > before, 25000);
+  const sample = samples.items[0];
+  step("the memory has it, as sent", sample?.text === fixed && sample.app === appOf(field), sample?.text);
+  const acts = Object.fromEntries((sample?.issues ?? []).map((i) => [i.original, i.action]));
+  step("with what was done to each issue", Object.values(acts).includes("accepted") && Object.values(acts).includes("revealed"), acts);
+}
+
+/** The lab's native field in front and followed by the app (after Chrome was in front, it can take a few tries). */
+async function focusLab() {
+  for (let tries = 0; tries < 5; tries++) {
+    await door("/front", { bundle: LAB_APP });
+    await lab("/focus?f=native");
+    const s = await until(() => door("/state"), (s) => s.current?.bundle === LAB_APP && s.current.role === "AXTextArea", 2500);
+    if (s.current?.bundle === LAB_APP) return;
+  }
+}
+
+// ── At the bottom of the screen, with the keyboard: the card flips above the words, shortcuts work through the issues.
+if (FIELDS.includes("native")) {
+  console.log("\n── bottom of the screen, shortcuts");
+  await lab("/move?to=bottom");
+  await lab("/reset");
+  await focusLab();
+  await lab(`/type?f=native&text=${encodeURIComponent(`${BASE} bottom`)}`);
+  let s = await until(() => door("/state"), (s) => s.current?.status === "checked" && s.paint.marks.length >= 2, 20000);
+  const words = s.current.rects.find(([n]: [number]) => n === 0)?.[1][0];
+  const screen = s.screens.find((r: any) => words && words.x >= r.x && words.x < r.x + r.w && words.y >= r.y && words.y < r.y + r.h);
+  await door("/shortcut", { name: "open" });
+  s = await until(() => door("/state"), (s) => s.windows.card && s.card?.rect.h !== 140, 4000);
+  const cw = s.windows.card;
+  step("near the bottom, the card opens above its words, on screen", !!cw && !!screen && cw.y + cw.h <= words.y && cw.y >= screen.y && cw.y + cw.h <= screen.y + screen.h,
+    { card: cw, words, screen });
+  const [p0, total] = s.card_view?.position ?? [0, 0];
+  step("⌃⌥I opened it pinned (at the caret's issue, or the first)", s.card?.pinned && p0 >= 1, s.card_view?.position);
+  const after = (p: number) => (p % total) + 1;
+  await door("/shortcut", { name: "next" });
+  s = await until(() => door("/state"), (s) => s.card_view?.position?.[0] === after(p0), 3000);
+  step("⌃⌥→ goes to the next issue", s.card_view?.position?.[0] === after(p0), s.card_view?.position);
+  await door("/shortcut", { name: "prev" });
+  s = await until(() => door("/state"), (s) => s.card_view?.position?.[0] === p0, 3000);
+  const first = s.card_view?.issue;
+  await door("/shortcut", { name: "primary" });
+  s = await until(() => door("/state"), (s) => s.card_view?.issue?.[1]?.action === "revealed", 3000);
+  step("⌃⌥↩ shows the answer", s.card_view?.issue?.[1]?.action === "revealed");
+  await door("/shortcut", { name: "primary" });
+  const applied = await until(() => lab("/text?f=native"), (t) => first && t.includes(first[1].fix), 4000);
+  step("⌃⌥↩ again applies it", !!first && applied.includes(first[1].fix), applied);
+  s = await until(() => door("/state"), (s) => s.card?.pinned && s.card_view?.issue && s.card_view.issue[0] !== first?.[0], 3000);
+  step("…and the card moves on to the next issue", !!s.card_view?.issue && s.card_view.issue[0] !== first?.[0], s.card_view?.position);
+  for (let k = 0; k < 6 && s.card; k++) {
+    await door("/shortcut", { name: "ignore" });
+    s = await until(() => door("/state"), (x) => !x.card || x.paint.open < s.paint.open, 3000);
+  }
+  step("⌃⌥⌫ ignores them one after another; nothing left, the card closes", !s.card && s.paint.open === 0, s.paint.open);
+  // Fix all: every open fix at once, in the field.
+  await lab("/reset");
+  await lab(`/type?f=native&text=${encodeURIComponent(`${BASE} all`)}`);
+  s = await until(() => door("/state"), (s) => s.current?.status === "checked" && s.paint.open >= 2, 20000);
+  const fixes = (s.current?.issues ?? []).filter((i: any) => i.action === "none");
+  const fixedAll = await door("/fix-all", {});
+  const text = await until(() => lab("/text?f=native"), (t) => fixes.every((i: any) => t.includes(i.fix)), 4000);
+  s = await until(() => door("/state"), (s) => s.paint.open === 0, 3000);
+  step("Fix all applies every fix in the field", fixedAll === fixes.length && fixes.every((i: any) => text.includes(i.fix)) && s.paint.open === 0, { fixedAll, text });
+  await lab("/move?to=top");
+}
+
+// ── What the memory keeps: not another language, not the same message twice; typos are caught.
+if (FIELDS.includes("native")) {
+  console.log("\n── memory hygiene, typos");
+  const count = async () => (await im.samples.list({ limit: 200 })).items.length;
+  const send = async (text: string) => {
+    await lab("/reset");
+    await focusLab();
+    await lab(`/type?f=native&text=${encodeURIComponent(text)}`);
+    return until(() => door("/state"), (s) => ["checked", "idle"].includes(s.current?.status) && s.current?.text?.length >= text.length - 2, 20000);
+  };
+  let n0 = await count();
+  // Any language: Portuguese is checked as Portuguese, and remembered as such.
+  let s = await send(`Fazem dois anos que eu trabalho nesse projeto com vocês ${RUN}.`);
+  const ptIssues = (s.current?.issues ?? []).map((i: any) => `${i.original}→${i.fix}`);
+  step("Portuguese is detected and checked too", s.current?.status === "checked" && s.current?.language === "pt", { language: s.current?.language, issues: ptIssues });
+  await door("/return", {}); await lab("/enter?f=native");
+  await until(count, (n) => n === n0 + 1, 15000);
+  const pt = (await im.samples.list({ language: "pt" })).items;
+  step("…and remembered as Portuguese", pt.length === 1 && pt[0]!.text.startsWith("Fazem"), pt.map((x) => x.language));
+  n0 = await count();
+  // Clearing a field (no Return) is not sending.
+  await send(`Never mind, I will write this later ${RUN}.`);
+  await lab("/reset");
+  await Bun.sleep(2500);
+  step("a field cleared without Return is not remembered", (await count()) === n0);
+
+  const TYPOS = `I will send teh report tomorow morning to the whole team ${RUN}.`;
+  s = await send(TYPOS);
+  const typos = (s.current?.issues ?? []).filter((i: any) => i.category === "spelling").map((i: any) => i.original);
+  step("typos are caught", typos.includes("teh") && typos.includes("tomorow"), typos);
+  await door("/return", {}); await lab("/enter?f=native");
+  await until(count, (n) => n === n0 + 1, 15000);
+  s = await send(TYPOS);
+  await door("/return", {}); await lab("/enter?f=native");
+  await Bun.sleep(3000);
+  step("the same message twice is remembered once", (await count()) === n0 + 1);
+}
+
+const patterns = await im.patterns.list({});
+step("\npatterns build up across fields", patterns.items.some((p) => p.count >= FIELDS.length), patterns.items.map((p) => `${p.key} ×${p.count}`));
+await door("/session/restore", {});   // the person's own sign-in back
+console.log(failures ? `\n${failures} failed` : "\ne2e ok");
+process.exit(failures ? 1 : 0);

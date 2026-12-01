@@ -1,0 +1,9 @@
+{
+  "name": "@inmargin/checker",
+  "version": "0.0.0",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "test": "bun test", "typecheck": "tsc --noEmit" },
+  "dependencies": { "@hono/zod-openapi": "1.6.3", "@inmargin/contract": "workspace:*" }
+}

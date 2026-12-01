@@ -1,0 +1,110 @@
+// End-to-end check, as the Mac app does it, through the SDK: a new user signs up inside an OAuth flow (authorization
+// code + PKCE, the first-party client "inmargin-desktop"), gets a token, checks a text, sends samples (with issues,
+// and without, for the worker), and reads the memory back: samples, issues, patterns, stats. Then isolation.
+//   bun scripts/smoke.ts            (auth, api and worker running; LLM_PROVIDER=fake gives fixed answers)
+import { createClient, InmarginError } from "@inmargin/sdk";
+
+const AUTH = process.env.AUTH_URL ?? "http://localhost:41710";
+const API = process.env.API_URL ?? "http://localhost:41711";
+const REDIRECT = "http://127.0.0.1:41719/callback";
+const CLIENT = "inmargin-desktop";
+const SCOPE = "openid profile email offline_access check memory:read memory:write";
+
+const step = (name: string, ok: boolean, detail?: unknown) => { console.log(`${ok ? "✓" : "✗"} ${name}`, detail ?? ""); if (!ok) process.exit(1); };
+const b64url = (b: ArrayBuffer | Uint8Array) => Buffer.from(b as ArrayBuffer).toString("base64url");
+const form = (o: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o) });
+
+/** A fresh user, signed up through the desktop app's own OAuth flow; returns an access token. */
+async function signUp(email: string): Promise<string> {
+  const jar = new Map<string, string>();
+  const go = async (url: string, init: RequestInit = {}) => {
+    const res = await fetch(url, { ...init, redirect: "manual", headers: { ...init.headers, cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") } });
+    for (const c of res.headers.getSetCookie()) { const [kv] = c.split(";"); const i = kv!.indexOf("="); jar.set(kv!.slice(0, i), kv!.slice(i + 1)); }
+    return res;
+  };
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  const q = new URLSearchParams({ response_type: "code", client_id: CLIENT, redirect_uri: REDIRECT, state: "s", scope: SCOPE,
+    code_challenge: challenge, code_challenge_method: "S256", resource: API });
+  let loc = (await go(`${AUTH}/api/auth/oauth2/authorize?${q}`)).headers.get("location") ?? "";
+  step("authorize → sign-in", loc.includes("/sign-in"), loc.slice(0, 60));
+  let res = await go(new URL(loc, AUTH).href.replace("/sign-in", "/sign-up"), form({ email, password: "smoke-password-1", name: "Smoke" }));
+  loc = res.headers.get("location") ?? "";
+  while (loc && !loc.startsWith(REDIRECT) && !loc.includes("error=")) { res = await go(new URL(loc, AUTH).href); loc = res.headers.get("location") ?? ""; }
+  const code = loc.startsWith(REDIRECT) ? new URL(loc).searchParams.get("code") : null;
+  step("sign-up returns a code (first-party: no consent)", !!code, loc.slice(0, 100));
+  const tok = await fetch(`${AUTH}/api/auth/oauth2/token`, form({ grant_type: "authorization_code", code: code!, redirect_uri: REDIRECT, client_id: CLIENT, code_verifier: verifier, resource: API }));
+  const t = await tok.json() as { access_token: string; refresh_token?: string };
+  step("token exchange", tok.ok && !!t.access_token, `refresh: ${!!t.refresh_token}`);
+  return t.access_token;
+}
+
+const token = await signUp(`smoke+${Date.now()}@inmargin.dev`);
+const im = createClient({ baseUrl: API, token });
+
+const me = await im.me();
+step("me", !!me.workspace && me.scopes.includes("check"), { workspace: me.workspace, client: me.client });
+
+// 1. checking: what the Mac app does after a pause in typing
+const text = "Hi team, I'm agree with the plan but it will depend of the review. I will send the doc until Friday.";
+const r = await im.check({ text, native_language: "pt-BR", app: "com.tinyspeck.slackmacgap" });
+step("check finds issues", r.issues.length >= 2, r.issues.map((i) => `${i.original}→${i.fix} (${i.category})`));
+step("offsets point at the quotes", r.issues.every((i) => text.slice(i.start, i.end) === i.original));
+step("hints don't give the fix away", r.issues.every((i) => !i.hint.toLowerCase().includes(i.fix.toLowerCase())), r.issues.map((i) => i.hint));
+const rw = await im.rewrite({ text: "can you explain me the informations?", tone: "formal" });
+step("rewrite", rw.text.length > 0, rw.text);
+
+// 2. remembering: what the Mac app sends when a message goes out
+const sent = { id: crypto.randomUUID(), text, app: "com.tinyspeck.slackmacgap", language: "en", source: "typing" as const, captured_at: new Date().toISOString(),
+  issues: r.issues.map((i, n) => ({ ...i, action: n === 0 ? "revealed" as const : "none" as const })) };
+const s1 = await im.samples.create(sent);
+step("sample with issues", s1.checked && s1.issues.length === r.issues.length && s1.issues[0]!.action === "revealed");
+const again = await im.samples.create(sent);
+step("same id again is the same sample", again.id === s1.id && again.issues.length === s1.issues.length);
+const bad = await im.samples.create({ ...sent, id: crypto.randomUUID(), issues: [{ ...r.issues[0]!, start: 0, end: 3, action: "none" }] });
+step("issues whose offsets don't match are dropped", bad.issues.length === 0);
+await im.samples.delete(bad.id);
+
+const later = await im.samples.create({ id: crypto.randomUUID(), text: "It depends of the budget, I'm agree.", source: "typing", captured_at: new Date().toISOString(), issues: null });
+step("sample without issues waits for the worker", !later.checked);
+let checked = later;
+for (let i = 0; i < 100 && !checked.checked; i++) { await Bun.sleep(250); checked = await im.samples.get(later.id); }
+step("the worker checked it", checked.checked && checked.issues.length > 0, checked.issues.map((i) => i.original));
+
+// 3. the memory
+const samples = await im.samples.list({ limit: 10 });
+step("samples, newest first", samples.items.length === 2 && samples.items[0]!.id === later.id);
+const found = await im.samples.list({ q: "review" });
+step("samples by words", found.items.length === 1 && found.items[0]!.id === s1.id);
+const issues = await im.issues.list({ category: "grammar" });
+step("issues by category, with their sentence", issues.items.length >= 1 && issues.items.every((i) => i.sentence.length > 0), issues.items.map((i) => i.sentence));
+const patterns = await im.patterns.list({});
+const agree = patterns.items.find((p) => p.original.toLowerCase().includes("agree"));
+step("patterns group the same mistake", !!agree && agree.count === 2, patterns.items.map((p) => `${p.key} ×${p.count} (revealed ${p.revealed})`));
+const occ = await im.issues.list({ pattern: agree!.key });
+step("a pattern's occurrences", occ.items.length === 2);
+const stats = await im.stats();
+step("stats", stats.samples === 2 && stats.issues >= 3 && stats.words > 20, { samples: stats.samples, issues: stats.issues });
+
+// 3b. any language: Portuguese is checked in Portuguese and kept apart
+const pt = "Fazem dois anos que eu trabalho nesse projeto.";
+const rp = await im.check({ text: pt, native_language: "pt-BR" });
+step("Portuguese is checked too, as Portuguese", rp.language === "pt" && rp.issues.length >= 1, { language: rp.language, issues: rp.issues.map((i) => `${i.original}→${i.fix}`) });
+await im.samples.create({ id: crypto.randomUUID(), text: pt, language: "pt-BR", source: "typing", captured_at: new Date().toISOString(),
+  issues: rp.issues.map((i) => ({ ...i, action: "none" as const })) });
+const ptOnly = await im.samples.list({ language: "pt" });
+step("samples by language", ptOnly.items.length === 1 && ptOnly.items[0]!.language === "pt");
+const byLang = await im.stats();
+step("stats by language", byLang.by_language.some((l) => l.language === "pt" && l.samples === 1 && l.issues >= 1) && byLang.by_language.some((l) => l.language === "en"), byLang.by_language);
+const enPatterns = await im.patterns.list({ language: "en" });
+step("patterns by language", enPatterns.items.every((p) => p.language === "en") && enPatterns.items.length > 0);
+
+// 4. isolation and auth
+const other = createClient({ baseUrl: API, token: await signUp(`smoke2+${Date.now()}@inmargin.dev`) });
+step("another user sees nothing", (await other.samples.list()).items.length === 0 && (await other.patterns.list()).items.length === 0);
+const denied = await other.samples.get(s1.id).catch((e: InmarginError) => e);
+step("nor another's sample", denied instanceof InmarginError && denied.status === 404);
+const anon = await fetch(`${API}/v1/me`);
+step("no token → 401", anon.status === 401);
+console.log("\nsmoke ok");
+process.exit(0);
