@@ -66,9 +66,8 @@
 
 <h2>While I type</h2>
 <div class="group">
-  <div class="row"><label for="paused">Pause inmargin<span class="sub">Nothing is read or underlined.</span></label><input type="checkbox" class="switch" id="paused"></div>
-  <div class="row"><label for="memory">Remember<span class="sub">What you send, in any language, to look back on. Never searches, address bars or drafts you delete.</span></label><select id="memory">
-    <option value="all">Everything I send</option><option value="mistakes">Only sentences with a mistake</option><option value="off">Nothing</option></select></div>
+  <div class="row"><label for="paused">Pause InMargin<span class="sub">Nothing is read or underlined.</span></label><input type="checkbox" class="switch" id="paused"></div>
+  <div class="row"><label for="memory">Keep what I send<span class="sub">Every message you send, with what was off in it and what you did about it, to look back on in the web app. Never searches, address bars or drafts you delete.</span></label><input type="checkbox" class="switch" id="memory"></div>
 </div>
 
 <h2>Never read in these apps</h2>
@@ -99,7 +98,7 @@
       $("api_url").value = s.api_url; $("auth_url").value = s.auth_url;
       $("native_language").value = s.native_language;
       $("hint_language").value = s.hint_language === s.native_language && s.hint_language !== "en" ? "native" : "en";
-      $("memory").value = s.memory; $("excluded").value = s.excluded.join("\n");
+      $("memory").checked = s.memory !== "off"; $("excluded").value = s.excluded.join("\n");
     }
     $("paused").checked = s.paused;
     const watching = !s.trusted ? ["Needs Accessibility access", "bad"] : s.paused ? ["Paused", ""] : !s.signed_in ? ["Sign in to start", "bad"]
@@ -113,7 +112,7 @@
   const save = () => invoke("save_settings", { settings: {
     api_url: $("api_url").value, auth_url: $("auth_url").value, native_language: $("native_language").value,
     hint_language: $("hint_language").value === "native" ? $("native_language").value : "en",
-    paused: $("paused").checked, memory: $("memory").value, excluded: $("excluded").value.split("\n"),
+    paused: $("paused").checked, memory: $("memory").checked ? "all" : "off", excluded: $("excluded").value.split("\n"),
   } }).then(() => refresh()).catch((e) => ($("error").textContent = e));
   for (const id of ["api_url", "auth_url", "native_language", "hint_language", "paused", "memory", "excluded"]) $(id).addEventListener("change", save);
   $("grant").onclick = () => invoke("request_permission");

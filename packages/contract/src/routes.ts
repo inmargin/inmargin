@@ -9,6 +9,7 @@ const json = <T extends z.ZodTypeAny>(schema: T, description: string) => ({ cont
 const errors = { 401: json(ErrorBody, "Missing or invalid token"), 403: json(ErrorBody, "Token lacks a required scope") };
 const notFound = { 404: json(ErrorBody, "Not found in this workspace") };
 const unavailable = { 503: json(ErrorBody, "No language model is configured, or it failed") };
+const quota = { 429: json(ErrorBody, "Today's checks are used up (the server's CHECK_DAILY_LIMIT); they come back at midnight UTC") };
 const body = <T extends z.ZodTypeAny>(schema: T) => ({ body: { content: { "application/json": { schema } }, required: true } });
 /** Scopes a route requires, read by the API's auth middleware. */
 const needs = (...scopes: Scope[]) => ({ security: [{ oauth2: scopes }], "x-scopes": scopes });
@@ -29,7 +30,7 @@ export const check = createRoute({
   summary: "Find mistakes in a text", description: "Nothing is stored. Each issue has a hint that does not give the answer, and the fix.",
   ...needs("check"),
   request: body(CheckRequest),
-  responses: { 200: json(CheckResult, "The issues, in text order"), ...errors, ...unavailable },
+  responses: { 200: json(CheckResult, "The issues, in text order"), ...errors, ...quota, ...unavailable },
 });
 
 export const rewrite = createRoute({
@@ -37,7 +38,7 @@ export const rewrite = createRoute({
   summary: "Rewrite a text in a tone", description: "Nothing is stored; send the result as a sample (source rewrite) if it is used.",
   ...needs("check"),
   request: body(RewriteRequest),
-  responses: { 200: json(RewriteResult, "The rewritten text"), ...errors, ...unavailable },
+  responses: { 200: json(RewriteResult, "The rewritten text"), ...errors, ...quota, ...unavailable },
 });
 
 export const createSample = createRoute({

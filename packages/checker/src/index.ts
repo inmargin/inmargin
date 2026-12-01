@@ -11,7 +11,7 @@ export const FAKE_LABEL = llm.FAKE ? "fake" : llm.MODEL;
 export { locate, patternKey, sentenceAt, words, type IssueT } from "./locate";
 export { prompt, render, forgetPrompts } from "./prompts";
 
-export type CheckInput = { text: string; app?: string | null; language?: string; native_language?: string; hint_language?: string };
+export type CheckInput = { text: string; app?: string | null; language?: string | null; native_language?: string | null; hint_language?: string | null };
 export type CheckOutput = { language: string; issues: IssueT[]; rewrite: string | null; model: string; took_ms: number };
 
 const ISSUE_SCHEMA = {
@@ -47,7 +47,7 @@ const NAMES: Record<string, string> = {
   hindi: "hi", arabic: "ar", polish: "pl", turkish: "tr", swedish: "sv",
 };
 /** A language as its two-letter base: "pt-BR" → "pt", "English" → "en" (models sometimes answer with names). */
-const base = (l?: string) => {
+const base = (l?: string | null) => {
   const t = l?.trim().toLowerCase();
   if (!t) return undefined;
   // "pt-BR", "Portuguese (Brazil)": the first word, by its code or its name.
@@ -101,7 +101,7 @@ const REWRITE_SCHEMA = {
   schema: { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } },
 };
 
-export async function rewrite(i: { text: string; tone: string; native_language?: string }) {
+export async function rewrite(i: { text: string; tone: string; native_language?: string | null }) {
   const t0 = performance.now();
   const text = llm.FAKE
     ? fakeRewrite(i.text, i.tone)

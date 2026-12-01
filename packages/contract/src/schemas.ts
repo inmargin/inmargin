@@ -38,10 +38,10 @@ export const Language = z.string().min(2).max(16).openapi({ example: "pt-BR" });
 
 export const CheckRequest = z.object({
   text: z.string().min(1).max(10_000),
-  language: Language.optional().openapi({ description: "The text's language when the client knows it (detected on the device); else the model tells" }),
+  language: Language.nullish().openapi({ description: "The text's language when the client knows it (detected on the device); else the model tells" }),
   app: z.string().max(200).nullish().openapi({ description: "Where it is being written: a bundle id or a site", example: "com.tinyspeck.slackmacgap" }),
-  native_language: Language.optional().openapi({ description: "The writer's first language; shapes hints and the mistakes looked for" }),
-  hint_language: Language.optional().openapi({ description: "Language of hints and explanations for text in another language than the writer's own; text in their own language gets hints in it. Default English" }),
+  native_language: Language.nullish().openapi({ description: "The writer's first language; shapes hints and the mistakes looked for" }),
+  hint_language: Language.nullish().openapi({ description: "Language of hints and explanations for text in another language than the writer's own; text in their own language gets hints in it. Default English" }),
 }).openapi("CheckRequest");
 
 export const CheckResult = z.object({
@@ -56,7 +56,7 @@ export const TONES = ["neutral", "formal", "casual", "concise", "friendly"] as c
 export const RewriteRequest = z.object({
   text: z.string().min(1).max(10_000),
   tone: z.enum(TONES).default("neutral"),
-  native_language: Language.optional(),
+  native_language: Language.nullish(),
 }).openapi("RewriteRequest");
 
 export const RewriteResult = z.object({ text: z.string(), model: z.string(), took_ms: z.number().int() }).openapi("RewriteResult");

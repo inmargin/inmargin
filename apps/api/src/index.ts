@@ -7,6 +7,7 @@ import { Queue } from "bullmq";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import IORedis from "ioredis";
+import { quota } from "./quota";
 import { authenticate, requireScopes, type Env } from "./auth";
 import { mountMemory } from "./memory";
 
@@ -16,7 +17,8 @@ const API_URL = env("API_URL", "http://localhost:41711");
 /** Tokens issued for the API, or for the MCP server (apps/mcp), which calls the API with its caller's token. */
 const AUDIENCES = [API_URL, ...(process.env.MCP_URL ? [`${process.env.MCP_URL}/mcp`] : [])];
 const db = connect(env("DATABASE_URL"));
-const queue = new Queue("samples", { connection: new IORedis(env("REDIS_URL", "redis://localhost:41721"), { maxRetriesPerRequest: null }) });
+const redis = new IORedis(env("REDIS_URL", "redis://localhost:41721"), { maxRetriesPerRequest: null });
+const queue = new Queue("samples", { connection: redis });
 // Browser clients (a portal) call the API directly with a Bearer token.
 const ORIGINS = env("WEB_ORIGINS", "http://localhost:41712").split(",");
 
@@ -39,6 +41,9 @@ const unavailable = (e: unknown) => {
   if (e instanceof checker.LlmError) return Response.json({ error: "unavailable", message: e.message }, { status: 503 });
   throw e;
 };
+
+app.use("/v1/check", quota(redis));
+app.use("/v1/rewrite", quota(redis));
 
 app.openapi(routes.check, async (c) => {
   if (!checker.enabled) return c.json({ error: "unavailable", message: "no language model is configured" }, 503);

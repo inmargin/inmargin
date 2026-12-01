@@ -37,11 +37,19 @@ async fn post<T: Serialize, R: for<'de> Deserialize<'de>>(path: &str, body: &T, 
     Ok(res.json().await?)
 }
 
+/// Unknown fields are left out rather than sent as null (a language the device couldn't tell).
+fn without_nulls(mut v: serde_json::Value) -> serde_json::Value {
+    if let Some(o) = v.as_object_mut() {
+        o.retain(|_, x| !x.is_null());
+    }
+    v
+}
+
 pub async fn check(text: &str, app: &str, language: Option<&str>) -> anyhow::Result<CheckResult> {
     let c = config::load();
     post(
         "/v1/check",
-        &serde_json::json!({ "text": text, "app": app, "language": language, "native_language": c.native_language, "hint_language": c.hint_language }),
+        &without_nulls(serde_json::json!({ "text": text, "app": app, "language": language, "native_language": c.native_language, "hint_language": c.hint_language })),
         Duration::from_secs(30),
     )
     .await

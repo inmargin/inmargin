@@ -211,7 +211,7 @@ export interface components {
              * @description The text's language when the client knows it (detected on the device); else the model tells
              * @example pt-BR
              */
-            language?: string;
+            language?: string | null;
             /**
              * @description Where it is being written: a bundle id or a site
              * @example com.tinyspeck.slackmacgap
@@ -221,12 +221,12 @@ export interface components {
              * @description The writer's first language; shapes hints and the mistakes looked for
              * @example pt-BR
              */
-            native_language?: string;
+            native_language?: string | null;
             /**
              * @description Language of hints and explanations for text in another language than the writer's own; text in their own language gets hints in it. Default English
              * @example pt-BR
              */
-            hint_language?: string;
+            hint_language?: string | null;
         };
         Sample: {
             /** Format: uuid */
@@ -348,7 +348,7 @@ export interface components {
              */
             tone: "neutral" | "formal" | "casual" | "concise" | "friendly";
             /** @example pt-BR */
-            native_language?: string;
+            native_language?: string | null;
         };
     };
     responses: never;
@@ -392,6 +392,15 @@ export interface operations {
             };
             /** @description Token lacks a required scope */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Today's checks are used up (the server's CHECK_DAILY_LIMIT); they come back at midnight UTC */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -824,6 +833,15 @@ export interface operations {
             };
             /** @description Token lacks a required scope */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Today's checks are used up (the server's CHECK_DAILY_LIMIT); they come back at midnight UTC */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

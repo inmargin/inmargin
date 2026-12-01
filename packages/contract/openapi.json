@@ -165,7 +165,10 @@
             "maxLength": 10000
           },
           "language": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "minLength": 2,
             "maxLength": 16,
             "example": "pt-BR",
@@ -181,14 +184,20 @@
             "example": "com.tinyspeck.slackmacgap"
           },
           "native_language": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "minLength": 2,
             "maxLength": 16,
             "example": "pt-BR",
             "description": "The writer's first language; shapes hints and the mistakes looked for"
           },
           "hint_language": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "minLength": 2,
             "maxLength": 16,
             "example": "pt-BR",
@@ -609,7 +618,10 @@
             "default": "neutral"
           },
           "native_language": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "minLength": 2,
             "maxLength": 16,
             "example": "pt-BR"
@@ -674,6 +686,16 @@
           },
           "403": {
             "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Today's checks are used up (the server's CHECK_DAILY_LIMIT); they come back at midnight UTC",
             "content": {
               "application/json": {
                 "schema": {
@@ -1491,6 +1513,16 @@
           },
           "403": {
             "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Today's checks are used up (the server's CHECK_DAILY_LIMIT); they come back at midnight UTC",
             "content": {
               "application/json": {
                 "schema": {
