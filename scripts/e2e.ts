@@ -249,12 +249,14 @@ if (FIELDS.includes("native")) {
 // ── Sending with the mouse: a click on a button right before the field empties counts like Return. The test can't
 // click (no events into the system stream), so it checks what can go wrong: the hit test sees the lab's Send button as a
 // button, and the text field next to it as not one.
-{
-  const b = await lab("/send-button");
+for (const where of ["native", "web", ...(chromePid ? ["chrome"] : [])]) {
+  if (where === "chrome") await door("/front", { pid: chromePid }); else await focusLab();
+  const b = await until(() => lab(`/send-button?f=${where}`), (r) => r.w > 0, 5000);
   const on = await door("/button-at", { x: b.x + b.w / 2, y: b.y + b.h / 2 });
-  const off = await door("/button-at", { x: b.x - 60, y: b.y + b.h / 2 });
-  step("a Send button is a button to the hit test", on === true, on);
-  step("the text field next to it is not", off === false, off);
+  // native: the text field to its left; the pages: the contenteditable above it
+  const off = await door("/button-at", where === "native" ? { x: b.x - 60, y: b.y + b.h / 2 } : { x: b.x + 20, y: b.y - 30 });
+  step(`${where}: a Send button is a button to the hit test`, on === true, b);
+  step(`${where}: the text field next to it is not`, off === false, off);
 }
 
 // ── What the memory keeps: not another language, not the same message twice; typos are caught.

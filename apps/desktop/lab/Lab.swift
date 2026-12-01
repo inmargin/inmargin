@@ -44,7 +44,13 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
     </style></head><body>
       <h4>textarea</h4><textarea id=textarea placeholder="Type a message"></textarea>
       <h4>contenteditable</h4><div id=editable contenteditable=true role=textbox aria-multiline=true></div>
+      <button id=send><span>Send</span></button>
       <script>
+        document.getElementById("send").addEventListener("click", () => {
+          const el = document.getElementById("editable");
+          if (el.innerText.trim()) webkit.messageHandlers.sent.postMessage({ field: "editable", text: el.innerText });
+          el.innerHTML = "";
+        });
         for (const id of ["textarea", "editable"]) {
           const el = document.getElementById(id);
           el.addEventListener("keydown", (e) => {
@@ -67,6 +73,16 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         let r = window.convertToScreen(sendButton.convert(sendButton.bounds, to: nil))
         let h = NSScreen.screens.first?.frame.height ?? 0
         return ["x": r.minX, "y": h - r.maxY, "w": r.width, "h": r.height]
+    }
+
+    /// The web page's Send button on screen, in the Accessibility API's coordinates.
+    func webSendButtonFrame(_ done: @escaping ([String: Double]) -> Void) {
+        web.evaluateJavaScript("(() => { const r = document.getElementById('send').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()") { v, _ in
+            guard let a = v as? [Double], a.count == 4 else { return done([:]) }
+            let r = self.window.convertToScreen(self.web.convert(self.web.bounds, to: nil))
+            let h = NSScreen.screens.first?.frame.height ?? 0
+            done(["x": r.minX + a[0], "y": h - r.maxY + a[1], "w": a[2], "h": a[3]])
+        }
     }
 
     func applicationWillTerminate(_ n: Notification) {
@@ -194,8 +210,11 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
     </style></head><body>
       <h4>Chrome textarea</h4><textarea id=textarea></textarea>
       <h4>Chrome contenteditable</h4><div id=editable contenteditable=true role=textbox aria-multiline=true></div>
+      <button id=send onclick="send('editable')"><span>Send</span></button>
       <script>
         const el = (f) => document.getElementById(f);
+        // The Send button on screen (points, top-left of the main screen), for the hit test.
+        const btn = () => { const r = el("send").getBoundingClientRect(); return [screenX + r.left, screenY + (outerHeight - innerHeight) + r.top, r.width, r.height].map(Math.round).join(","); };
         const text = (f) => f === "textarea" ? el(f).value : el(f).innerText;
         function send(f) {
           const t = text(f);
@@ -213,7 +232,7 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
               else if (c.cmd === "enter") send(c.f);
               else if (c.cmd === "reset") { el("textarea").value = ""; el("editable").innerHTML = ""; }
               const active = document.hasFocus() ? (document.activeElement?.id ?? "") : "";
-              await fetch(`/chrome/report?textarea=${encodeURIComponent(text("textarea"))}&editable=${encodeURIComponent(text("editable"))}&active=${active}`);
+              await fetch(`/chrome/report?textarea=${encodeURIComponent(text("textarea"))}&editable=${encodeURIComponent(text("editable"))}&active=${active}&btn=${btn()}`);
             } catch {}
             await new Promise((r) => setTimeout(r, 120));
           }
@@ -266,7 +285,7 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
                 case "/chrome/close": self.chrome?.terminate(); self.chrome = nil; reply("ok")
                 case "/chrome/next": reply(self.chromeQueue.isEmpty ? [:] : self.chromeQueue.removeFirst())
                 case "/chrome/report":
-                    for k in ["textarea", "editable", "active"] { self.chromeState[k] = item(k) }
+                    for k in ["textarea", "editable", "active", "btn"] { self.chromeState[k] = item(k) }
                     reply("ok")
                 case "/chrome/sent": self.log("chrome-" + item("f"), item("text")); reply("ok")
                 case "/focus": self.focus(f); reply("ok")
@@ -276,7 +295,13 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
                     let text = url?.queryItems?.first(where: { $0.name == "text" })?.value ?? ""
                     self.type(f, text) { reply("ok") }
                 case "/enter": self.enter(f); reply("ok")
-                case "/send-button": reply(self.sendButtonFrame())
+                case "/send-button":
+                    if f == "chrome" {
+                        let v = (self.chromeState["btn"] ?? "").split(separator: ",").compactMap { Double($0) }
+                        reply(v.count == 4 ? ["x": v[0], "y": v[1], "w": v[2], "h": v[3]] : [:])
+                    } else if f == "web" {
+                        self.webSendButtonFrame { reply($0) }
+                    } else { reply(self.sendButtonFrame()) }
                 case "/move":
                     // to=bottom: the window's bottom on its screen's bottom (above the Dock); to=top: under the menu bar.
                     if let scr = self.window.screen ?? NSScreen.main {

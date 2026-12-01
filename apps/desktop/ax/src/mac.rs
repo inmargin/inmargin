@@ -752,24 +752,31 @@ pub fn screens() -> Vec<Rect> {
         .collect()
 }
 
-/// Whether what is at a screen point (element frame coordinates) is a button, or inside one (a button's icon or label
-/// answers the hit test in Electron and web apps): a click there may be sending a message.
-pub fn button_at(x: f64, y: f64) -> bool {
-    let Some(sys) = Cf::owned(unsafe { AXUIElementCreateSystemWide() }) else { return false };
-    unsafe { AXUIElementSetMessagingTimeout(sys.0, 0.25) };
+/// The roles at a screen point (element frame coordinates), from the element hit up to a few of its parents.
+pub fn roles_at(x: f64, y: f64) -> Vec<String> {
+    let Some(sys) = Cf::owned(unsafe { AXUIElementCreateSystemWide() }) else { return Vec::new() };
+    unsafe { AXUIElementSetMessagingTimeout(sys.0, 0.5) };
     let mut out: Ref = std::ptr::null();
-    if unsafe { AXUIElementCopyElementAtPosition(sys.0, x as f32, y as f32, &mut out) } != 0 {
-        return false;
+    // A web view builds its accessibility tree on the first question: that one can time out, the next answers.
+    if unsafe { AXUIElementCopyElementAtPosition(sys.0, x as f32, y as f32, &mut out) } != 0
+        && unsafe { AXUIElementCopyElementAtPosition(sys.0, x as f32, y as f32, &mut out) } != 0
+    {
+        return Vec::new();
     }
+    let mut roles = Vec::new();
     let mut el = Cf::owned(out);
     for _ in 0..4 {
-        let Some(e) = el else { return false };
-        if e.attr("AXRole").and_then(|r| r.string()).as_deref() == Some("AXButton") {
-            return true;
-        }
+        let Some(e) = el else { break };
+        roles.push(e.attr("AXRole").and_then(|r| r.string()).unwrap_or_default());
         el = e.attr("AXParent");
     }
-    false
+    roles
+}
+
+/// Whether what is at a screen point is a button, or inside one (a button's icon or label answers the hit test in
+/// Electron and web apps): a click there may be sending a message.
+pub fn button_at(x: f64, y: f64) -> bool {
+    roles_at(x, y).iter().any(|r| r == "AXButton")
 }
 
 /// Whether the left mouse button is down now.

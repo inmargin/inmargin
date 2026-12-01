@@ -59,6 +59,7 @@ mod other {
     pub fn screens() -> Vec<Rect> { Vec::new() }
     pub fn mouse_down() -> bool { false }
     pub fn button_at(_x: f64, _y: f64) -> bool { false }
+    pub fn roles_at(_x: f64, _y: f64) -> Vec<String> { Vec::new() }
     pub fn key_down(_code: u16) -> bool { false }
     pub fn name_of(_pid: i32) -> String { String::new() }
     pub fn language(_text: &str) -> Option<String> { None }
