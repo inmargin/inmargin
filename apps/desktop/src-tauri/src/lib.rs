@@ -154,7 +154,10 @@ pub struct Settings {
 }
 
 pub fn save(s: Settings) -> Result<(), String> {
-    let mut c = config::load();
+    config::update(|c| apply(c, s)).map_err(|e| e.to_string())
+}
+
+fn apply(c: &mut config::Config, s: Settings) {
     let server_changed = s.api_url.as_ref().is_some_and(|u| *u != c.api_url) || s.auth_url.as_ref().is_some_and(|u| *u != c.auth_url);
     if let Some(v) = s.api_url { c.api_url = v.trim().trim_end_matches('/').into(); }
     if let Some(v) = s.auth_url { c.auth_url = v.trim().trim_end_matches('/').into(); }
@@ -170,11 +173,8 @@ pub fn save(s: Settings) -> Result<(), String> {
     if let Some(v) = s.target_language { c.target_language = v; }
     // Tokens of one server mean nothing to another.
     if server_changed {
-        c.access_token = None;
-        c.refresh_token = None;
-        c.email = None;
+        c.sign_out();
     }
-    config::save(&c).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -236,14 +236,14 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
         "report" => {
             // The writer says the suggestion is wrong: it goes, and the server keeps it as a signal.
             let issue = c.field.issues()[n].clone();
-            let (text, language, app) = (c.field.text().to_string(), c.language.clone(), c.focus.bundle.clone());
+            let (text, language, app, origin) = (c.field.text().to_string(), c.language.clone(), c.focus.bundle.clone(), c.origin.clone());
             let model = s.last_check.as_ref().map(|(m, _)| m.clone());
             let c = s.current.as_mut().ok_or("no field")?;
             c.field.dismiss(n);
             s.card = None;
             drop(s);
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = api::feedback(&text, &issue, "wrong", language.as_deref(), &app, model.as_deref()).await {
+                if let Err(e) = api::feedback(&origin, &text, &issue, "wrong", language.as_deref(), &app, model.as_deref()).await {
                     eprintln!("feedback: {e}");
                 }
             });
@@ -256,14 +256,22 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
             refocus_current(state);
         }
         "accept" => {
-            let (start, end, fix) = c.field.accept(n).ok_or("that issue is gone")?;
-            let (el, pid) = (c.el.clone(), c.focus.pid);
+            // Written into the field first; the issue counts as applied only once the field took it.
+            let (start, end, original, fix) = c.field.fix_of(n).ok_or("that issue is gone")?;
+            let (el, pid, id) = (c.el.clone(), c.focus.pid, c.focus.id);
             s.card = None;
             s.applying = true;
             drop(s);
             refocus(pid);
-            let done = el.replace(start, end, &fix);
-            state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).applying = false;
+            let done = el.replace(start, end, &original, &fix);
+            let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            s.applying = false;
+            if done.is_ok() {
+                if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
+                    c.field.accept(n);
+                }
+            }
+            drop(s);
             done.map_err(|e| format!("{} didn't take the change ({e})", ax::bundle_of(pid)))?;
         }
         _ => return Err(format!("unknown action {action}")),
@@ -302,31 +310,38 @@ pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), Strin
 pub fn fix_all(app: &AppHandle, state: &Shared) -> Result<usize, String> {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let c = s.current.as_mut().ok_or("no field")?;
-    let mut open: Vec<(usize, usize)> = c.field.open_issues().map(|(n, i)| (n, i.start)).collect();
-    open.sort_by_key(|&(_, start)| std::cmp::Reverse(start));
-    let mut edits = Vec::new();
-    for (n, _) in open {
-        if let Some(e) = c.field.accept(n) {
-            edits.push(e);
-        }
-    }
-    let (el, pid) = (c.el.clone(), c.focus.pid);
+    let mut edits: Vec<(usize, (usize, usize, String, String))> = c.field.open_issues().filter_map(|(n, _)| Some((n, c.field.fix_of(n)?))).collect();
+    edits.sort_by_key(|(_, (start, ..))| std::cmp::Reverse(*start));
+    let (el, pid, id) = (c.el.clone(), c.focus.pid, c.focus.id);
     s.card = None;
     s.applying = true;
     drop(s);
     refocus(pid);
     let mut failed = None;
-    for (start, end, fix) in &edits {
-        if let Err(e) = el.replace(*start, *end, fix) {
-            failed = Some(e);
-            break;
+    let mut done = Vec::new();
+    for (n, (start, end, original, fix)) in &edits {
+        match el.replace(*start, *end, original, fix) {
+            Ok(()) => done.push(*n),
+            Err(e) => {
+                failed = Some(e);
+                break;
+            }
         }
     }
-    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).applying = false;
+    {
+        let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.applying = false;
+        // Last first, as written: an earlier issue keeps its place when a later one is applied.
+        if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
+            for n in &done {
+                c.field.accept(*n);
+            }
+        }
+    }
     engine::paint(app, state);
     match failed {
         Some(e) => Err(format!("{} didn't take every change ({e})", ax::bundle_of(pid))),
-        None => Ok(edits.len()),
+        None => Ok(done.len()),
     }
 }
 
@@ -336,23 +351,41 @@ async fn apply_all(app: AppHandle, state: State<'_, Shared>) -> Result<usize, St
     tauri::async_runtime::spawn_blocking(move || fix_all(&app, &st)).await.map_err(|e| e.to_string())?
 }
 
-/// Another version of the field's text in a tone (formal, concise, casual…), asked of the server when wanted.
-#[tauri::command]
-async fn version(state: State<'_, Shared>, tone: String) -> Result<String, String> {
-    let text = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.field.text().to_string()).ok_or("no field")?;
-    api::rewrite(&text, &tone).await.map_err(|e| e.to_string())
+#[derive(serde::Serialize)]
+pub struct Version {
+    /// What it was written for (`engine::target`): the page shows it, and `use_version` writes it, only while that holds.
+    target: String,
+    text: String,
 }
 
-/// Puts a version in place of the whole text.
-pub fn use_text(app: &AppHandle, state: &Shared, text: &str) -> Result<(), String> {
+/// Another version of the field's text in a tone (formal, concise, casual…), asked of the server when wanted.
+#[tauri::command]
+async fn version(state: State<'_, Shared>, tone: String) -> Result<Version, String> {
+    ask_version(state.inner(), &tone).await
+}
+
+pub async fn ask_version(state: &Shared, tone: &str) -> Result<Version, String> {
+    let (text, origin, target) = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref()
+        .map(|c| (c.field.text().to_string(), c.origin.clone(), engine::target(c))).ok_or("no field")?;
+    let text = api::rewrite(&origin, &text, tone).await.map_err(|e| e.to_string())?;
+    Ok(Version { target, text })
+}
+
+/// Puts a version in place of the whole text, if it was written for this sign-in, this field and this text
+/// (`target`): never into another field, nor over words changed since it was asked for.
+pub fn use_text(app: &AppHandle, state: &Shared, text: &str, target: &str) -> Result<(), String> {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let c = s.current.as_ref().ok_or("no field")?;
-    let (el, pid) = (c.el.clone(), c.focus.pid);
+    if engine::target(c) != target {
+        return Err("the text changed since this version was written".into());
+    }
+    let (el, pid, base) = (c.el.clone(), c.focus.pid, c.field.text().to_string());
     s.card = None;
     s.applying = true;
     drop(s);
     refocus(pid);
-    let done = el.set_text(text);
+    // Over the text it was written for: refused if the field holds anything else now.
+    let done = el.replace_all(&base, text);
     {
         let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.applying = false;
@@ -368,9 +401,9 @@ pub fn use_text(app: &AppHandle, state: &Shared, text: &str) -> Result<(), Strin
 }
 
 #[tauri::command]
-async fn use_version(app: AppHandle, state: State<'_, Shared>, text: String) -> Result<(), String> {
+async fn use_version(app: AppHandle, state: State<'_, Shared>, text: String, target: String) -> Result<(), String> {
     let st = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || use_text(&app, &st, &text)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || use_text(&app, &st, &text, &target)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -394,11 +427,12 @@ fn card_nav(state: State<Shared>, dir: i32) {
 /// "Pause in this app": the app joins the never-read list.
 #[tauri::command]
 fn exclude_app(state: State<Shared>, bundle: String) -> Result<(), String> {
-    let mut c = config::load();
-    if !c.excluded.contains(&bundle) {
-        c.excluded.push(bundle);
-    }
-    config::save(&c).map_err(|e| e.to_string())?;
+    config::update(|c| {
+        if !c.excluded.contains(&bundle) {
+            c.excluded.push(bundle);
+        }
+    })
+    .map_err(|e| e.to_string())?;
     state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card = None;
     Ok(())
 }
@@ -439,12 +473,12 @@ pub fn use_rewrite(app: &AppHandle, state: &Shared) -> Result<(), String> {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let c = s.current.as_ref().ok_or("no field")?;
     let text = c.field.rewrite.clone().ok_or("no rewrite")?;
-    let (el, pid) = (c.el.clone(), c.focus.pid);
+    let (el, pid, base) = (c.el.clone(), c.focus.pid, c.field.text().to_string());
     s.card = None;
     s.applying = true;
     drop(s);
     refocus(pid);
-    let done = el.set_text(&text);
+    let done = el.replace_all(&base, &text);
     state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).applying = false;
     done.map_err(|e| format!("the app didn't take the change ({e})"))?;
     engine::paint(app, state);
@@ -531,9 +565,7 @@ pub fn show_welcome(app: &AppHandle) {
 
 #[tauri::command]
 fn finish_welcome(app: AppHandle) -> Result<(), String> {
-    let mut c = config::load();
-    c.onboarded = true;
-    config::save(&c).map_err(|e| e.to_string())?;
+    config::update(|c| c.onboarded = true).map_err(|e| e.to_string())?;
     if let Some(w) = app.get_webview_window("welcome") {
         let _ = w.close();
     }
@@ -672,11 +704,18 @@ pub fn run() {
                     }
                 }
             }
-            let mut c = config::load();
-            if !c.onboarded && c.refresh_token.is_some() && ax::is_trusted() {
-                // Set up before the welcome existed: nothing to show.
-                c.onboarded = true;
-                let _ = config::save(&c);
+            let trusted = ax::is_trusted();
+            let c = config::update(|c| {
+                if !c.onboarded && c.refresh_token.is_some() && trusted {
+                    // Set up before the welcome existed: nothing to show.
+                    c.onboarded = true;
+                }
+                c.adopt();   // its account is asked below
+                c.clone()
+            })
+            .unwrap_or_else(|_| config::load());
+            if c.refresh_token.is_some() && c.account.is_none() {
+                tauri::async_runtime::spawn(async { let _ = oauth::learn_account().await; });
             }
             if !c.onboarded {
                 show_welcome(&h);

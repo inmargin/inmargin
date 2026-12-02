@@ -60,6 +60,7 @@ const RUN = String(Date.now() % 100000);
 const BASE = `Hi team, I'm agree with the plan but it will depend of the review ${RUN}`;
 // Fields may turn ' into ’ as it is typed (macOS smart quotes): compare without quote styles.
 const same = (a?: string, b?: string) => a !== undefined && b !== undefined && a.replace(/[‘’]/g, "'") === b.replace(/[‘’]/g, "'");
+let lastTarget = "";
 for (const field of FIELDS) {
   console.log(`\n── ${field}`);
   // Each field its own text too: the same message twice isn't remembered.
@@ -127,8 +128,8 @@ for (const field of FIELDS) {
   const opened = await door("/panel", {});
   const p0 = await until(() => door("/state"), (s) => s.card_view?.mode === "panel", 3000);
   if (p0.card_view?.mode !== "panel") console.log("   panel didn't open:", JSON.stringify(opened), JSON.stringify(p0.card), p0.current?.bundle, p0.idle_reason);
-  await Bun.sleep(600);   // its page draws, then reports its height
-  const card = await door("/state");
+  // Its page draws, then reports its height, and it is placed again (on the main thread): wait for the window to be there.
+  const card = await until(() => door("/state"), (s) => s.windows.card && s.card?.rect.h !== 320 && ["y", "h"].every((k) => Math.abs(s.windows.card[k] - s.card.rect[k]) < 2), 4000);
   const panel = card.windows.card;
   // Under the field, or above it when the screen ends first; right edges aligned (the badge's corner).
   const under = panel && Math.abs(panel.y - (frame.y + frame.h + 6)) < 2, over = panel && Math.abs(panel.y + panel.h - (frame.y - 6)) < 2;
@@ -173,6 +174,41 @@ for (const field of FIELDS) {
   step("the memory has it, as sent", sample?.text === fixed && sample.app === appOf(field), sample?.text);
   const acts = Object.fromEntries((sample?.issues ?? []).map((i) => [i.original, i.action]));
   step("with what was done to each issue", Object.values(acts).includes("accepted") && Object.values(acts).includes("revealed"), acts);
+
+  // Line breaks, and versions bound to their text. Windows' Chrome fields are left out: a line break there is typed as
+  // Return, which sends.
+  if (process.env.TARGET === "windows" && field.startsWith("chrome")) continue;
+  const ML = `Short first line, all fine here.\nIt will depend of the review ${RUN} ${field} lines`;
+  const loose = (t?: string) => t?.replace(/\r\n?/g, "\n").replace(/[‘’]/g, "'").trim();
+  const put = await door("/set-text", { into: appOf(field), text: ML });
+  s = await until(() => door("/state"), (s) => loose(s.current?.text) === loose(ML) && s.current?.status === "checked" && s.current.issues.some((i: any) => /depend/i.test(i.original)), 20000);
+  const n2 = (s.current?.issues ?? []).findIndex((i: any) => /depend/i.test(i.original));
+  if (!step("a text on two lines is read and checked", n2 >= 0, put.error ?? s.current?.text)) continue;
+  const asked = s.current.target;
+  const want = ML.replace(s.current.issues[n2].original, s.current.issues[n2].fix);
+  const r2 = await door("/action", { n: n2, action: "accept" });
+  const onTwo = await until(() => lab(`/text?f=${field}`), (t) => loose(t) === loose(want), 4000);
+  step("a fix on the second line lands on its words, and the line break stays", loose(onTwo) === loose(want), r2.error ?? JSON.stringify(onTwo));
+  // A version asked for before the fix (the text then) isn't written over the text now; nor one for another field.
+  const stale = await door("/use-version", { text: "SHOULD NOT BE WRITTEN", target: asked });
+  const kept = await lab(`/text?f=${field}`);
+  step("a version for the text as it was isn't written", !!stale.error && loose(kept) === loose(want), stale.error ?? kept);
+  if (lastTarget) {
+    const other = await door("/use-version", { text: "SHOULD NOT BE WRITTEN", target: lastTarget });
+    step("…nor one asked in another field", !!other.error && loose(await lab(`/text?f=${field}`)) === loose(want), other.error);
+  }
+  // Typed after the version was written, before the app has even read it: the field isn't what the version was for.
+  if (!field.startsWith("chrome")) {
+    const fresh = (await door("/state")).current?.target;
+    await door("/hold", { on: true });
+    await lab(`/type?f=${field}&text=${encodeURIComponent(" and more")}`);
+    const late = await door("/use-version", { text: "SHOULD NOT BE WRITTEN", target: fresh });
+    await door("/hold", { on: false });
+    const now = await lab(`/text?f=${field}`);
+    step("a version isn't written over an edit the app hasn't seen yet", !!late.error && /\sand more/.test(now) && !now.includes("SHOULD NOT"), late.error ?? now);
+  }
+  lastTarget = (await door("/state")).current?.target ?? lastTarget;
+  await lab("/reset");
 }
 
 /** The lab's native field in front and followed by the app (after Chrome was in front, it can take a few tries). */
@@ -196,7 +232,9 @@ if (FIELDS.includes("native")) {
   const words = s.current.rects.find(([n]: [number]) => n === 0)?.[1][0];
   const screen = s.screens.find((r: any) => words && words.x >= r.x && words.x < r.x + r.w && words.y >= r.y && words.y < r.y + r.h);
   await door("/shortcut", { name: "open" });
-  s = await until(() => door("/state"), (s) => s.windows.card && s.card?.rect.h !== 140, 4000);
+  // Placed again once its page measured its height (on the main thread): wait until the window is where it was put.
+  const settled = (s: any) => s.windows.card && s.card?.rect.h !== 140 && ["y", "h"].every((k) => Math.abs(s.windows.card[k] - s.card.rect[k]) < 2);
+  s = await until(() => door("/state"), settled, 4000);
   const cw = s.windows.card;
   step("near the bottom, the card opens above its words, on screen", !!cw && !!screen && cw.y + cw.h <= words.y && cw.y >= screen.y && cw.y + cw.h <= screen.y + screen.h,
     { card: cw, words, screen });

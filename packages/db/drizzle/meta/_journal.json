@@ -22,6 +22,20 @@
       "when": 1796161361386,
       "tag": "0002_feedback",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796219000528,
+      "tag": "0003_sample_workspace",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796221427610,
+      "tag": "0004_sample_revision",
+      "breakpoints": true
     }
   ]
 }

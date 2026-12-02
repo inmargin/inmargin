@@ -69,9 +69,30 @@ fn store(c: &mut Config, t: Tokens) {
     }
 }
 
+/// The same sign-in on the same servers: what a late answer (a refresh, a sign-in's exchange) must still find before
+/// it is kept, or a sign-out, another sign-in or a change of server would be undone by it.
+fn same_sign_in(a: &Config, b: &Config) -> bool {
+    a.session == b.session && a.refresh_token == b.refresh_token && a.auth_url == b.auth_url && a.api_url == b.api_url
+}
+
+/// A token and everything it goes with, read together: the API to send it to and whose it is. Requests use one of
+/// these, never a token from one moment and an address from another.
+#[derive(Clone, Debug)]
+pub struct Session {
+    pub token: String,
+    pub api_url: String,
+    pub origin: config::Origin,
+}
+
+impl Session {
+    fn of(c: &Config) -> Option<Session> {
+        Some(Session { token: c.access_token.clone()?, api_url: c.api_url.trim_end_matches('/').to_string(), origin: c.origin()? })
+    }
+}
+
 /// Signs in: opens the browser, waits (up to 5 min) for the redirect, exchanges the code.
 pub async fn sign_in(open: impl Fn(&str)) -> anyhow::Result<()> {
-    let mut c = config::load();
+    let c = config::load();
     anyhow::ensure!(!c.auth_url.is_empty() && !c.api_url.is_empty(), "set the server's addresses first");
     let m = metadata(&c).await?;
     let (state, verifier) = (random(16), random(48));
@@ -127,11 +148,42 @@ pub async fn sign_in(open: impl Fn(&str)) -> anyhow::Result<()> {
             ("code_verifier", &verifier), ("resource", &resource(&c)),
         ])
         .send().await?.error_for_status()?.json().await?;
-    c = config::load();
-    store(&mut c, t);
-    config::save(&c)?;
+    // A new sign-in, unless the servers were changed while the browser was open (then these tokens are another's).
+    let (auth_url, api_url) = (c.auth_url.clone(), c.api_url.clone());
+    let kept = config::update(|now| {
+        if now.auth_url != auth_url || now.api_url != api_url {
+            return false;
+        }
+        now.sign_out();
+        store(now, t);
+        now.session = Some(uuid::Uuid::new_v4().to_string());
+        true
+    })?;
+    anyhow::ensure!(kept, "the server changed during sign-in: sign in again");
     learn_email().await;
+    let _ = learn_account().await;
     Ok(())
+}
+
+/// Asks the API who this sign-in is (`/v1/me`) and keeps it, if the sign-in is still the same.
+pub async fn learn_account() -> anyhow::Result<Session> {
+    let s = session().await?;
+    if s.origin.account.is_some() {
+        return Ok(s);
+    }
+    let me: serde_json::Value = http().get(format!("{}/v1/me", s.api_url)).bearer_auth(&s.token).timeout(Duration::from_secs(15))
+        .send().await?.error_for_status()?.json().await?;
+    let (Some(subject), Some(workspace)) = (me["subject"].as_str(), me["workspace"].as_str()) else { anyhow::bail!("/v1/me said nobody") };
+    let account = config::Account { subject: subject.into(), workspace: workspace.into() };
+    config::update(|c| {
+        if c.session.as_deref() == Some(s.origin.session.as_str()) && c.api_url.trim_end_matches('/') == s.api_url {
+            c.account = Some(account.clone());
+            Session::of(c)
+        } else {
+            None
+        }
+    })?
+    .ok_or_else(|| anyhow::anyhow!("the session changed"))
 }
 
 /// Who is signed in, for the settings: the id token doesn't carry the email, the userinfo endpoint does. Asked once,
@@ -144,54 +196,64 @@ async fn learn_email() {
     let Ok(res) = http().get(&url).bearer_auth(&t).send().await else { return };
     let Ok(v) = res.json::<serde_json::Value>().await else { return };
     if let Some(e) = v.get("email").and_then(|e| e.as_str()) {
-        let mut c = config::load();
-        c.email = Some(e.to_string());
-        let _ = config::save(&c);
+        let _ = config::update(|now| {
+            if now.access_token.as_ref() == Some(&t) {
+                now.email = Some(e.to_string());
+            }
+        });
     }
 }
 
-/// A valid access token, refreshed when it is about to expire.
-pub async fn token() -> anyhow::Result<String> {
+/// The current session with a valid token, refreshed when it is about to expire. A refresh's answer is kept only if
+/// the sign-in it was asked for is still the one saved.
+pub async fn session() -> anyhow::Result<Session> {
+    let fresh = |c: &Config| c.expires_at.is_some_and(|exp| exp - 60 > chrono::Utc::now().timestamp());
     let c = config::load();
-    let now = chrono::Utc::now().timestamp();
-    if let (Some(t), Some(exp)) = (&c.access_token, c.expires_at) {
-        if exp - 60 > now {
+    if fresh(&c) {
+        if let Some(s) = Session::of(&c) {
             if c.email.is_none() {
                 tokio::spawn(learn_email());
             }
-            return Ok(t.clone());
+            return Ok(s);
         }
     }
     let _g = REFRESH.lock().await;
-    let mut c = config::load();
-    if let (Some(t), Some(exp)) = (&c.access_token, c.expires_at) {
-        if exp - 60 > now {
-            return Ok(t.clone());
+    let c = config::load();
+    if fresh(&c) {
+        if let Some(s) = Session::of(&c) {
+            return Ok(s);
         }
     }
     let Some(refresh) = c.refresh_token.clone() else { anyhow::bail!("not signed in") };
+    anyhow::ensure!(c.session.is_some(), "not signed in");
     let m = metadata(&c).await?;
     let res = http()
         .post(&m.token_endpoint)
         .form(&[("grant_type", "refresh_token"), ("refresh_token", &refresh), ("client_id", CLIENT_ID), ("resource", &resource(&c))])
         .send().await?;
     if res.status() == reqwest::StatusCode::BAD_REQUEST || res.status() == reqwest::StatusCode::UNAUTHORIZED {
-        c.access_token = None;
-        c.refresh_token = None;
-        config::save(&c)?;
+        config::update(|now| if same_sign_in(now, &c) { now.sign_out() })?;
         anyhow::bail!("signed out: sign in again");
     }
     let t: Tokens = res.error_for_status()?.json().await?;
-    store(&mut c, t);
-    config::save(&c)?;
-    Ok(c.access_token.unwrap_or_default())
+    config::update(|now| {
+        if !same_sign_in(now, &c) {
+            return None;
+        }
+        store(now, t);
+        Session::of(now)
+    })?
+    .ok_or_else(|| anyhow::anyhow!("the session changed while it was refreshed"))
+}
+
+/// The current session, only if it is still the one `expected` was captured under: work begun under one sign-in is
+/// never carried out with another (a check, a rewrite, a report), and never redirected to whoever is signed in now.
+pub async fn session_for(expected: &config::Origin) -> anyhow::Result<Session> {
+    let s = session().await?;
+    anyhow::ensure!(s.origin.same_sign_in(expected), "the session changed");
+    Ok(s)
 }
 
 pub fn sign_out() -> anyhow::Result<()> {
-    let mut c = config::load();
-    c.access_token = None;
-    c.refresh_token = None;
-    c.expires_at = None;
-    c.email = None;
-    config::save(&c)
+    config::update(Config::sign_out)
 }

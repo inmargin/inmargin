@@ -3,6 +3,8 @@
 // and without, for the worker), and reads the memory back: samples, issues, patterns, stats. Then isolation.
 //   bun scripts/smoke.ts            (auth, api and worker running; LLM_PROVIDER=fake gives fixed answers)
 import { createClient, InmarginError } from "@inmargin/sdk";
+import { connect, sampleIssues, samples as samplesT } from "@inmargin/db";
+import { and, eq } from "drizzle-orm";
 
 const AUTH = process.env.AUTH_URL ?? "http://localhost:41710";
 const API = process.env.API_URL ?? "http://localhost:41711";
@@ -39,6 +41,7 @@ async function signUp(email: string): Promise<string> {
   return t.access_token;
 }
 
+let quotaToken = "";
 const token = await signUp(`smoke+${Date.now()}@inmargin.dev`);
 const im = createClient({ baseUrl: API, token });
 
@@ -106,6 +109,52 @@ const other = createClient({ baseUrl: API, token: await signUp(`smoke2+${Date.no
 step("another user sees nothing", (await other.samples.list()).items.length === 0 && (await other.patterns.list()).items.length === 0);
 const denied = await other.samples.get(s1.id).catch((e: InmarginError) => e);
 step("nor another's sample", denied instanceof InmarginError && denied.status === 404);
+const otherMe = await other.me();
+const stolen = await other.samples.create({ ...sent }).catch((e: InmarginError) => e);
+step("an id taken in another workspace is refused", stolen instanceof InmarginError && stolen.status === 409);
+const db = connect(process.env.DATABASE_URL ?? (() => { throw new Error("DATABASE_URL is not set (the smoke reads the database too)"); })());
+const leaked = await db.select().from(sampleIssues).where(eq(sampleIssues.workspaceId, otherMe.workspace));
+step("…and writes nothing", leaked.length === 0, leaked.length);
+const raw = await db.insert(sampleIssues).values({ workspaceId: otherMe.workspace, sampleId: s1.id, start: 0, end: 2, original: "Hi", fix: "Hello",
+  category: "other", severity: "suggestion", hint: "h", explanation: "e", action: "none", patternKey: "smoke", capturedAt: new Date() }).then(() => null, (e: Error) => e);
+step("the database refuses an issue pointing at another workspace's sample", raw !== null, (raw as { cause?: { message?: string } } | null)?.cause?.message ?? raw?.message);
+
+// retries of one send, all at once: one sample, its issues once
+const burst = { ...sent, id: crypto.randomUUID() };
+const all = await Promise.all(Array.from({ length: 6 }, () => im.samples.create(burst)));
+const kept = await db.select().from(sampleIssues).where(and(eq(sampleIssues.workspaceId, me.workspace), eq(sampleIssues.sampleId, burst.id)));
+step("concurrent retries keep one copy of the issues", all.every((x) => x.id === burst.id && x.issues.length === r.issues.length) && kept.length === r.issues.length, kept.length);
+await im.samples.delete(burst.id);
+const cascade = await db.select().from(sampleIssues).where(eq(sampleIssues.sampleId, burst.id));
+step("deleting a sample deletes its issues", cascade.length === 0 && (await db.select().from(samplesT).where(eq(samplesT.id, burst.id))).length === 0);
+
+// 5. a daily limit (only when the api runs with CHECK_DAILY_LIMIT): a sample sent without issues once the day's checks
+// are used up is kept, never checked; one sent after they come back is.
+const probe = await fetch(`${API}/v1/check`, { method: "POST", headers: { authorization: `Bearer ${await signUp(`smoke3+${Date.now()}@inmargin.dev`).then((t) => (quotaToken = t))}`, "content-type": "application/json" }, body: JSON.stringify({ text: "hello there" }) });
+if (probe.headers.get("x-quota-limit")) {
+  const q = createClient({ baseUrl: API, token: quotaToken });
+  let res = probe;
+  while (res.status !== 429) res = await fetch(`${API}/v1/check`, { method: "POST", headers: { authorization: `Bearer ${quotaToken}`, "content-type": "application/json" }, body: JSON.stringify({ text: "hello there" }) });
+  const broke = await q.samples.create({ id: crypto.randomUUID(), text: "It depends of the budget, I'm agree.", source: "typing", captured_at: new Date().toISOString(), issues: null });
+  await Bun.sleep(3000);
+  step("out of checks: the sample is kept, unchecked", !broke.checked && !(await q.samples.get(broke.id)).checked);
+  const redis = new (await import("ioredis")).default(process.env.REDIS_URL ?? "redis://localhost:41721");
+  const who = (await q.me()).subject;
+  await redis.del(`quota:${who}:${new Date().toISOString().slice(0, 10)}`);   // a new day
+  redis.disconnect();
+  const fresh = await q.samples.create({ id: crypto.randomUUID(), text: "It depends of the weather, I'm agree.", source: "typing", captured_at: new Date().toISOString(), issues: null });
+  let after = fresh;
+  for (let i = 0; i < 100 && !after.checked; i++) { await Bun.sleep(250); after = await q.samples.get(fresh.id); }
+  step("checks back: a new sample is checked, the earlier one stays as it was", after.checked && !(await q.samples.get(broke.id)).checked);
+  // Sent again on purpose (the same id), it is checked now.
+  await q.samples.create({ id: broke.id, text: "It depends of the budget, I'm agree.", source: "typing", captured_at: new Date().toISOString(), issues: null });
+  let replay = await q.samples.get(broke.id);
+  for (let i = 0; i < 100 && !replay.checked; i++) { await Bun.sleep(250); replay = await q.samples.get(broke.id); }
+  step("…and the same sample sent again is checked then", replay.checked);
+} else {
+  console.log("· no daily limit on this api: the quota steps are skipped (CHECK_DAILY_LIMIT=5 to run them)");
+}
+
 const anon = await fetch(`${API}/v1/me`);
 step("no token → 401", anon.status === 401);
 console.log("\nsmoke ok");

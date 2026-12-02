@@ -1,11 +1,13 @@
 // The writing memory: samples (what was sent) and their issues; patterns are the same mistake across samples.
 import type { OpenAPIHono, z } from "@hono/zod-openapi";
-import { core, patternKey, sentenceAt, words } from "@inmargin/checker";
+import { baseLanguage, core, issueRecords, sentenceAt, words } from "@inmargin/checker";
 import { routes, type CreateSample, type SampleIssue } from "@inmargin/contract";
 import { feedback, sampleIssues, samples, type Db } from "@inmargin/db";
 import { Queue } from "bullmq";
+import type IORedis from "ioredis";
 import { and, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import type { Env } from "./auth";
+import { reserve } from "./quota";
 
 type Row = typeof samples.$inferSelect;
 type IssueRow = typeof sampleIssues.$inferSelect;
@@ -24,21 +26,30 @@ const sampleView = (s: Row, issues: IssueRow[]) => ({
   issues: issues.filter((i) => i.sampleId === s.id).sort((a, b) => a.start - b.start).map(issueView),
 });
 
-/** Keeps only issues whose offsets point at what they say is there (a client's bug must not poison the memory): the
- * original, or for an accepted one its fix, which is in the text now. */
-export function issueRows(ws: string, sampleId: string, text: string, capturedAt: Date, issues: SampleIssueT[], language: string | null) {
-  return issues
-    .filter((i) => i.end > i.start && text.slice(i.start, i.end) === (i.action === "accepted" ? i.fix : i.original))
-    .map((i) => ({
-      workspaceId: ws, sampleId, start: i.start, end: i.end, original: i.original, fix: i.fix, category: i.category,
-      severity: i.severity, hint: i.hint, explanation: i.explanation, action: i.action ?? "none", patternKey: patternKey(i), capturedAt, language,
-    }));
-}
+/** An issue's sample: the same id in the same workspace (the database's key says so too; the join says it again). */
+const sameSample = and(eq(samples.id, sampleIssues.sampleId), eq(samples.workspaceId, sampleIssues.workspaceId));
 
 const range = (col: typeof samples.capturedAt | typeof sampleIssues.capturedAt, from?: string, to?: string) =>
   [from ? gte(col, new Date(from)) : undefined, to ? lt(col, new Date(to)) : undefined];
 
-export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue) {
+/** Queues the server's check of a sample sent without issues, once its writer's daily budget covers it. Both the
+ * reservation and the job are per version of the row (`revision`): a retried send takes nothing more and queues
+ * nothing new, while a sample deleted and sent again with the same id is checked as the new row it is. Without
+ * budget nothing is queued and the sample stays unchecked: nothing rechecks it by itself (the desktop got a 200 and
+ * doesn't send it again), but the same id sent again later (a retry: after a failed enqueue, or explicit) reserves and
+ * queues then, as the contract says (`checked`). */
+async function schedule(queue: Queue, redis: IORedis, s: Row) {
+  const version = `${s.id}.${s.revision}`;
+  if (!(await reserve(redis, s.owner, `sample:${version}`)).ok) return;
+  await queue.add("check", { sample: s.id, workspace: s.workspaceId, revision: s.revision, budget: true },
+    { jobId: `check.${version}`, attempts: 3, backoff: { type: "exponential", delay: 30_000 }, removeOnComplete: 1000, removeOnFail: 5000 });
+}
+
+export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue, redis: IORedis) {
+  /** Issues of these samples, within the workspace (the samples were already read within it). */
+  const issuesOf = (ws: string, ids: string[]) =>
+    ids.length ? db.select().from(sampleIssues).where(and(eq(sampleIssues.workspaceId, ws), inArray(sampleIssues.sampleId, ids))) : Promise.resolve([]);
+
   app.openapi(routes.createFeedback, async (c) => {
     const b = c.req.valid("json");
     const a = c.get("actor");
@@ -49,27 +60,27 @@ export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue) {
     return c.json({ id: row!.id, created_at: row!.createdAt.toISOString() }, 200);
   });
 
+  // Idempotent by id within a workspace, concurrent retries included: only the request whose insert made the row
+  // writes its issues. An id taken in another workspace writes nothing and answers 409. A failure after the commit
+  // (queueing) is answered 500, and the client's retry queues it then.
   app.openapi(routes.createSample, async (c) => {
     const b = c.req.valid("json") as z.infer<typeof CreateSample>;
     const a = c.get("actor");
     const capturedAt = new Date(b.captured_at);
-    const [existing] = await db.select().from(samples).where(and(eq(samples.id, b.id), eq(samples.workspaceId, a.workspace)));
-    if (!existing) {
-      const checked = b.issues !== null;
-      await db.transaction(async (tx) => {
-        await tx.insert(samples).values({
-          id: b.id, workspaceId: a.workspace, owner: a.subject, client: a.client, text: b.text, original: b.original ?? null,
-          app: b.app ?? null, language: b.language?.toLowerCase().split(/[-_]/)[0] ?? null, source: b.source, words: words(b.text), capturedAt,
-          checkedAt: checked ? new Date() : null,
-        }).onConflictDoNothing();
-        const rows = issueRows(a.workspace, b.id, b.text, capturedAt, b.issues ?? [], b.language?.toLowerCase().split(/[-_]/)[0] ?? null);
-        if (rows.length) await tx.insert(sampleIssues).values(rows);
-      });
-      if (!checked) await queue.add("check", { sample: b.id }, { jobId: `check.${b.id}`, attempts: 3, backoff: { type: "exponential", delay: 30_000 }, removeOnComplete: 1000, removeOnFail: 5000 });
-    }
-    const [row] = await db.select().from(samples).where(eq(samples.id, b.id));
-    if (!row || row.workspaceId !== a.workspace) return c.json({ error: "conflict", message: "this id is taken" }, 409 as never);
-    return c.json(sampleView(row, await db.select().from(sampleIssues).where(eq(sampleIssues.sampleId, b.id))), 200);
+    const language = baseLanguage(b.language);
+    await db.transaction(async (tx) => {
+      const made = await tx.insert(samples).values({
+        id: b.id, workspaceId: a.workspace, owner: a.subject, client: a.client, text: b.text, original: b.original ?? null,
+        app: b.app ?? null, language, source: b.source, words: words(b.text), capturedAt, checkedAt: b.issues !== null ? new Date() : null,
+      }).onConflictDoNothing().returning({ id: samples.id });
+      if (!made.length) return;
+      const rows = issueRecords({ workspaceId: a.workspace, id: b.id, text: b.text, capturedAt, language }, b.issues ?? []);
+      if (rows.length) await tx.insert(sampleIssues).values(rows);
+    });
+    const [row] = await db.select().from(samples).where(and(eq(samples.id, b.id), eq(samples.workspaceId, a.workspace)));
+    if (!row) return c.json({ error: "conflict", message: "this id is taken" }, 409 as never);
+    if (!row.checkedAt) await schedule(queue, redis, row);
+    return c.json(sampleView(row, await issuesOf(a.workspace, [row.id])), 200);
   });
 
   // Cursor: "<captured_at ISO>|<id>" of the last item, matching the (workspace, captured_at desc, id desc) index.
@@ -83,7 +94,7 @@ export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue) {
       at && id ? or(lt(samples.capturedAt, new Date(at)), and(eq(samples.capturedAt, new Date(at)), lt(samples.id, id))) : undefined,
     )).orderBy(desc(samples.capturedAt), desc(samples.id)).limit(limit + 1);
     const page = rows.slice(0, limit);
-    const issues = page.length ? await db.select().from(sampleIssues).where(inArray(sampleIssues.sampleId, page.map((s) => s.id))) : [];
+    const issues = await issuesOf(ws, page.map((s) => s.id));
     const last = page.at(-1);
     return c.json({ items: page.map((s) => sampleView(s, issues)), next: rows.length > limit && last ? `${iso(last.capturedAt)}|${last.id}` : null }, 200);
   });
@@ -92,7 +103,7 @@ export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue) {
     const { id } = c.req.valid("param");
     const [row] = await db.select().from(samples).where(and(eq(samples.id, id), eq(samples.workspaceId, c.get("actor").workspace)));
     if (!row) return c.json({ error: "not_found", message: "no such sample" }, 404);
-    return c.json(sampleView(row, await db.select().from(sampleIssues).where(eq(sampleIssues.sampleId, id))), 200);
+    return c.json(sampleView(row, await issuesOf(row.workspaceId, [id])), 200);
   });
 
   app.openapi(routes.deleteSample, async (c) => {
@@ -106,7 +117,7 @@ export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue) {
     const ws = c.get("actor").workspace;
     const [at, id] = cursor ? cursor.split("|") : [];
     const rows = await db.select({ i: sampleIssues, s: { text: samples.text, app: samples.app } }).from(sampleIssues)
-      .innerJoin(samples, eq(samples.id, sampleIssues.sampleId))
+      .innerJoin(samples, sameSample)
       .where(and(
         eq(sampleIssues.workspaceId, ws), ...range(sampleIssues.capturedAt, from, to),
         category ? eq(sampleIssues.category, category) : undefined,
@@ -138,7 +149,7 @@ export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue) {
       .having(sql`count(*) >= ${min_count}`).orderBy(sql`count(*) desc`, sql`max(${sampleIssues.capturedAt}) desc`).limit(limit);
     const keys = groups.map((g) => g.key);
     const recent = keys.length ? await db.select({ i: sampleIssues, text: samples.text }).from(sampleIssues)
-      .innerJoin(samples, eq(samples.id, sampleIssues.sampleId))
+      .innerJoin(samples, sameSample)
       .where(and(where, inArray(sampleIssues.patternKey, keys))).orderBy(desc(sampleIssues.capturedAt)) : [];
     return c.json({
       items: groups.map((g) => {

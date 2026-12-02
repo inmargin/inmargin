@@ -356,6 +356,13 @@ impl Field {
 
     /// Applies an issue's fix to the text here (the caller writes the same into the app): returns the span to
     /// replace, in the text as it was, and the replacement. The other issues move with it.
+    /// What applying issue `n` writes, without applying it here yet: (start, end, original, fix) in the text as last
+    /// read. The field is written first; `accept` follows once it took the change.
+    pub fn fix_of(&self, n: usize) -> Option<(usize, usize, String, String)> {
+        let i = self.issues.get(n)?;
+        (i.open() && slice16(&self.text, i.start, i.end).as_deref() == Some(i.original.as_str())).then(|| (i.start, i.end, i.original.clone(), i.fix.clone()))
+    }
+
     pub fn accept(&mut self, n: usize) -> Option<(usize, usize, String)> {
         let i = self.issues.get(n)?.clone();
         if !i.open() || slice16(&self.text, i.start, i.end).as_deref() != Some(i.original.as_str()) {

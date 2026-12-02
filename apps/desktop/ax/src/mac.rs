@@ -1,6 +1,6 @@
 // Plain Core Foundation / Accessibility calls with their status codes. Every element read has a short messaging
 // timeout, so a hung app costs at most that, once.
-use crate::{Focus, Rect};
+use crate::{Field, Focus, Rect, Secure};
 use std::collections::HashSet;
 use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
@@ -74,6 +74,7 @@ unsafe extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     static kCFBooleanTrue: Ref;
+    static kCFBooleanFalse: Ref;
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeArrayCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
@@ -85,6 +86,7 @@ unsafe extern "C" {
     fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
     fn CFRetain(cf: Ref) -> Ref;
     fn CFHash(cf: Ref) -> usize;
+    fn CFEqual(a: Ref, b: Ref) -> u8;
     fn CFGetTypeID(cf: Ref) -> usize;
     fn CFStringGetTypeID() -> usize;
     fn CFDictionaryCreate(alloc: Ref, keys: *const Ref, values: *const Ref, n: isize, kcb: *const c_void, vcb: *const c_void) -> Ref;
@@ -127,6 +129,30 @@ impl Cf {
             return None;
         }
         Cf::owned(out)
+    }
+    /// An attribute, telling "it has none" (Ok(None): unsupported, or no value) from "asking failed" (Err: the
+    /// app didn't answer, or another error).
+    fn attr_checked(&self, name: &str) -> Result<Option<Cf>, i32> {
+        const UNSUPPORTED: i32 = -25205;
+        const NO_VALUE: i32 = -25212;
+        let n = Cf::str(name);
+        let mut out: Ref = std::ptr::null();
+        let status = unsafe { AXUIElementCopyAttributeValue(self.0, n.0, &mut out) };
+        match status {
+            0 => Ok(Cf::owned(out)),
+            UNSUPPORTED | NO_VALUE => {
+                if !out.is_null() {
+                    unsafe { CFRelease(out) };
+                }
+                Ok(None)
+            }
+            e => {
+                if !out.is_null() {
+                    unsafe { CFRelease(out) };
+                }
+                Err(e)
+            }
+        }
     }
     fn param(&self, name: &str, p: &Cf) -> Option<Cf> {
         let name = Cf::str(name);
@@ -250,32 +276,46 @@ pub fn frontmost_pid() -> Option<i32> {
     })
 }
 
-/// What is focused now, and a handle to it.
-pub fn focus() -> Option<(Focus, Element)> {
-    let pid = frontmost_pid()?;
+/// The focused element of app `pid`, identified without reading its value. Call only for an app that may be read:
+/// this switches on Chromium's and Electron's accessibility tree.
+pub fn field(pid: i32) -> Option<(Field, Element)> {
     let app = Cf::owned(unsafe { AXUIElementCreateApplication(pid) })?;
     unsafe { AXUIElementSetMessagingTimeout(app.0, 0.25) };
     wake(&app, pid);
     let el = app.attr("AXFocusedUIElement")?;
     unsafe { AXUIElementSetMessagingTimeout(el.0, 0.25) };
-    let role = el.attr("AXRole").and_then(|r| r.string()).unwrap_or_default();
-    let subrole = el.attr("AXSubrole").and_then(|r| r.string()).unwrap_or_default();
-    let secure = subrole == "AXSecureTextField" || role == "AXSecureTextField";
-    let is_text = TEXT_ROLES.contains(&role.as_str());
-    let text = if is_text && !secure { el.attr("AXValue").and_then(|v| v.string()) } else { None };
-    let selection = if is_text && !secure {
-        el.attr("AXSelectedTextRange").and_then(|v| ax_value::<CFRange>(&v, AX_RANGE)).map(|r| (r.location.max(0) as usize, (r.location + r.length).max(0) as usize))
+    // No subrole is normal (most fields); a failed question is not: then it may be a password field.
+    let role = el.attr_checked("AXRole");
+    let subrole = el.attr_checked("AXSubrole");
+    let name = |r: &Result<Option<Cf>, i32>| r.as_ref().ok().and_then(|v| v.as_ref()).and_then(|v| v.string()).unwrap_or_default();
+    let (role_s, subrole_s) = (name(&role), name(&subrole));
+    let secure = if role_s == "AXSecureTextField" || subrole_s == "AXSecureTextField" {
+        Secure::Yes
+    } else if role.is_err() || subrole.is_err() {
+        Secure::Unknown
     } else {
-        None
+        Secure::No
     };
     let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT));
     let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE));
     let frame = pos.zip(size).map(|(p, s)| Rect { x: p.x, y: p.y, w: s.w, h: s.h });
     let id = (unsafe { CFHash(el.0) } as u64) ^ ((pid as u64) << 40);
-    Some((Focus { pid, bundle: bundle_of(pid), role, secure, text, selection, frame, id }, Element(el)))
+    let is_text = TEXT_ROLES.contains(&role_s.as_str());
+    Some((Field { pid, bundle: bundle_of(pid), role: role_s, is_text, secure, frame, id }, Element(el)))
 }
 
 impl Element {
+    /// Reads the field identified as `f`: its text and selection (a text field's only). The caller has decided it may.
+    pub fn read(&self, f: &Field) -> Focus {
+        let (text, selection) = if f.is_text && f.secure == Secure::No {
+            let sel = self.0.attr("AXSelectedTextRange").and_then(|v| ax_value::<CFRange>(&v, AX_RANGE));
+            (self.text(), sel.map(|r| (r.location.max(0) as usize, (r.location + r.length).max(0) as usize)))
+        } else {
+            (None, None)
+        };
+        Focus { pid: f.pid, bundle: f.bundle.clone(), role: f.role.clone(), secure: f.secure != Secure::No, text, selection, frame: f.frame, id: f.id }
+    }
+
     pub fn text(&self) -> Option<String> {
         self.0.attr("AXValue").and_then(|v| v.string())
     }
@@ -532,19 +572,78 @@ impl Element {
         (list(AXUIElementCopyAttributeNames), list(AXUIElementCopyParameterizedAttributeNames))
     }
 
+    /// Selects `[start, end)` and returns once the app reports that range as its selection (Chromium applies it a
+    /// moment after the call), or false if it doesn't within 200 ms.
     fn select(&self, start: usize, end: usize) -> bool {
-        self.0.set("AXSelectedTextRange", range_value(start, end).0)
+        if !self.0.set("AXSelectedTextRange", range_value(start, end).0) {
+            return false;
+        }
+        for _ in 0..10 {
+            let now = self.0.attr("AXSelectedTextRange").and_then(|v| ax_value::<CFRange>(&v, AX_RANGE));
+            if now.is_some_and(|r| r.location.max(0) as usize == start && (r.location + r.length).max(0) as usize == end) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
     }
 
-    /// Replaces `[start, end)` with `with`, trying in turn: the Accessibility API's selected text; selecting the range
-    /// and pasting (the clipboard is put back); setting the whole value. Ok when the text then reads as expected,
-    /// else what each way did.
-    pub fn replace(&self, start: usize, end: usize, with: &str) -> Result<(), String> {
+    /// Whether the app's selection is `original` (by its selected text; else by its range, `at`). Asked once
+    /// `select` has returned, so the selection is the one asked for.
+    fn selected_is(&self, original: &str, at: (usize, usize)) -> bool {
+        match self.0.attr("AXSelectedText").and_then(|v| v.string()) {
+            Some(t) => crate::loose(&t) == crate::loose(original),
+            None => self.0.attr("AXSelectedTextRange").and_then(|v| ax_value::<CFRange>(&v, AX_RANGE))
+                .is_some_and(|r| r.location.max(0) as usize == at.0 && (r.location + r.length).max(0) as usize == at.1),
+        }
+    }
+
+    /// A web page's field (Chromium, Electron, WebKit): its value is a flattening of its content; setting it whole would
+    /// lose line breaks and formatting.
+    fn is_web(&self) -> bool {
+        self.0.attr("ChromeAXNodeId").is_some() || self.0.attr("AXDOMIdentifier").is_some() || self.0.attr("AXDOMClassList").is_some()
+    }
+
+    /// Replaces `original`, which was at `[start, end)`, with `with`. Writes only where `original` is now (found again
+    /// if the text moved; refused if it's gone), and only once the app has selected exactly those words (an app may
+    /// count line breaks differently in its selection: nearby shifts are tried). Then, in turn: the Accessibility
+    /// API's selected text; pasting over the selection (the clipboard is put back); the whole value (not a web page's).
+    /// Ok when the text then reads as expected, else what each way did.
+    pub fn replace(&self, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
         let Some(before) = self.text() else { return Err("no text".into()) };
+        let (start, end) = crate::relocate(&before, start, end, original).ok_or("the words to fix aren't in the field anymore")?;
+        self.write(before, start, end, original, with)
+    }
+
+    /// Replaces the whole text, only if it is exactly `current` now (a version was written for it; anything typed
+    /// since, even what the engine hasn't seen yet, refuses it).
+    pub fn replace_all(&self, current: &str, with: &str) -> Result<(), String> {
+        let Some(before) = self.text() else { return Err("no text".into()) };
+        if before != current {
+            return Err("the field's text changed".into());
+        }
+        let len = before.encode_utf16().count();
+        self.write(before, 0, len, current, with)
+    }
+
+    /// Whether this element still has its app's keyboard focus: the keyboard is used only then (two fields of one app
+    /// share a pid).
+    fn has_focus(&self) -> bool {
+        let mut pid = 0;
+        if unsafe { AXUIElementGetPid(self.0 .0, &mut pid) } != 0 {
+            return false;
+        }
+        let Some(app) = Cf::owned(unsafe { AXUIElementCreateApplication(pid) }) else { return false };
+        app.attr("AXFocusedUIElement").is_some_and(|f| unsafe { CFEqual(f.0, self.0 .0) } != 0) && frontmost_pid() == Some(pid)
+    }
+
+    fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
         let expected = splice(&before, start, end, with);
+        // An editable web block may read with a trailing line break of its own: compared without it.
+        let want = crate::loose(&expected).trim_end().to_string();
         let wait_for = |ms: u64| {
             for _ in 0..(ms / 30).max(1) {
-                if self.text().as_deref() == Some(expected.as_str()) {
+                if self.text().is_some_and(|t| crate::loose(&t).trim_end() == want) {
                     return true;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(30));
@@ -552,17 +651,44 @@ impl Element {
             false
         };
         let mut tried = Vec::new();
-        let selected = self.select(start, end);
+        let at = crate::shifts(&before, start).into_iter().find_map(|d| {
+            let (a, b) = (start.checked_add_signed(d)?, end.checked_add_signed(d)?);
+            (self.select(a, b) && self.selected_is(original, (a, b))).then_some((a, b))
+        });
+        let selected = at.is_some();
         tried.push(format!("select:{selected}"));
-        if selected {
+        if let Some((sa, sb)) = at {
+            if self.0.attr("ChromeAXNodeId").is_none() {
+                // WebKit (Safari, Mail, web views) takes no selected text: its text operation replaces the selection's
+                // marker range in place, keeping the rest of the content (line breaks, formatting) as it was.
+                if self.text().as_deref() == Some(before.as_str()) && self.select(sa, sb) && self.selected_is(original, (sa, sb)) {
+                    if let Some(range) = self.0.attr("AXSelectedTextMarkerRange") {
+                        let ranges = unsafe { Cf(CFArrayCreate(std::ptr::null(), [range.0].as_ptr(), 1, &kCFTypeArrayCallBacks)) };
+                        // Not "smart": that would recase the words and move spaces (I’m agree → I Agree).
+                        let (k1, k2, k3, k4) = (Cf::str("AXTextOperationMarkerRanges"), Cf::str("AXTextOperationType"), Cf::str("AXTextOperationReplacementString"), Cf::str("AXTextOperationSmartReplace"));
+                        let (kind, text) = (Cf::str("TextOperationReplacePreserveCase"), Cf::str(with));
+                        let keys = [k1.0, k2.0, k3.0, k4.0];
+                        let values = [ranges.0, kind.0, text.0, unsafe { kCFBooleanFalse }];
+                        let op = unsafe { Cf(CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), values.as_ptr(), 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks)) };
+                        let r = self.0.param("AXTextOperation", &op);
+                        tried.push(format!("text-operation:{}", r.is_some()));
+                        if wait_for(300) {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            // Each next way only over the text as it was: a way that wrote something else stops here.
+            if self.text().as_deref() != Some(before.as_str()) {
+                return Err(format!("{} wrote something else", tried.join(" ")));
+            }
             let s = Cf::str(with);
             let set = self.0.set("AXSelectedText", s.0);
             tried.push(format!("selected-text:{set}"));
             if set && wait_for(150) {
                 return Ok(());
             }
-            let pid = { let mut p = 0; unsafe { AXUIElementGetPid(self.0 .0, &mut p) }; p };
-            if self.text().as_deref() == Some(before.as_str()) && frontmost_pid() == Some(pid) && self.select(start, end) {
+            if self.text().as_deref() == Some(before.as_str()) && self.has_focus() && self.select(sa, sb) && self.selected_is(original, (sa, sb)) {
                 paste(with);
                 tried.push("paste".into());
                 if wait_for(400) {
@@ -570,7 +696,7 @@ impl Element {
                 }
             }
         }
-        if self.text().as_deref() == Some(before.as_str()) {
+        if self.text().as_deref() == Some(before.as_str()) && !self.is_web() {
             let v = Cf::str(&expected);
             let set = self.0.set("AXValue", v.0);
             tried.push(format!("value:{set}"));
@@ -585,8 +711,8 @@ impl Element {
 
     /// Replaces the whole text.
     pub fn set_text(&self, text: &str) -> Result<(), String> {
-        let len = self.text().map(|t| t.encode_utf16().count()).unwrap_or(0);
-        self.replace(0, len, text)
+        let now = self.text().unwrap_or_default();
+        self.replace_all(&now, text)
     }
 }
 
@@ -741,7 +867,40 @@ pub fn request_post() -> bool {
 }
 
 /// Every display, in the same coordinates as element frames (global, origin at the main display's top left).
+/// Where our windows may go on each screen: its visible frame (without the menu bar and the Dock, wherever the Dock is),
+/// in the Accessibility API's coordinates (top left of the main screen, y down). A card placed by the whole display
+/// can end up under the Dock, out of reach (it can't be moved).
 pub fn screens() -> Vec<Rect> {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSRect;
+    let visible: Vec<Rect> = unsafe {
+        let all: *mut AnyObject = msg_send![class!(NSScreen), screens];
+        let n: usize = if all.is_null() { 0 } else { msg_send![all, count] };
+        let main_h = if n > 0 {
+            let first: *mut AnyObject = msg_send![all, objectAtIndex: 0usize];
+            let f: NSRect = msg_send![first, frame];
+            f.size.height
+        } else {
+            0.0
+        };
+        (0..n)
+            .map(|i| {
+                let s: *mut AnyObject = msg_send![all, objectAtIndex: i];
+                let v: NSRect = msg_send![s, visibleFrame];
+                Rect { x: v.origin.x, y: main_h - v.origin.y - v.size.height, w: v.size.width, h: v.size.height }
+            })
+            .filter(|r| r.w > 0.0 && r.h > 0.0)
+            .collect()
+    };
+    if !visible.is_empty() {
+        return visible;
+    }
+    displays()
+}
+
+/// Each display's whole bounds.
+fn displays() -> Vec<Rect> {
     let mut ids = [0u32; 16];
     let mut n = 0u32;
     if unsafe { CGGetActiveDisplayList(16, ids.as_mut_ptr(), &mut n) } != 0 {

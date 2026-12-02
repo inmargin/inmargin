@@ -19,7 +19,29 @@ impl Rect {
     }
 }
 
-/// What is known of the focused element.
+/// Whether a field is a password field. `Unknown` when asking failed (a busy app, a timeout): treated as one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Secure {
+    No,
+    Yes,
+    Unknown,
+}
+
+/// The focused element as identified, before anything in it is read: enough to decide whether it may be.
+#[derive(Debug, Clone, Serialize)]
+pub struct Field {
+    pub pid: i32,
+    pub bundle: String,
+    pub role: String,
+    /// A text field that exposes its text (its value is what `Element::read` reads).
+    pub is_text: bool,
+    pub secure: Secure,
+    pub frame: Option<Rect>,
+    /// Identifies the element while it lives: a new id is a new field.
+    pub id: u64,
+}
+
+/// What is known of the focused element, once read.
 #[derive(Debug, Clone, Serialize)]
 pub struct Focus {
     pub pid: i32,
@@ -34,6 +56,64 @@ pub struct Focus {
     pub frame: Option<Rect>,
     /// Identifies the element while it lives (its CFHash and pid): a new id is a new field.
     pub id: u64,
+}
+
+/// Text as two APIs may each tell it, made comparable: line breaks as one `\n`, typographic quotes as plain ones.
+pub fn loose(s: &str) -> String {
+    s.replace("\r\n", "\n").replace('\r', "\n").replace(['‘', '’'], "'").replace(['“', '”'], "\"")
+}
+
+/// Where the words to replace are in the field's text now (UTF-16 offsets): `[start, end)` if they are still there,
+/// else the place they are found nearest to it (the text moved: something was typed before them). None when they are
+/// gone: then nothing is written.
+pub fn relocate(live: &str, start: usize, end: usize, original: &str) -> Option<(usize, usize)> {
+    let units: Vec<u16> = live.encode_utf16().collect();
+    let want: Vec<u16> = original.encode_utf16().collect();
+    let holds = |a: usize| a + want.len() <= units.len() && units[a..a + want.len()] == want[..];
+    if end == start + want.len() && holds(start) {
+        return Some((start, end));
+    }
+    if want.is_empty() {
+        return None;
+    }
+    (0..=units.len().saturating_sub(want.len())).filter(|&a| holds(a)).min_by_key(|&a| a.abs_diff(start)).map(|a| (a, a + want.len()))
+}
+
+/// Shifts to try, nearest first, when an app selects by other offsets than its text has (Chromium counts a line or a
+/// block break differently in its selection): 0, -1, 1, -2, 2… up to the breaks before `start`, plus one.
+pub fn shifts(live: &str, start: usize) -> Vec<isize> {
+    let before: String = String::from_utf16_lossy(&live.encode_utf16().take(start).collect::<Vec<_>>());
+    let n = before.matches('\n').count() as isize + before.matches('\r').count() as isize + 1;
+    let mut out = vec![0];
+    for d in 1..=n {
+        out.push(-d);
+        out.push(d);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_are_found_where_they_are_now() {
+        assert_eq!(relocate("I is here", 0, 4, "I is"), Some((0, 4)));
+        // Something typed before them: they moved.
+        assert_eq!(relocate("Hi, I is here", 0, 4, "I is"), Some((4, 8)));
+        // Twice in the text: the one nearest to where they were.
+        assert_eq!(relocate("I is. And I is.", 9, 13, "I is"), Some((10, 14)));
+        assert_eq!(relocate("I am here", 0, 4, "I is"), None, "gone: nothing is written");
+        // UTF-16: after an emoji.
+        assert_eq!(relocate("😀 I is", 3, 7, "I is"), Some((3, 7)));
+    }
+
+    #[test]
+    fn shifts_grow_with_the_line_breaks_before() {
+        assert_eq!(shifts("one line", 4), vec![0, -1, 1]);
+        assert_eq!(shifts("a\nb\nc", 4), vec![0, -1, 1, -2, 2, -3, 3]);
+        assert_eq!(loose("it’s\r\nok"), "it's\nok");
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -51,7 +131,7 @@ mod other {
     use super::*;
     pub fn is_trusted() -> bool { false }
     pub fn prompt_trust() {}
-    pub fn focus() -> Option<(Focus, Element)> { None }
+    pub fn field(_pid: i32) -> Option<(Field, Element)> { None }
     pub fn mouse() -> (f64, f64) { (0.0, 0.0) }
     pub fn bundle_of(_pid: i32) -> String { String::new() }
     pub fn frontmost_pid() -> Option<i32> { None }
@@ -78,6 +158,9 @@ mod other {
     #[derive(Clone)]
     pub struct Element;
     impl Element {
+        pub fn read(&self, f: &Field) -> Focus {
+            Focus { pid: f.pid, bundle: f.bundle.clone(), role: f.role.clone(), secure: false, text: None, selection: None, frame: f.frame, id: f.id }
+        }
         pub fn text(&self) -> Option<String> { None }
         pub fn describe(&self) -> (Vec<String>, Vec<String>) { (Vec::new(), Vec::new()) }
         pub fn tree(&self, _depth: usize) -> serde_json::Value { serde_json::Value::Null }
@@ -86,7 +169,8 @@ mod other {
         pub fn index_at(&self, _x: f64, _y: f64) -> Option<usize> { None }
         pub fn caret_rect(&self) -> Option<Rect> { None }
         pub fn bounds(&self, _start: usize, _end: usize) -> Vec<Rect> { Vec::new() }
-        pub fn replace(&self, _start: usize, _end: usize, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
+        pub fn replace(&self, _start: usize, _end: usize, _original: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
+        pub fn replace_all(&self, _current: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
         pub fn set_text(&self, _text: &str) -> Result<(), String> { Err("not a Mac".into()) }
     }
 }

@@ -10,10 +10,10 @@
     "openapi": "bun --filter @inmargin/contract openapi",
     "generate": "bun --filter @inmargin/sdk generate",
     "smoke": "bun scripts/smoke.ts",
-    "test": "bun --filter @inmargin/checker test",
+    "test": "bun --filter @inmargin/checker --filter @inmargin/api --filter @inmargin/worker test",
     "typecheck": "bun --filter '*' typecheck"
   },
-  "dependencies": { "@inmargin/sdk": "workspace:*" },
+  "dependencies": { "@inmargin/db": "workspace:*", "@inmargin/sdk": "workspace:*", "drizzle-orm": "0.45.3", "ioredis": "6.0.0" },
   "devDependencies": {
     "@types/bun": "1.3.11",
     "@types/pg": "^8.23.1",

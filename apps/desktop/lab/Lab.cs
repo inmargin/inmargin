@@ -160,7 +160,7 @@ class Lab : Form {
         string exe = Array.Find(places, File.Exists);
         if (exe == null) return 0;
         var dir = Path.Combine(Path.GetTempPath(), "inmargin-lab-chrome");
-        chrome = Process.Start(exe, "--user-data-dir=\"" + dir + "\" --no-first-run --no-default-browser-check --disable-features=Translate " +
+        chrome = Process.Start(exe, "--user-data-dir=\"" + dir + "\" --no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --disable-features=Translate " +
             "--window-size=620,420 --window-position=240,160 --new-window http://127.0.0.1:41717/page");
         return chrome.Id;
     }

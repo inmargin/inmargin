@@ -5,7 +5,7 @@
 //! windows. Offsets are UTF-16 code units of the text the TextPattern reads; providers count "characters" their own
 //! way (a `\r\n`, an emoji), so a position is found by moving and then checked against the text before it.
 #![allow(non_upper_case_globals)]
-use super::{Focus, Rect};
+use super::{Field, Focus, Rect, Secure};
 use std::cell::RefCell;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -689,13 +689,20 @@ pub struct Element {
 unsafe impl Send for Element {}
 unsafe impl Sync for Element {}
 
-/// What is focused now, and a handle to it.
-pub fn focus() -> Option<(Focus, Element)> {
+/// The focused element, if it belongs to `pid`, identified without reading its value.
+pub fn field(pid: i32) -> Option<(Field, Element)> {
     let a = uia()?;
     let el = unsafe { a.GetFocusedElement() }.ok()?;
-    let pid = unsafe { el.CurrentProcessId() }.ok()?;
+    if unsafe { el.CurrentProcessId() }.ok()? != pid {
+        return None;   // the focus moved to another app since `pid` was judged
+    }
     let ct = unsafe { el.CurrentControlType() }.unwrap_or_default();
-    let secure = unsafe { el.CurrentIsPassword() }.map(|b| b.as_bool()).unwrap_or(false);
+    // A failed question is not a "no": then it may be a password field.
+    let secure = match unsafe { el.CurrentIsPassword() } {
+        Ok(b) if b.as_bool() => Secure::Yes,
+        Ok(_) => Secure::No,
+        Err(_) => Secure::Unknown,
+    };
     let space = Space::of(&el);
     let e = Element { el, pid, space };
     let tp = e.text_pattern();
@@ -707,16 +714,9 @@ pub fn focus() -> Option<(Focus, Element)> {
         None => ct == UIA_EditControlTypeId && tp.is_some(),
     };
     let is_text = editable && (tp.is_some() || vp.is_some()) && (ct == UIA_EditControlTypeId || ct == UIA_DocumentControlTypeId || tp.is_some());
-    let text = if is_text && !secure { e.text() } else { None };
-    let selection = if is_text && !secure { e.selection() } else { None };
     let frame = unsafe { e.el.CurrentBoundingRectangle() }.ok().map(|r| e.space.rect_of(r)).filter(|r| r.w > 0.0 && r.h > 0.0);
-    let role = if !is_text {
-        control_type_name(ct)
-    } else if e.multiline(ct, text.as_deref(), frame) {
-        "AXTextArea".into()
-    } else {
-        "AXTextField".into()
-    };
+    // A text field's one-line or multi-line role is settled by `read`, which may look at its text.
+    let role = if is_text { "AXTextField".into() } else { control_type_name(ct) };
     let rid = safearray_i32(unsafe { e.el.GetRuntimeId() }.unwrap_or(std::ptr::null_mut()));
     let id = {
         use std::hash::{Hash, Hasher};
@@ -724,7 +724,23 @@ pub fn focus() -> Option<(Focus, Element)> {
         rid.hash(&mut h);
         h.finish() ^ ((pid as u64) << 40)
     };
-    Some((Focus { pid, bundle: bundle_of(pid), role, secure, text, selection, frame, id }, e))
+    Some((Field { pid, bundle: bundle_of(pid), role, is_text, secure, frame, id }, e))
+}
+
+impl Element {
+    /// Reads the field identified as `f`: its text and selection (a text field's only). The caller has decided it may.
+    pub fn read(&self, f: &Field) -> Focus {
+        let readable = f.is_text && f.secure == Secure::No;
+        let text = if readable { self.text() } else { None };
+        let selection = if readable { self.selection() } else { None };
+        let role = if readable {
+            let ct = unsafe { self.el.CurrentControlType() }.unwrap_or_default();
+            if self.multiline(ct, text.as_deref(), f.frame) { "AXTextArea".into() } else { "AXTextField".into() }
+        } else {
+            f.role.clone()
+        };
+        Focus { pid: f.pid, bundle: f.bundle.clone(), role, secure: f.secure != Secure::No, text, selection, frame: f.frame, id: f.id }
+    }
 }
 
 impl Element {
@@ -1014,8 +1030,36 @@ impl Element {
     /// Replaces `[start, end)` with `with`: the range is selected through UI Automation, then replaced with the
     /// control's own message (classic edit controls) or typed over (any other app, when it has the keyboard); a
     /// settable value takes the whole new text last. Ok when the text then reads as expected.
-    pub fn replace(&self, start: usize, end: usize, with: &str) -> Result<(), String> {
+    ///
+    /// Writes only where `original` is now (found again if the text moved; refused if it's gone), and only once the
+    /// range UI Automation gives for those offsets reads as `original` (providers count line breaks their own way:
+    /// nearby shifts are tried). The whole value is set last, and never on a web page (it would flatten it).
+    pub fn replace(&self, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
         let Some(before) = self.text() else { return Err("no text".into()) };
+        let (start, end) = crate::relocate(&before, start, end, original).ok_or("the words to fix aren't in the field anymore")?;
+        self.write(before, start, end, original, with)
+    }
+
+    /// Replaces the whole text, only if it is exactly `current` now (a version was written for it; anything typed
+    /// since, even what the engine hasn't seen yet, refuses it).
+    pub fn replace_all(&self, current: &str, with: &str) -> Result<(), String> {
+        let Some(before) = self.text() else { return Err("no text".into()) };
+        if before != current {
+            return Err("the field's text changed".into());
+        }
+        let len = u16len(&before);
+        self.write(before, 0, len, current, with)
+    }
+
+    /// Whether this element still has the keyboard focus: typing is used only then (two fields of one app share a
+    /// pid).
+    fn has_focus(&self) -> bool {
+        let Some(a) = uia() else { return false };
+        let Ok(f) = (unsafe { a.GetFocusedElement() }) else { return false };
+        unsafe { a.CompareElements(&f, &self.el) }.is_ok_and(|b| b.as_bool()) && frontmost_pid() == Some(self.pid)
+    }
+
+    fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
         let expected = splice(&before, start, end, with);
         let wait_for = |ms: u64| {
             for _ in 0..(ms / 30).max(1) {
@@ -1027,7 +1071,10 @@ impl Element {
             false
         };
         let mut tried = Vec::new();
-        let selected = self.range(start, end).is_some_and(|r| unsafe { r.Select() }.is_ok());
+        let selected = crate::shifts(&before, start).into_iter().any(|d| {
+            let (Some(a), Some(b)) = (start.checked_add_signed(d), end.checked_add_signed(d)) else { return false };
+            self.range(a, b).is_some_and(|r| crate::loose(&read(&r)) == crate::loose(original) && unsafe { r.Select() }.is_ok())
+        });
         tried.push(format!("select:{selected}"));
         if selected {
             if let Some(h) = self.native_edit() {
@@ -1039,7 +1086,7 @@ impl Element {
                 if wait_for(300) {
                     return Ok(());
                 }
-            } else if frontmost_pid() == Some(self.pid) {
+            } else if self.has_focus() {
                 if with.is_empty() {
                     key(117, 0, Target::Focused);
                 } else {
@@ -1051,7 +1098,8 @@ impl Element {
                 }
             }
         }
-        if self.text().is_some_and(|t| t == before) {
+        let web = unsafe { self.el.CurrentFrameworkId() }.is_ok_and(|f| f.to_string() == "Chrome");
+        if self.text().is_some_and(|t| t == before) && !web {
             if let Some(v) = self.value_pattern() {
                 let set = unsafe { v.SetValue(&BSTR::from(expected.as_str())) }.is_ok();
                 tried.push(format!("value:{set}"));
@@ -1065,8 +1113,8 @@ impl Element {
 
     /// Replaces the whole text.
     pub fn set_text(&self, text: &str) -> Result<(), String> {
-        let len = self.text().map(|t| u16len(&t)).unwrap_or(0);
-        self.replace(0, len, text)
+        let now = self.text().unwrap_or_default();
+        self.replace_all(&now, text)
     }
 }
 

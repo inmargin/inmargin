@@ -284,7 +284,7 @@ export interface components {
             captured_at: string;
             /** Format: date-time */
             created_at: string;
-            /** @description false until the server has checked a sample sent without issues */
+            /** @description false until the server has checked a sample sent without issues. Where the server limits checks per day, a sample sent without issues after the writer's are used up is kept as sent, unchecked (it still counts in the memory, with no issues). Nothing rechecks it by itself: the answer is 200, and the desktop app doesn't send it again. Sending the same id again once the checks are back (an explicit retry) gets it checked */
             checked: boolean;
             issues: components["schemas"]["SampleIssue"][];
         };

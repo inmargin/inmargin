@@ -63,7 +63,7 @@ app.openapi(routes.rewrite, async (c) => {
   }
 });
 
-mountMemory(app, db, queue);
+mountMemory(app, db, queue, redis);
 
 app.onError((e, c) => (e instanceof HTTPException ? e.getResponse() : (console.error(e), c.json({ error: "server_error", message: "unexpected error" }, 500))));
 

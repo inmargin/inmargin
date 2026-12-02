@@ -92,7 +92,7 @@ export const Sample = z.object({
   source: z.enum(SOURCES),
   captured_at: datetime(),
   created_at: datetime(),
-  checked: z.boolean().openapi({ description: "false until the server has checked a sample sent without issues" }),
+  checked: z.boolean().openapi({ description: "false until the server has checked a sample sent without issues. Where the server limits checks per day, a sample sent without issues after the writer's are used up is kept as sent, unchecked (it still counts in the memory, with no issues). Nothing rechecks it by itself: the answer is 200, and the desktop app doesn't send it again. Sending the same id again once the checks are back (an explicit retry) gets it checked" }),
   issues: z.array(SampleIssue),
 }).openapi("Sample");
 

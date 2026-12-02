@@ -1,7 +1,7 @@
 // A dev build's test door, on 127.0.0.1:41718 only: what the app sees and draws (GET /state), and the hands to drive
 // it without a mouse — sign in with tokens, type, press keys, act on an issue, take a screenshot. scripts/e2e.ts uses
 // it against the lab app and real apps. Never in a release build.
-use crate::{api, config, engine, Settings};
+use crate::{api, config, engine, oauth, Settings};
 use engine::Shared;
 use inmargin_ax as ax;
 use serde::Deserialize;
@@ -54,7 +54,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     let cur = s.current.as_ref().map(|c| {
                         serde_json::json!({
                             "bundle": c.focus.bundle, "role": c.focus.role, "language": c.language, "frame": c.focus.frame, "selection": c.focus.selection,
-                            "text": c.field.text(), "status": c.field.status(), "issues": c.field.issues(), "rewrite": c.field.rewrite,
+                            "text": c.field.text(), "target": engine::target(c), "status": c.field.status(), "issues": c.field.issues(), "rewrite": c.field.rewrite,
                             "rects": c.rects,
                         })
                     });
@@ -71,20 +71,29 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 ("POST", "/session/restore") => {
                     let kept = SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
                     match kept {
-                        Some(c) => match config::save(&c) { Ok(()) => json(&"restored"), Err(e) => err(500, &e.to_string()) },
+                        Some(mut c) => {
+                            c.adopt();
+                            match config::save(&c) { Ok(()) => json(&"restored"), Err(e) => err(500, &e.to_string()) }
+                        }
                         None => json(&"nothing kept"),
                     }
                 }
                 ("POST", "/session") => match serde_json::from_value::<Session>(b) {
                     Ok(t) => {
-                        let mut c = config::load();
-                        SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(|| c.clone());
-                        if let Some(u) = t.api_url { c.api_url = u; }
-                        if let Some(u) = t.auth_url { c.auth_url = u; }
-                        c.access_token = Some(t.access_token);
-                        c.refresh_token = t.refresh_token;
-                        c.expires_at = Some(chrono::Utc::now().timestamp() + t.expires_in.unwrap_or(3600));
-                        match config::save(&c) { Ok(()) => json(&"ok"), Err(e) => err(500, &e.to_string()) }
+                        let r = config::update(|c| {
+                            SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(|| c.clone());
+                            c.sign_out();
+                            if let Some(u) = t.api_url { c.api_url = u; }
+                            if let Some(u) = t.auth_url { c.auth_url = u; }
+                            c.access_token = Some(t.access_token);
+                            c.refresh_token = t.refresh_token;
+                            c.expires_at = Some(chrono::Utc::now().timestamp() + t.expires_in.unwrap_or(3600));
+                            c.session = Some(uuid::Uuid::new_v4().to_string());
+                        });
+                        match r {
+                            Ok(()) => json(&tauri::async_runtime::block_on(oauth::learn_account()).map(|s| s.origin).map_err(|e| e.to_string())),
+                            Err(e) => err(500, &e.to_string()),
+                        }
                     }
                     Err(e) => err(400, &e.to_string()),
                 },
@@ -180,6 +189,20 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 }
                 // A Return press, as the key watcher would see it (tests send without the keyboard).
                 ("POST", "/return") => { engine::mark_return(false); json(&"ok") }
+                // Versions, as the card asks for and uses them: what one is written for (`target`) must still hold.
+                ("POST", "/version") => match tauri::async_runtime::block_on(crate::ask_version(&state, b["tone"].as_str().unwrap_or("formal"))) {
+                    Ok(v) => json(&v),
+                    Err(e) => err(409, &e),
+                },
+                ("POST", "/use-version") => match crate::use_text(&app, &state, b["text"].as_str().unwrap_or(""), b["target"].as_str().unwrap_or("")) {
+                    Ok(()) => json(&"ok"),
+                    Err(e) => err(409, &e),
+                },
+                // The engine stops reading fields (as while a fix is written): an edit made meanwhile stays unseen.
+                ("POST", "/hold") => {
+                    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).applying = b["on"].as_bool().unwrap_or(false);
+                    json(&"ok")
+                }
                 ("POST", "/fix-all") => match crate::fix_all(&app, &state) { Ok(n) => json(&n), Err(e) => err(400, &e) },
                 ("POST", "/nav") => { engine::nav(&state, b["dir"].as_i64().unwrap_or(1) as i32); json(&"ok") }
                 // What a global shortcut does: open, next, prev, primary (show answer, then apply), ignore.

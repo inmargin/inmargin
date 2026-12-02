@@ -10,6 +10,7 @@ export { LlmError, enabled, MODEL } from "./llm";
 export const FAKE_LABEL = llm.FAKE ? "fake" : llm.MODEL;
 export { core, locate, patternKey, sentenceAt, words, type IssueT } from "./locate";
 export { prompt, render, forgetPrompts } from "./prompts";
+export { baseLanguage, issueRecords, pointsAt, type IssueIn } from "./records";
 
 export type CheckInput = { text: string; app?: string | null; language?: string | null; native_language?: string | null; hint_language?: string | null };
 export type CheckOutput = { language: string; issues: IssueT[]; rewrite: string | null; model: string; took_ms: number };

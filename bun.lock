@@ -5,7 +5,10 @@
     "": {
       "name": "inmargin",
       "dependencies": {
+        "@inmargin/db": "workspace:*",
         "@inmargin/sdk": "workspace:*",
+        "drizzle-orm": "0.45.3",
+        "ioredis": "6.0.0",
       },
       "devDependencies": {
         "@types/bun": "1.3.11",

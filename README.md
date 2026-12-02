@@ -91,10 +91,14 @@ point `PROMPTS_DIR` there to change how strict it is, what it flags, or the voic
 
 ## Privacy
 
-Password fields (`AXSecureTextField`) are never read, apps can be excluded, and the menu bar pauses it. Any language is
+Before anything in a field is read, the app checks, in this order: paused (nothing is asked at all), an excluded app
+or InMargin itself (its focused element isn't even asked for), and a password field (`AXSecureTextField` on a Mac, UI
+Automation's `IsPassword` on Windows), or one the app couldn't tell apart from one (not read either). Any language is
 checked. What goes to the memory is your choice: everything you send, only the
 sentences with a mistake, or nothing; and only from message boxes (never a search, an address bar or a form field),
-never the same text twice. Text sent to
+never the same text twice. Messages wait on the device until the server has them, each tied to the account, workspace
+and server it was written under: switching any of them never sends one person's text to another. Signed out, nothing
+is kept. Text sent to
 `/v1/check` reaches an LLM: self-hosters should point it at a local model or a provider with zero data retention.
 
 ## License

@@ -24,6 +24,8 @@ pub struct Current {
     pub language: Option<String>,
     pub focus: Focus,
     pub el: Element,
+    /// The sign-in this field was read under: its checks, its card's requests and what it sends belong to it.
+    pub origin: config::Origin,
     pub field: Field,
     /// Where each open issue is on screen: (issue index, one rect per line).
     pub rects: Vec<(usize, Vec<Rect>)>,
@@ -77,9 +79,11 @@ pub fn fit(mode: CardMode, anchor: Rect, h: f64) -> Rect {
     let Some(scr) = screens.iter().copied().min_by(|a, b| dist(a).total_cmp(&dist(b))) else {
         return Rect { x, y: below, w: CARD_W, h };
     };
-    // The Dock and the menu bar take some of it: room for both. Below when it fits, else above; when neither fits,
-    // the side with more room, the card shortened to it (its page scrolls).
-    let (top, bottom) = (scr.y + 28.0, scr.y + scr.h - 12.0);
+    // The screen's usable part (without the menu bar, the Dock, the taskbar), and a margin inside it: a card can't be
+    // moved, so none of it may end up out of reach. Below when it fits, else above; when neither fits, the side with
+    // more room, the card shortened to it (its page scrolls).
+    const MARGIN: f64 = 16.0;
+    let (top, bottom) = (scr.y + MARGIN, scr.y + scr.h - MARGIN);
     let above_end = anchor.y - 6.0;
     let (room_below, room_above) = (bottom - below, above_end - top);
     let (y, h) = if h <= room_below {
@@ -91,7 +95,7 @@ pub fn fit(mode: CardMode, anchor: Rect, h: f64) -> Rect {
     } else {
         (top, room_above.max(60.0))
     };
-    x = x.clamp(scr.x + 4.0, (scr.x + scr.w - CARD_W - 4.0).max(scr.x + 4.0));
+    x = x.clamp(scr.x + MARGIN / 2.0, (scr.x + scr.w - CARD_W - MARGIN / 2.0).max(scr.x + MARGIN / 2.0));
     Rect { x, y, w: CARD_W, h }
 }
 
@@ -119,6 +123,8 @@ pub struct State {
     pub badge_rect: Option<Rect>,
     /// Why nothing is shown, for the settings window and tests.
     pub idle_reason: String,
+    /// The sign-in everything held here belongs to (the field, the card, the checks seen).
+    pub origin: Option<config::Origin>,
     /// What was last painted, to emit only changes.
     painted: String,
     carded: String,
@@ -162,6 +168,17 @@ pub struct CardView {
     pub pinned: bool,
     /// The field's text (the panel builds versions of it).
     pub text: String,
+    /// What a version is for: this sign-in, this field, this text (`target`). A version asked for another is dropped.
+    pub target: String,
+}
+
+/// The sign-in, the field and its text, as one key: a version of the text (asked of the server, which takes a while) is
+/// offered and written only while it is still this.
+pub fn target(c: &Current) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    c.field.text().hash(&mut h);
+    format!("{}:{:x}:{:x}", c.origin.session, c.focus.id, h.finish())
 }
 
 fn visible_issues(f: &Field) -> Vec<(usize, Issue)> {
@@ -182,11 +199,7 @@ pub fn mark_return(persist: bool) {
     LAST_RETURN_MS.store(ms.max(1), Ordering::Relaxed);
     if !RETURN_SEEN.swap(true, Ordering::Relaxed) && persist {
         // Remembered across restarts: a clear right after launch isn't taken for a send.
-        let mut c = config::load();
-        if !c.sees_return {
-            c.sees_return = true;
-            let _ = config::save(&c);
-        }
+        let _ = config::update(|c| c.sees_return = true);
     }
 }
 
@@ -239,19 +252,25 @@ const TEXT_FIELDS: [&str; 2] = ["AXTextField", "AXComboBox"];
 /// button (WhatsApp's and many chat apps' composers are one-line fields). A search box or an address bar keeps its text
 /// after Return.
 fn worth_remembering(s: &mut State, sent: &inmargin_core::Sent, role: &str, now: Instant) -> bool {
+    remembered(&mut s.recent, sent, role, was_sent(), return_just_pressed(), now)
+}
+
+/// The decision itself, given what the key watcher saw: `sent` (emptied right after Return or a click on a button, or
+/// on a Mac that can't show keys) and `just_returned`. Keeps the recent texts' hashes in `recent`.
+fn remembered(recent: &mut Vec<(u64, Instant)>, sent: &inmargin_core::Sent, role: &str, was_sent: bool, just_returned: bool, now: Instant) -> bool {
     use std::hash::{Hash, Hasher};
-    let message_box = role == "AXTextArea" || (TEXT_FIELDS.contains(&role) && return_just_pressed());
-    if !was_sent() || !message_box || inmargin_core::text::words(&sent.text) < 3 {
+    let message_box = role == "AXTextArea" || (TEXT_FIELDS.contains(&role) && just_returned);
+    if !was_sent || !message_box || inmargin_core::text::words(&sent.text) < 3 {
         return false;
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     sent.text.trim().hash(&mut h);
     let h = h.finish();
-    s.recent.retain(|(_, at)| now.duration_since(*at) < Duration::from_secs(12 * 3600));
-    if s.recent.iter().any(|(x, _)| *x == h) {
+    recent.retain(|(_, at)| now.duration_since(*at) < Duration::from_secs(12 * 3600));
+    if recent.iter().any(|(x, _)| *x == h) {
         return false;
     }
-    s.recent.push((h, now));
+    recent.push((h, now));
     true
 }
 
@@ -314,179 +333,336 @@ pub fn spawn(app: AppHandle, state: Shared) {
         .expect("engine thread");
 }
 
-/// The loop itself: never returns, except by a panic.
-fn follow(app: AppHandle, state: Shared) {
-    {
-        let own = std::process::id() as i32;
-        let mut cfg = config::load();
-        let mut cfg_at = Instant::now();
-        let mut last_flush = Instant::now() - Duration::from_secs(60);
-        let mut tray_set = false;
-        loop {
-            std::thread::sleep(TICK);
-            if cfg_at.elapsed() > Duration::from_secs(1) {
-                let was = cfg.paused;
-                cfg = config::load();
-                cfg_at = Instant::now();
-                if was != cfg.paused || !tray_set {
-                    crate::show_paused(&app, cfg.paused);
-                    tray_set = true;
+/// Where the focused field comes from: the Accessibility API or UI Automation (`Ax`); tests count what is read.
+pub trait Source {
+    type El: Clone;
+    fn front(&self) -> Option<i32>;
+    fn bundle(&self, pid: i32) -> String;
+    /// Identifies the app's focused element; reads nothing of its value.
+    fn field(&self, pid: i32) -> Option<(ax::Field, Self::El)>;
+    /// Reads its text and selection.
+    fn read(&self, f: &ax::Field, el: &Self::El) -> Focus;
+}
+
+pub struct Ax;
+
+impl Source for Ax {
+    type El = Element;
+    fn front(&self) -> Option<i32> {
+        ax::frontmost_pid()
+    }
+    fn bundle(&self, pid: i32) -> String {
+        ax::bundle_of(pid)
+    }
+    fn field(&self, pid: i32) -> Option<(ax::Field, Element)> {
+        ax::field(pid)
+    }
+    fn read(&self, f: &ax::Field, el: &Element) -> Focus {
+        el.read(f)
+    }
+}
+
+pub enum Capture<E> {
+    /// Nothing read, and why.
+    Idle(String),
+    /// Our own window is in front (a click on the card): leave everything as it is.
+    Own,
+    Read(Focus, E),
+}
+
+/// The capture policy, applied before anything in a field is read: nothing while paused; then the app (ours, or one
+/// excluded) before its focused element is even asked for; then the field (a password field, or one that couldn't be
+/// told apart from one) before its value is. Only a text field that passes all of it is read.
+pub fn capture<S: Source>(src: &S, cfg: &config::Config, own: i32) -> Capture<S::El> {
+    if cfg.paused {
+        return Capture::Idle("paused".into());
+    }
+    let Some(pid) = src.front() else { return Capture::Idle("nothing focused".into()) };
+    if pid == own {
+        return Capture::Own;
+    }
+    let bundle = src.bundle(pid);
+    if cfg.excluded.contains(&bundle) {
+        return Capture::Idle(format!("{bundle} is excluded"));
+    }
+    let Some((f, el)) = src.field(pid) else { return Capture::Idle("nothing focused".into()) };
+    match f.secure {
+        ax::Secure::Yes => return Capture::Idle("password field".into()),
+        ax::Secure::Unknown => return Capture::Idle("can't tell whether it's a password field".into()),
+        ax::Secure::No => {}
+    }
+    if !f.is_text {
+        return Capture::Idle(format!("not a text field ({} in {})", f.role, f.bundle));
+    }
+    let focus = src.read(&f, &el);
+    if focus.text.is_none() {
+        return Capture::Idle(format!("not a text field ({} in {})", focus.role, focus.bundle));
+    }
+    Capture::Read(focus, el)
+}
+
+/// Why nothing is followed before even looking, or "".
+fn gate(trusted: bool, paused: bool, signed_in: bool) -> &'static str {
+    if !trusted {
+        "Accessibility permission is off"
+    } else if paused {
+        "paused"
+    } else if !signed_in {
+        "not signed in"
+    } else {
+        ""
+    }
+}
+
+/// Shows nothing, and says why.
+fn idle(app: &AppHandle, state: &Shared, why: &str) {
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    s.idle_reason = why.into();
+    s.current = None;
+    s.card = None;
+    drop(s);
+    paint(app, state);
+    show_card(app, state);
+}
+
+/// Places the open issues of field `id` on screen. Asks the app outside the lock, and keeps the answer only if the
+/// field is still the same, with the same text: what was measured is what is shown.
+fn locate_issues(state: &Shared, id: u64) {
+    let job = {
+        let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.current.as_ref().filter(|c| c.focus.id == id).map(|c| {
+            (c.el.clone(), c.field.text().to_string(), c.field.open_issues().map(|(n, i)| (n, i.start, i.end)).collect::<Vec<_>>())
+        })
+    };
+    let Some((el, text, open)) = job else { return };
+    let rects: Vec<(usize, Vec<Rect>)> = open.into_iter().map(|(n, a, b)| (n, el.bounds(a, b))).collect();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id && c.field.text() == text) {
+        c.rects = rects;
+    }
+}
+
+impl State {
+    /// Another sign-in (account, workspace, server) than the one everything here was read under: all of it goes —
+    /// the field, its card, the checks seen, the texts sent — and nothing of it is shown, checked or sent as the new
+    /// one. True when it changed.
+    pub fn switch(&mut self, now: Option<&config::Origin>) -> bool {
+        let same = match (&self.origin, now) {
+            (Some(a), Some(b)) => a.same_sign_in(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.current = None;
+            self.card = None;
+            self.cache.clear();
+            self.recent.clear();
+            self.last_check = None;
+            self.last_error = None;
+        }
+        self.origin = now.cloned();
+        !same
+    }
+
+    /// Whether work begun under `origin` (a read, a check) still belongs here: the same sign-in is current.
+    fn takes(&self, origin: &config::Origin) -> bool {
+        self.origin.as_ref().is_some_and(|o| o.same_sign_in(origin))
+    }
+
+    /// A check's answer: kept (cache, the field's issues) only if it belongs to the current sign-in and field.
+    fn checked(&mut self, id: u64, origin: &config::Origin, t: &str, r: Result<api::CheckResult, String>, typos: Vec<Issue>) -> bool {
+        if !self.takes(origin) {
+            return false;
+        }
+        match r {
+            Ok(mut r) => {
+                self.last_check = Some((r.model.clone(), r.took_ms));
+                self.last_error = None;
+                for typo in typos {
+                    if !r.issues.iter().any(|i| typo.start < i.end && typo.end > i.start) {
+                        r.issues.push(typo);
+                    }
                 }
-                crate::show_account(&cfg);
+                r.issues.sort_by_key(|i| i.start);
+                if self.cache.len() > 200 {
+                    self.cache.retain(|_, (at, _, _)| at.elapsed() < CACHE_FOR);
+                }
+                self.cache.insert(t.to_string(), (Instant::now(), r.issues.clone(), r.rewrite.clone()));
+                if let Some(c) = self.current.as_mut().filter(|c| c.focus.id == id && c.origin.same_sign_in(origin)) {
+                    c.field.checked(t, r.issues, r.rewrite);
+                }
             }
-            let signed_in = cfg.refresh_token.is_some() || cfg.access_token.is_some();
-            if signed_in && last_flush.elapsed() > Duration::from_secs(20) && api::pending() > 0 {
-                last_flush = Instant::now();
-                tauri::async_runtime::spawn(async { api::flush().await; });
+            Err(e) => {
+                self.last_error = Some(e);
+                if let Some(c) = self.current.as_mut().filter(|c| c.focus.id == id && c.origin.same_sign_in(origin)) {
+                    c.field.check_failed();
+                }
             }
+        }
+        true
+    }
+
+    /// Takes in what was read this tick; returns what was sent and goes to the memory (with its app and language).
+    fn observe(&mut self, f: Focus, el: Element, origin: &config::Origin, language: Option<String>, now: Instant) -> Vec<(inmargin_core::Sent, String, Option<String>, config::Origin)> {
+        let text = f.text.clone().unwrap_or_default();
+        let mut out = Vec::new();
+        self.idle_reason.clear();
+        if let Some(c) = self.current.as_mut().filter(|c| c.focus.id == f.id) {
+            let typed = c.field.text() != text;
+            let (role, lang) = (c.focus.role.clone(), c.language.clone());
+            let sent = c.field.update(&text, now);
+            if typed && language.is_some() {
+                c.language = language;
+            }
+            c.focus = f.clone();
+            c.el = el;
+            if typed && self.card.as_ref().is_some_and(|k| k.mode == CardMode::Issue) {
+                self.card = None;
+            }
+            if let Some(sent) = sent {
+                self.card = None;
+                if worth_remembering(self, &sent, &role, now) {
+                    out.push((sent, f.bundle.clone(), lang, origin.clone()));
+                }
+            }
+            return out;
+        }
+        // Some apps put a new element in after sending: the same app, the same place, now empty.
+        if let Some(old) = self.current.take() {
+            if old.focus.pid == f.pid && old.focus.frame == f.frame && text.trim().is_empty() {
+                let mut field = old.field;
+                if let Some(sent) = field.update("", now) {
+                    if worth_remembering(self, &sent, &old.focus.role, now) {
+                        out.push((sent, f.bundle.clone(), old.language, old.origin));
+                    }
+                }
+            }
+        }
+        self.card = None;
+        let field = Field::new(&text, now - DEBOUNCE, DEBOUNCE);
+        self.current = Some(Current { language, focus: f, el, origin: origin.clone(), field, rects: Vec::new() });
+        out
+    }
+}
+
+/// The loop itself: never returns, except by a panic. Each tick: the settings, fresh (a pause or an exclusion holds
+/// from the next read on), the capture policy, then what was read. The state's lock is never held while asking
+/// another app or the network.
+fn follow(app: AppHandle, state: Shared) {
+    let own = std::process::id() as i32;
+    let mut last_flush = Instant::now() - Duration::from_secs(60);
+    let mut shown_paused: Option<bool> = None;
+    // The last text read and its language: the language is detected again only when the text changes.
+    let mut seen: (u64, String, Option<String>) = (0, String::new(), None);
+    loop {
+        std::thread::sleep(TICK);
+        let cfg = config::load();
+        if shown_paused != Some(cfg.paused) {
+            crate::show_paused(&app, cfg.paused);
+            shown_paused = Some(cfg.paused);
+        }
+        crate::show_account(&cfg);
+        // The sign-in this tick reads under: a field is tied to it from the moment it is read.
+        let origin = cfg.origin();
+        let signed_in = origin.is_some();
+        if signed_in && last_flush.elapsed() > Duration::from_secs(20) && api::pending() > 0 {
+            last_flush = Instant::now();
+            tauri::async_runtime::spawn(async { api::flush().await; });
+        }
+        let trusted = ax::is_trusted();
+        let why = gate(trusted, cfg.paused, signed_in);
+        let applying = {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.trusted = ax::is_trusted();
-            s.signed_in = signed_in;
-            s.paused = cfg.paused;
-            let reason = if !s.trusted {
-                "Accessibility permission is off"
-            } else if cfg.paused {
-                "paused"
-            } else if !signed_in {
-                "not signed in"
-            } else {
-                ""
-            };
-            if !reason.is_empty() {
-                s.idle_reason = reason.into();
-                s.current = None;
-                s.card = None;
-                drop(s);
-                paint(&app, &state);
-                continue;
-            }
-            // Our own windows in front (a click on the card), or a fix being written: keep everything as it is.
-            if s.applying || ax::frontmost_pid() == Some(own) {
-                drop(s);
+            (s.trusted, s.signed_in, s.paused) = (trusted, signed_in, cfg.paused);
+            s.switch(origin.as_ref());
+            s.applying
+        };
+        if !why.is_empty() {
+            idle(&app, &state, why);
+            continue;
+        }
+        // A fix being written: the field is half-changed, keep everything as it is.
+        if applying {
+            hover(&app, &state);
+            continue;
+        }
+        let (f, el) = match capture(&Ax, &cfg, own) {
+            Capture::Own => {
                 hover(&app, &state);
                 continue;
             }
-            let now = Instant::now();
-            let focus = ax::focus();
-            let usable = focus.as_ref().filter(|(f, _)| f.text.is_some() && !f.secure && !cfg.excluded.contains(&f.bundle) && f.pid != own);
-            let Some((f, el)) = usable.cloned() else {
-                s.idle_reason = match &focus {
-                    None => "nothing focused".into(),
-                    Some((f, _)) if f.secure => "password field".into(),
-                    Some((f, _)) if cfg.excluded.contains(&f.bundle) => format!("{} is excluded", f.bundle),
-                    Some((f, _)) => format!("not a text field ({} in {})", f.role, f.bundle),
-                };
-                s.current = None;
-                s.card = None;
-                drop(s);
-                paint(&app, &state);
+            Capture::Idle(why) => {
+                idle(&app, &state, &why);
                 continue;
-            };
-            s.idle_reason.clear();
-            let text = f.text.clone().unwrap_or_default();
-            let same = s.current.as_ref().is_some_and(|c| c.focus.id == f.id);
-            if same {
-                let c = s.current.as_mut().unwrap();
-                let typed = c.field.text() != text;
-                let (role, lang) = (c.focus.role.clone(), c.language.clone());
-                let sent = c.field.update(&text, now);
-                if typed {
-                    if let Some(l) = language_of(&text) {
-                        c.language = Some(l);
-                    }
-                }
-                if typed && s.card.as_ref().is_some_and(|k| k.mode == CardMode::Issue) {
-                    s.card = None;
-                }
-                let c = s.current.as_mut().unwrap();
-                c.focus = f.clone();
-                c.el = el;
-                if let Some(sent) = sent {
-                    s.card = None;
-                    if worth_remembering(&mut s, &sent, &role, now) {
-                        api::remember(&sent, &f.bundle, lang.as_deref());
-                        s.sent += 1;
-                        last_flush = Instant::now();
-                        tauri::async_runtime::spawn(async { api::flush().await; });
-                    }
-                }
-            } else {
-                // Some apps put a new element in after sending: the same app, the same place, now empty.
-                if let Some(old) = s.current.take() {
-                    let replaced = old.focus.pid == f.pid && old.focus.frame == f.frame && text.trim().is_empty();
-                    if replaced {
-                        let lang = old.language.clone();
-                        let mut field = old.field;
-                        if let Some(sent) = field.update("", now) {
-                            if worth_remembering(&mut s, &sent, &old.focus.role, now) {
-                                api::remember(&sent, &f.bundle, lang.as_deref());
-                                s.sent += 1;
-                            }
-                        }
-                    }
-                }
-                s.card = None;
-                let field = Field::new(&text, now - DEBOUNCE, DEBOUNCE);
-                s.current = Some(Current { language: language_of(&text), focus: f.clone(), el, field, rects: Vec::new() });
             }
-            // A pause in typing: check.
+            Capture::Read(f, el) => (f, el),
+        };
+        let Some(origin) = origin else { continue };
+        let now = Instant::now();
+        let text = f.text.clone().unwrap_or_default();
+        if seen.0 != f.id || seen.1 != text {
+            seen = (f.id, text.clone(), language_of(&text));
+        }
+        let id = f.id;
+        let (sent, due) = {
+            let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // A fix started while this was read, or another sign-in: what was read is already old.
+            if s.applying || !s.takes(&origin) {
+                continue;
+            }
+            let sent = s.observe(f, el, &origin, seen.2.clone(), now);
             let c = s.current.as_mut().unwrap();
             let due = c.field.due(now);
             // Already checked lately (the same words, here or in another field): the answer again, no call.
             let cached = due.as_ref().and_then(|t| s.cache.get(t).filter(|(at, _, _)| at.elapsed() < CACHE_FOR).map(|(_, i, r)| (i.clone(), r.clone())));
             let c = s.current.as_mut().unwrap();
-            if let (Some(t), Some((issues, rewrite))) = (due.as_ref(), cached) {
-                c.field.checked(t, issues, rewrite);
-                c.rects = c.field.open_issues().map(|(n, i)| (n, c.el.bounds(i.start, i.end))).collect();
-            } else if let Some(t) = due {
-                let (st, id, bundle) = (state.clone(), f.id, f.bundle.clone());
-                let app2 = app.clone();
-                let detected = c.language.clone();
-                tauri::async_runtime::spawn(async move {
-                    let r = api::check(&t, &bundle, detected.as_deref()).await;
-                    // The spell checker's typos the model didn't already cover, in the text's language.
-                    let lang = r.as_ref().map(|r| r.language.clone()).unwrap_or_default();
-                    let typos = if r.is_ok() && lang.len() == 2 { spelling(&app2, &t, &lang) } else { Vec::new() };
-                    let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    match r {
-                        Ok(mut r) => {
-                            s.last_check = Some((r.model.clone(), r.took_ms));
-                            s.last_error = None;
-                            for typo in typos {
-                                if !r.issues.iter().any(|i| typo.start < i.end && typo.end > i.start) {
-                                    r.issues.push(typo);
-                                }
-                            }
-                            r.issues.sort_by_key(|i| i.start);
-                            if s.cache.len() > 200 {
-                                s.cache.retain(|_, (at, _, _)| at.elapsed() < CACHE_FOR);
-                            }
-                            s.cache.insert(t.clone(), (Instant::now(), r.issues.clone(), r.rewrite.clone()));
-                            if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
-                                c.field.checked(&t, r.issues, r.rewrite);
-                                // Placed now, so the underlines and the badge's count appear together.
-                                c.rects = c.field.open_issues().map(|(n, i)| (n, c.el.bounds(i.start, i.end))).collect();
-                            }
-                        }
-                        Err(e) => {
-                            s.last_error = Some(e.to_string());
-                            if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
-                                c.field.check_failed();
-                            }
-                        }
-                    }
-                    drop(s);
-                    paint(&app2, &st);
-                });
+            let due = match (due, cached) {
+                (Some(t), Some((issues, rewrite))) => {
+                    c.field.checked(&t, issues, rewrite);
+                    None
+                }
+                (due, _) => due.map(|t| (t, c.language.clone(), c.focus.bundle.clone(), c.origin.clone())),
+            };
+            (sent, due)
+        };
+        if !sent.is_empty() {
+            for (s, bundle, lang, from) in &sent {
+                if let Err(e) = api::remember(s, bundle, lang.as_deref(), from) {
+                    // Not kept: say so where the settings and the tests look.
+                    eprintln!("outbox: {e}");
+                    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last_error = Some(format!("couldn't keep a sent message: {e}"));
+                }
             }
-            // Where the open issues are now (the text may have scrolled).
-            let rects: Vec<(usize, Vec<Rect>)> = c.field.open_issues().map(|(n, i)| (n, c.el.bounds(i.start, i.end))).collect();
-            c.rects = rects;
-            drop(s);
-            hover(&app, &state);
-            paint(&app, &state);
+            state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sent += sent.len();
+            last_flush = Instant::now();
+            tauri::async_runtime::spawn(async { api::flush().await; });
         }
+        if let Some((t, detected, bundle, from)) = due {
+            check(&app, &state, id, from, t, detected, bundle);
+        }
+        // Where the open issues are now (the text may have scrolled).
+        locate_issues(&state, id);
+        hover(&app, &state);
+        paint(&app, &state);
     }
+}
+
+/// Asks the server to check field `id`'s text `t`, in the background, as the sign-in the field was read under (never
+/// another: then it isn't asked). The answer is kept only for that field under that sign-in.
+fn check(app: &AppHandle, state: &Shared, id: u64, origin: config::Origin, t: String, detected: Option<String>, bundle: String) {
+    let (st, app2) = (state.clone(), app.clone());
+    tauri::async_runtime::spawn(async move {
+        let r = api::check(&origin, &t, &bundle, detected.as_deref()).await;
+        // The spell checker's typos the model didn't already cover, in the text's language.
+        let lang = r.as_ref().map(|r| r.language.clone()).unwrap_or_default();
+        let typos = if r.is_ok() && lang.len() == 2 { spelling(&app2, &t, &lang) } else { Vec::new() };
+        let kept = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).checked(id, &origin, &t, r.map_err(|e| e.to_string()), typos);
+        if kept {
+            // Placed now, so the underlines and the badge's count appear together.
+            locate_issues(&st, id);
+            paint(&app2, &st);
+        }
+    });
 }
 
 /// Which issue is under the mouse; shows or hides the card for it.
@@ -551,7 +727,7 @@ pub fn card_view(s: &State) -> Option<CardView> {
     let position = (card.issue.and_then(|n| issues.iter().position(|(k, _)| *k == n)).map_or(0, |p| p + 1), issues.len());
     Some(CardView {
         mode: card.mode, issue, position, issues, rewrite: c.field.rewrite.clone(), status: c.field.status(), app: c.focus.bundle.clone(),
-        app_name: ax::name_of(c.focus.pid), pinned: card.pinned, text: c.field.text().to_string(),
+        app_name: ax::name_of(c.focus.pid), pinned: card.pinned, text: c.field.text().to_string(), target: target(c),
     })
 }
 
@@ -765,5 +941,142 @@ pub fn paint(app: &AppHandle, state: &Shared) {
         place(&w, r);
         let _ = app.emit_to("badge", "paint", &p);
         reveal(&w);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// A focused field as a test sets it up; counts what the engine asks.
+    struct Fake {
+        pid: i32,
+        bundle: &'static str,
+        secure: ax::Secure,
+        is_text: bool,
+        fields: Cell<usize>,
+        reads: Cell<usize>,
+    }
+
+    impl Fake {
+        fn new(bundle: &'static str) -> Fake {
+            Fake { pid: 42, bundle, secure: ax::Secure::No, is_text: true, fields: Cell::new(0), reads: Cell::new(0) }
+        }
+    }
+
+    impl Source for Fake {
+        type El = ();
+        fn front(&self) -> Option<i32> {
+            Some(self.pid)
+        }
+        fn bundle(&self, _: i32) -> String {
+            self.bundle.into()
+        }
+        fn field(&self, pid: i32) -> Option<(ax::Field, ())> {
+            self.fields.set(self.fields.get() + 1);
+            let role = if self.is_text { "AXTextArea" } else { "AXButton" };
+            Some((ax::Field { pid, bundle: self.bundle.into(), role: role.into(), is_text: self.is_text, secure: self.secure, frame: None, id: 7 }, ()))
+        }
+        fn read(&self, f: &ax::Field, _: &()) -> Focus {
+            self.reads.set(self.reads.get() + 1);
+            Focus { pid: f.pid, bundle: f.bundle.clone(), role: f.role.clone(), secure: false, text: Some("hello there".into()), selection: Some((0, 0)), frame: None, id: f.id }
+        }
+    }
+
+    fn cfg() -> config::Config {
+        config::Config { excluded: vec!["com.1password.1password".into()], ..config::Config::default() }
+    }
+
+    #[test]
+    fn an_allowed_text_field_is_read() {
+        let f = Fake::new("com.apple.TextEdit");
+        assert!(matches!(capture(&f, &cfg(), 1), Capture::Read(ref x, ()) if x.text.as_deref() == Some("hello there")));
+        assert_eq!(f.reads.get(), 1);
+    }
+
+    #[test]
+    fn an_excluded_app_isnt_even_asked_for_its_field() {
+        let f = Fake::new("com.1password.1password");
+        assert!(matches!(capture(&f, &cfg(), 1), Capture::Idle(ref w) if w.contains("excluded")));
+        assert_eq!((f.fields.get(), f.reads.get()), (0, 0));
+    }
+
+    #[test]
+    fn paused_reads_nothing() {
+        let f = Fake::new("com.apple.TextEdit");
+        let c = config::Config { paused: true, ..cfg() };
+        assert!(matches!(capture(&f, &c, 1), Capture::Idle(_)));
+        assert_eq!((f.fields.get(), f.reads.get()), (0, 0));
+    }
+
+    #[test]
+    fn a_password_field_or_one_that_cant_be_told_apart_isnt_read() {
+        for secure in [ax::Secure::Yes, ax::Secure::Unknown] {
+            let f = Fake { secure, ..Fake::new("com.apple.Safari") };
+            assert!(matches!(capture(&f, &cfg(), 1), Capture::Idle(_)));
+            assert_eq!(f.reads.get(), 0, "{secure:?}");
+        }
+    }
+
+    #[test]
+    fn our_own_windows_and_other_elements_arent_read() {
+        let f = Fake::new("com.apple.TextEdit");
+        assert!(matches!(capture(&f, &cfg(), 42), Capture::Own));
+        assert_eq!((f.fields.get(), f.reads.get()), (0, 0));
+        let f = Fake { is_text: false, ..Fake::new("com.apple.TextEdit") };
+        assert!(matches!(capture(&f, &cfg(), 1), Capture::Idle(ref w) if w.contains("not a text field")));
+        assert_eq!(f.reads.get(), 0);
+    }
+
+    fn origin(session: &str, who: &str) -> config::Origin {
+        config::Origin { auth_url: "a".into(), api_url: "b".into(), session: session.into(),
+            account: Some(config::Account { subject: who.into(), workspace: format!("ws-{who}") }) }
+    }
+
+    fn answer() -> Result<api::CheckResult, String> {
+        Ok(api::CheckResult { language: "en".into(), issues: Vec::new(), rewrite: None, model: "m".into(), took_ms: 1 })
+    }
+
+    #[test]
+    fn switching_sign_in_drops_everything_read_under_the_old_one() {
+        let (ana, bia) = (origin("s1", "ana"), origin("s2", "bia"));
+        let mut s = State::default();
+        assert!(s.switch(Some(&ana)));
+        assert!(s.checked(7, &ana, "hello there", answer(), Vec::new()));
+        s.recent.push((1, Instant::now()));
+        assert!(!s.switch(Some(&ana)), "the same sign-in, nothing changes");
+        assert_eq!(s.cache.len(), 1);
+        assert!(s.switch(Some(&bia)));
+        assert!(s.cache.is_empty() && s.recent.is_empty() && s.current.is_none() && s.last_check.is_none());
+    }
+
+    #[test]
+    fn a_late_answer_from_the_old_sign_in_changes_nothing() {
+        let (ana, bia) = (origin("s1", "ana"), origin("s2", "bia"));
+        let mut s = State::default();
+        s.switch(Some(&bia));
+        assert!(!s.checked(7, &ana, "hello there", answer(), Vec::new()));
+        assert!(!s.checked(7, &ana, "hello there", Err("x".into()), Vec::new()));
+        assert!(s.cache.is_empty() && s.last_check.is_none() && s.last_error.is_none());
+        // Ana signed in again is another sign-in too: her old session's answer stays out.
+        s.switch(Some(&origin("s3", "ana")));
+        assert!(!s.checked(7, &ana, "hello there", answer(), Vec::new()));
+    }
+
+    fn sent(text: &str) -> inmargin_core::Sent {
+        inmargin_core::Sent { text: text.into(), issues: None }
+    }
+
+    #[test]
+    fn what_is_remembered() {
+        let now = Instant::now();
+        let mut recent = Vec::new();
+        assert!(remembered(&mut recent, &sent("see you at three then"), "AXTextArea", true, false, now));
+        assert!(!remembered(&mut recent, &sent("see you at three then"), "AXTextArea", true, false, now), "the same text twice");
+        assert!(!remembered(&mut recent, &sent("a cleared draft here"), "AXTextArea", false, false, now), "cleared, not sent");
+        assert!(!remembered(&mut recent, &sent("ok"), "AXTextArea", true, true, now), "too short");
+        assert!(!remembered(&mut recent, &sent("weather in lisbon today"), "AXTextField", true, false, now), "a search box");
+        assert!(remembered(&mut recent, &sent("im in see you at 3"), "AXTextField", true, true, now), "a one-line chat box, after Return");
     }
 }
