@@ -58,6 +58,22 @@ pub struct Focus {
     pub id: u64,
 }
 
+/// Tests only: how long a write waits between selecting the words and writing them, so a test can change the field
+/// in between (the dev build's test door sets it). 0 in use.
+static WRITE_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_write_delay(ms: u64) {
+    WRITE_DELAY_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[allow(dead_code)]
+fn write_delay() {
+    let ms = WRITE_DELAY_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if ms > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
 /// Text as two APIs may each tell it, made comparable: line breaks as one `\n`, typographic quotes as plain ones.
 pub fn loose(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n").replace(['‘', '’'], "'").replace(['“', '”'], "\"")

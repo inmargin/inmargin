@@ -207,6 +207,24 @@ for (const field of FIELDS) {
     const now = await lab(`/text?f=${field}`);
     step("a version isn't written over an edit the app hasn't seen yet", !!late.error && /\sand more/.test(now) && !now.includes("SHOULD NOT"), late.error ?? now);
   }
+  // Changed between selecting the words of a fix and writing it (the lab types over the selection): the fix isn't
+  // written, the edit stays.
+  const MID = `It will depend of the plan ${RUN} ${field} mid`;
+  await door("/set-text", { into: appOf(field), text: MID });
+  s = await until(() => door("/state"), (s) => loose(s.current?.text) === loose(MID) && s.current?.status === "checked" && s.current.issues.some((i: any) => /depend/i.test(i.original)), 20000);
+  await Bun.sleep(800);   // a web field settles after a whole new text (Chromium reads its block again)
+  s = await door("/state");
+  const n3 = (s.current?.issues ?? []).findIndex((i: any) => /depend/i.test(i.original) && i.action === "none");
+  if (n3 >= 0) {
+    await door("/write-delay", { ms: 3000 });
+    const applying = door("/action", { n: n3, action: "accept" });
+    await Bun.sleep(1500);   // the words are selected by now (a debug build on Windows takes its time), the write waits
+    await lab(`/type?f=${field}&text=${encodeURIComponent(" typed meanwhile")}`);
+    const r3 = await applying;
+    await door("/write-delay", { ms: 0 });
+    const t3 = await until(() => lab(`/text?f=${field}`), (t) => /typed meanwhile/.test(t), 3000);
+    step("a field changed between selecting the words and writing the fix isn't written", !!r3.error && /typed meanwhile/.test(t3) && !/depend on/.test(t3), r3.error ?? t3);
+  }
   lastTarget = (await door("/state")).current?.target ?? lastTarget;
   await lab("/reset");
 }

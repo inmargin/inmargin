@@ -814,6 +814,16 @@ impl Element {
     }
 
     /// The caret or selection, in UTF-16 units.
+    /// The selected text, as the provider reads it.
+    fn selected_text(&self) -> Option<String> {
+        let tp = self.text_pattern()?;
+        let sel = unsafe { tp.GetSelection() }.ok()?;
+        if unsafe { sel.Length() }.unwrap_or(0) < 1 {
+            return None;
+        }
+        Some(read(&unsafe { sel.GetElement(0) }.ok()?))
+    }
+
     fn selection(&self) -> Option<(usize, usize)> {
         let tp = self.text_pattern()?;
         let doc = unsafe { tp.DocumentRange() }.ok()?;
@@ -1077,6 +1087,12 @@ impl Element {
         });
         tried.push(format!("select:{selected}"));
         if selected {
+            crate::write_delay();
+            // The last look before writing: the same text, and the words still selected. Anything else (typed, moved
+            // meanwhile) stops here, without trying another way.
+            if !self.text().is_some_and(|t| Self::same(&t, &before)) || !self.selected_text().is_some_and(|t| crate::loose(&t) == crate::loose(original)) {
+                return Err("the field changed before the fix was written".into());
+            }
             if let Some(h) = self.native_edit() {
                 // The control's newlines (\r\n in an edit, \r in a rich edit) are what its own text uses.
                 let nl = if before.contains("\r\n") { "\r\n" } else if before.contains('\r') { "\r" } else { "\r\n" };
@@ -1099,6 +1115,10 @@ impl Element {
             }
         }
         let web = unsafe { self.el.CurrentFrameworkId() }.is_ok_and(|f| f.to_string() == "Chrome");
+        if !selected {
+            crate::write_delay();
+        }
+        // The whole value, last: only over the text as it was, read right before setting it.
         if self.text().is_some_and(|t| t == before) && !web {
             if let Some(v) = self.value_pattern() {
                 let set = unsafe { v.SetValue(&BSTR::from(expected.as_str())) }.is_ok();

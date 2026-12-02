@@ -203,6 +203,8 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).applying = b["on"].as_bool().unwrap_or(false);
                     json(&"ok")
                 }
+                // A pause between selecting the words of a fix and writing them: a test changes the field meanwhile.
+                ("POST", "/write-delay") => { ax::set_write_delay(b["ms"].as_u64().unwrap_or(0)); json(&"ok") }
                 ("POST", "/fix-all") => match crate::fix_all(&app, &state) { Ok(n) => json(&n), Err(e) => err(400, &e) },
                 ("POST", "/nav") => { engine::nav(&state, b["dir"].as_i64().unwrap_or(1) as i32); json(&"ok") }
                 // What a global shortcut does: open, next, prev, primary (show answer, then apply), ignore.

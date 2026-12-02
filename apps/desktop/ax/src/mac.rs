@@ -658,6 +658,12 @@ impl Element {
         let selected = at.is_some();
         tried.push(format!("select:{selected}"));
         if let Some((sa, sb)) = at {
+            crate::write_delay();
+            // The last look before writing: the same text, and the words still selected. Anything else (typed, moved
+            // meanwhile) stops here, without trying another way.
+            if self.text().as_deref() != Some(before.as_str()) || !self.selected_is(original, (sa, sb)) {
+                return Err("the field changed before the fix was written".into());
+            }
             if self.0.attr("ChromeAXNodeId").is_none() {
                 // WebKit (Safari, Mail, web views) takes no selected text: its text operation replaces the selection's
                 // marker range in place, keeping the rest of the content (line breaks, formatting) as it was.
@@ -681,6 +687,9 @@ impl Element {
             // Each next way only over the text as it was: a way that wrote something else stops here.
             if self.text().as_deref() != Some(before.as_str()) {
                 return Err(format!("{} wrote something else", tried.join(" ")));
+            }
+            if !self.selected_is(original, (sa, sb)) {
+                return Err("the field changed before the fix was written".into());
             }
             let s = Cf::str(with);
             let set = self.0.set("AXSelectedText", s.0);
