@@ -11,14 +11,14 @@ use tauri_plugin_updater::UpdaterExt;
 static AVAILABLE: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn available() -> Option<String> {
-    AVAILABLE.lock().unwrap().clone()
+    AVAILABLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
 
 /// Asks once; true when a newer version is there.
 pub async fn check(app: &AppHandle) -> anyhow::Result<bool> {
     let found = app.updater()?.check().await?;
     let version = found.map(|u| u.version);
-    *AVAILABLE.lock().unwrap() = version.clone();
+    *AVAILABLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = version.clone();
     crate::show_update(app, version.as_deref());
     Ok(version.is_some())
 }

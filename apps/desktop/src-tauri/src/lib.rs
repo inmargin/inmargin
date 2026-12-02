@@ -64,7 +64,7 @@ pub fn show_account(c: &config::Config) {
         (true, Some(e)) => format!("Signed in as {e}"),
         (true, None) => "Signed in".to_string(),
     };
-    let mut shown = SHOWN.lock().unwrap();
+    let mut shown = SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if *shown != text {
         if let Some(item) = ACCOUNT_ITEM.get() {
             let _ = item.set_text(&text);
@@ -124,7 +124,7 @@ pub struct View {
 pub fn view(state: &Shared) -> View {
     let c = config::load();
     let memory = c.memory().to_string();
-    let s = state.lock().unwrap();
+    let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     View {
         version: env!("CARGO_PKG_VERSION").to_string(), update: update::available(),
         app: config::APP, name: config::NAME, dev: config::DEV, trusted: s.trusted, signed_in: c.refresh_token.is_some() || c.access_token.is_some(),
@@ -222,7 +222,7 @@ fn request_permission(app: AppHandle) {
 
 /// What the writer did on the card: reveal the fix, apply it, or dismiss the issue.
 pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<(), String> {
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // Working through the issues with a pinned card (a click, the shortcuts): after one, on to the next.
     let pinned = s.card.as_ref().is_some_and(|k| k.pinned && k.mode == CardMode::Issue);
     let c = s.current.as_mut().ok_or("no field")?;
@@ -263,7 +263,7 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
             drop(s);
             refocus(pid);
             let done = el.replace(start, end, &fix);
-            state.lock().unwrap().applying = false;
+            state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).applying = false;
             done.map_err(|e| format!("{} didn't take the change ({e})", ax::bundle_of(pid)))?;
         }
         _ => return Err(format!("unknown action {action}")),
@@ -281,7 +281,7 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
 /// the answer; pressed again, apply it), `ignore`.
 pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), String> {
     let current = {
-        let s = state.lock().unwrap();
+        let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let card = s.card.as_ref().filter(|k| k.mode == CardMode::Issue).and_then(|k| k.issue);
         card.and_then(|n| s.current.as_ref().and_then(|c| c.field.issues().get(n).map(|i| (n, i.action))))
     };
@@ -300,7 +300,7 @@ pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), Strin
 
 /// Applies every open fix, last first so the earlier ones keep their place in the text.
 pub fn fix_all(app: &AppHandle, state: &Shared) -> Result<usize, String> {
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let c = s.current.as_mut().ok_or("no field")?;
     let mut open: Vec<(usize, usize)> = c.field.open_issues().map(|(n, i)| (n, i.start)).collect();
     open.sort_by_key(|&(_, start)| std::cmp::Reverse(start));
@@ -322,7 +322,7 @@ pub fn fix_all(app: &AppHandle, state: &Shared) -> Result<usize, String> {
             break;
         }
     }
-    state.lock().unwrap().applying = false;
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).applying = false;
     engine::paint(app, state);
     match failed {
         Some(e) => Err(format!("{} didn't take every change ({e})", ax::bundle_of(pid))),
@@ -339,13 +339,13 @@ async fn apply_all(app: AppHandle, state: State<'_, Shared>) -> Result<usize, St
 /// Another version of the field's text in a tone (formal, concise, casual…), asked of the server when wanted.
 #[tauri::command]
 async fn version(state: State<'_, Shared>, tone: String) -> Result<String, String> {
-    let text = state.lock().unwrap().current.as_ref().map(|c| c.field.text().to_string()).ok_or("no field")?;
+    let text = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.field.text().to_string()).ok_or("no field")?;
     api::rewrite(&text, &tone).await.map_err(|e| e.to_string())
 }
 
 /// Puts a version in place of the whole text.
 pub fn use_text(app: &AppHandle, state: &Shared, text: &str) -> Result<(), String> {
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let c = s.current.as_ref().ok_or("no field")?;
     let (el, pid) = (c.el.clone(), c.focus.pid);
     s.card = None;
@@ -354,7 +354,7 @@ pub fn use_text(app: &AppHandle, state: &Shared, text: &str) -> Result<(), Strin
     refocus(pid);
     let done = el.set_text(text);
     {
-        let mut s = state.lock().unwrap();
+        let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.applying = false;
         if done.is_ok() {
             if let Some(c) = s.current.as_mut() {
@@ -376,7 +376,7 @@ async fn use_version(app: AppHandle, state: State<'_, Shared>, text: String) -> 
 #[tauri::command]
 fn page_error(state: State<Shared>, page: String, msg: String) {
     eprintln!("page {page}: {msg}");
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     s.page_errors.push(format!("{page}: {msg}"));
     let n = s.page_errors.len();
     if n > 20 {
@@ -399,13 +399,13 @@ fn exclude_app(state: State<Shared>, bundle: String) -> Result<(), String> {
         c.excluded.push(bundle);
     }
     config::save(&c).map_err(|e| e.to_string())?;
-    state.lock().unwrap().card = None;
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card = None;
     Ok(())
 }
 
 #[tauri::command]
 fn open_settings(app: AppHandle, state: State<Shared>) {
-    state.lock().unwrap().card = None;
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card = None;
     show_settings(&app);
 }
 
@@ -415,7 +415,7 @@ fn anyhow_issue(len: usize, n: usize) -> Result<(), String> {
 
 /// The app being written in, given the keyboard back if a click on our windows took it.
 fn refocus_current(state: &Shared) {
-    let pid = state.lock().unwrap().current.as_ref().map(|c| c.focus.pid);
+    let pid = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.focus.pid);
     if let Some(pid) = pid {
         refocus(pid);
     }
@@ -436,7 +436,7 @@ async fn card_action(app: AppHandle, state: State<'_, Shared>, n: usize, action:
 }
 
 pub fn use_rewrite(app: &AppHandle, state: &Shared) -> Result<(), String> {
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let c = s.current.as_ref().ok_or("no field")?;
     let text = c.field.rewrite.clone().ok_or("no rewrite")?;
     let (el, pid) = (c.el.clone(), c.focus.pid);
@@ -445,7 +445,7 @@ pub fn use_rewrite(app: &AppHandle, state: &Shared) -> Result<(), String> {
     drop(s);
     refocus(pid);
     let done = el.set_text(&text);
-    state.lock().unwrap().applying = false;
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).applying = false;
     done.map_err(|e| format!("the app didn't take the change ({e})"))?;
     engine::paint(app, state);
     Ok(())
@@ -458,7 +458,7 @@ async fn apply_rewrite(app: AppHandle, state: State<'_, Shared>) -> Result<(), S
 }
 
 pub fn toggle_panel(state: &Shared) {
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if s.card.as_ref().is_some_and(|c| c.mode == CardMode::Panel) {
         s.card = None;
     } else if let Some(frame) = s.current.as_ref().and_then(|c| c.focus.frame) {
@@ -475,7 +475,7 @@ fn badge_click(state: State<Shared>) {
 
 #[tauri::command]
 fn close_card(state: State<Shared>) {
-    state.lock().unwrap().card = None;
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card = None;
     let st = state.inner().clone();
     std::thread::spawn(move || refocus_current(&st));
 }
@@ -553,7 +553,30 @@ pub fn show_settings(app: &AppHandle) {
         .build();
 }
 
+/// Every panic, with where it happened and a backtrace, appended to panic.log in the app's folder (the app keeps
+/// going: the engine restarts its loop). A release build has no console to show it otherwise.
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        let thread = std::thread::current().name().unwrap_or("?").to_string();
+        let trace = std::backtrace::Backtrace::force_capture();
+        let line = format!("{} {} [{thread}] {info}\n{trace}\n\n", chrono::Utc::now().to_rfc3339(), env!("CARGO_PKG_VERSION"));
+        let _ = std::fs::create_dir_all(config::dir());
+        let path = config::dir().join("panic.log");
+        // Keep it small: start over past 1 MB.
+        if std::fs::metadata(&path).map(|m| m.len() > 1 << 20).unwrap_or(false) {
+            let _ = std::fs::remove_file(&path);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(line.as_bytes());
+        }
+        default(info);
+    }));
+}
+
 pub fn run() {
+    log_panics();
     let state: Shared = Default::default();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())

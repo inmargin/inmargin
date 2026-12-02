@@ -50,7 +50,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                         .iter()
                         .map(|l| (l.to_string(), serde_json::json!(app.get_webview_window(l).and_then(|w| engine::frame_of(&w)))))
                         .collect();
-                    let s = state.lock().unwrap();
+                    let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let cur = s.current.as_ref().map(|c| {
                         serde_json::json!({
                             "bundle": c.focus.bundle, "role": c.focus.role, "language": c.language, "frame": c.focus.frame, "selection": c.focus.selection,
@@ -69,7 +69,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 // Tests sign the app in as their own user: the person's session is kept aside, and /session/restore
                 // puts it back (scripts/e2e.ts does, at the end).
                 ("POST", "/session/restore") => {
-                    let kept = SAVED.lock().unwrap().take();
+                    let kept = SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
                     match kept {
                         Some(c) => match config::save(&c) { Ok(()) => json(&"restored"), Err(e) => err(500, &e.to_string()) },
                         None => json(&"nothing kept"),
@@ -78,7 +78,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 ("POST", "/session") => match serde_json::from_value::<Session>(b) {
                     Ok(t) => {
                         let mut c = config::load();
-                        SAVED.lock().unwrap().get_or_insert_with(|| c.clone());
+                        SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(|| c.clone());
                         if let Some(u) = t.api_url { c.api_url = u; }
                         if let Some(u) = t.auth_url { c.auth_url = u; }
                         c.access_token = Some(t.access_token);
@@ -135,11 +135,11 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 // Where a range of the focused field is on screen (read only).
                 ("POST", "/bounds") => {
                     let (a, z) = (b["start"].as_u64().unwrap_or(0) as usize, b["end"].as_u64().unwrap_or(1) as usize);
-                    let el = state.lock().unwrap().current.as_ref().map(|c| c.el.clone());
+                    let el = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.el.clone());
                     match el { Some(el) => json(&el.bounds(a, z)), None => err(404, "no field") }
                 }
                 ("POST", "/probe") => {
-                    let el = state.lock().unwrap().current.as_ref().map(|c| c.el.clone());
+                    let el = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.el.clone());
                     let (a, z) = (b["start"].as_u64().unwrap_or(0) as usize, b["end"].as_u64().unwrap_or(1) as usize);
                     match el { Some(el) => json(&el.probe(a, z)), None => err(404, "no field") }
                 }
@@ -148,27 +148,27 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 ("POST", "/button-at") => json(&ax::button_at(b["x"].as_f64().unwrap_or(0.0), b["y"].as_f64().unwrap_or(0.0))),
                 ("POST", "/roles-at") => json(&ax::roles_at(b["x"].as_f64().unwrap_or(0.0), b["y"].as_f64().unwrap_or(0.0))),
                 ("POST", "/hit") => {
-                    let el = state.lock().unwrap().current.as_ref().map(|c| c.el.clone());
+                    let el = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.el.clone());
                     let xs: Vec<f64> = b["xs"].as_array().map(|a| a.iter().filter_map(|v| v.as_f64()).collect()).unwrap_or_default();
                     let y = b["y"].as_f64().unwrap_or(0.0);
                     match el { Some(el) => json(&xs.iter().map(|&x| el.index_at(x, y)).collect::<Vec<_>>()), None => err(404, "no field") }
                 }
                 ("GET", "/runs") => {
-                    let el = state.lock().unwrap().current.as_ref().map(|c| c.el.clone());
+                    let el = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.el.clone());
                     match el { Some(el) => json(&el.runs_info()), None => err(404, "no field") }
                 }
                 ("GET", "/tree") => {
-                    let el = state.lock().unwrap().current.as_ref().map(|c| c.el.clone());
+                    let el = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.el.clone());
                     match el { Some(el) => json(&el.tree(4)), None => err(404, "no field") }
                 }
                 ("GET", "/describe") => {
-                    let el = state.lock().unwrap().current.as_ref().map(|c| c.el.clone());
+                    let el = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.el.clone());
                     match el { Some(el) => { let (a, p) = el.describe(); json(&serde_json::json!({ "attributes": a, "parameterized": p })) } None => err(404, "no field") }
                 }
                 // Writes into the focused field of the app named in `into` (only that app), through Accessibility:
                 // debugging a real app's field without the keyboard.
                 ("POST", "/set-text") => {
-                    let cur = state.lock().unwrap().current.as_ref().map(|c| (c.focus.bundle.clone(), c.el.clone()));
+                    let cur = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| (c.focus.bundle.clone(), c.el.clone()));
                     match cur {
                         Some((bundle, el)) if Some(bundle.as_str()) == b["into"].as_str() => match el.set_text(b["text"].as_str().unwrap_or("")) {
                             Ok(()) => json(&"ok"),
@@ -190,7 +190,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 // What a hover over issue n does (the mouse can't be moved from here).
                 ("POST", "/hover") => {
                     let n = b["n"].as_u64().unwrap_or(0) as usize;
-                    let mut s = state.lock().unwrap();
+                    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let at = s.current.as_ref().and_then(|c| c.rects.iter().find(|(k, _)| *k == n).and_then(|(_, rs)| rs.first().copied()));
                     match at {
                         Some(r) => {

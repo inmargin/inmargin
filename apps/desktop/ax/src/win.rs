@@ -106,7 +106,7 @@ static MONITORS: Mutex<Option<(Instant, Vec<Monitor>)>> = Mutex::new(None);
 
 fn monitors() -> Vec<Monitor> {
     aware();
-    let mut g = MONITORS.lock().unwrap();
+    let mut g = MONITORS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((at, m)) = g.as_ref() {
         if at.elapsed() < Duration::from_secs(2) && !m.is_empty() {
             return m.clone();

@@ -553,4 +553,62 @@ mod tests {
         let mut f = Field::new("hello", t0, D);
         assert_eq!(f.update("", t0), None);
     }
+
+    /// Random edits, checks (late and current), reveals, fixes, dismissals and sends, with emoji, accents and line
+    /// breaks: nothing may panic (debug builds check arithmetic), and every open issue still points at its words.
+    #[test]
+    fn survives_random_editing() {
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut rnd = |n: usize| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed % n.max(1) as u64) as usize };
+        let words = ["depend of", "I'm agree", "the", "review", "😀", "ação", "\n", " ", "tomorow", "teh", "ok", "é"];
+        let t0 = Instant::now();
+        for round in 0..400 {
+            let mut f = Field::new("", t0, D);
+            let mut text: Vec<u16> = Vec::new();
+            let mut now = t0;
+            for _ in 0..60 {
+                now += Duration::from_millis(300 + rnd(900) as u64);
+                match rnd(9) {
+                    0..=3 => {
+                        let w: Vec<u16> = words[rnd(words.len())].encode_utf16().collect();
+                        let at = rnd(text.len() + 1);
+                        // never split a surrogate pair
+                        let at = if at > 0 && at < text.len() && (0xDC00..0xE000).contains(&text[at]) { at - 1 } else { at };
+                        text.splice(at..at, w);
+                    }
+                    4 => if !text.is_empty() {
+                        let a = rnd(text.len());
+                        let b = (a + 1 + rnd(6)).min(text.len());
+                        let a = if a > 0 && (0xDC00..0xE000).contains(&text[a]) { a - 1 } else { a };
+                        let b = if b < text.len() && (0xDC00..0xE000).contains(&text[b]) { b + 1 } else { b };
+                        text.drain(a..b);
+                    },
+                    5 => if let Some(t) = f.due(now) {
+                        let mut found = Vec::new();
+                        for w in ["depend of", "I'm agree", "tomorow", "teh"] {
+                            if t.contains(w) { found.push(issue(&t, w, "x")); }
+                        }
+                        // sometimes the answer comes back after more typing
+                        if rnd(2) == 0 { let s = String::from_utf16_lossy(&text); f.update(&s, now); }
+                        f.checked(&t, found, if rnd(2) == 0 { Some("rewrite".into()) } else { None });
+                    },
+                    6 => { let n = rnd(f.issues().len() + 1); match rnd(3) { 0 => f.reveal(n), 1 => f.dismiss(n), _ => {
+                        if let Some((a, b, fix)) = f.accept(n) {
+                            let mut out: Vec<u16> = text[..a].to_vec(); out.extend(fix.encode_utf16()); out.extend(&text[b..]); text = out;
+                        }
+                    } } },
+                    7 => { text.clear(); }
+                    _ => {}
+                }
+                let s = String::from_utf16_lossy(&text);
+                if let Some(sent) = f.update(&s, now) {
+                    let _ = sent.only_mistakes();
+                }
+                for (_, i) in f.open_issues() {
+                    assert_eq!(slice16(f.text(), i.start, i.end).as_deref(), Some(i.original.as_str()), "round {round}: {:?}", f.text());
+                }
+            }
+        }
+    }
+
 }

@@ -296,7 +296,27 @@ fn spelling(app: &AppHandle, text: &str, lang: &str) -> Vec<inmargin_core::Issue
 
 pub fn spawn(app: AppHandle, state: Shared) {
     watch_return();
-    std::thread::spawn(move || {
+    // A bug in one tick must not stop InMargin: the loop starts again (the panic is in panic.log, see lib.rs), from no
+    // field, so whatever state it was in is dropped.
+    std::thread::Builder::new()
+        .name("engine".into())
+        .spawn(move || loop {
+            let (a, s) = (app.clone(), state.clone());
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| follow(a, s))).is_err() {
+                let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                s.current = None;
+                s.card = None;
+                s.applying = false;
+                drop(s);
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        })
+        .expect("engine thread");
+}
+
+/// The loop itself: never returns, except by a panic.
+fn follow(app: AppHandle, state: Shared) {
+    {
         let own = std::process::id() as i32;
         let mut cfg = config::load();
         let mut cfg_at = Instant::now();
@@ -319,7 +339,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 last_flush = Instant::now();
                 tauri::async_runtime::spawn(async { api::flush().await; });
             }
-            let mut s = state.lock().unwrap();
+            let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             s.trusted = ax::is_trusted();
             s.signed_in = signed_in;
             s.paused = cfg.paused;
@@ -427,7 +447,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     // The spell checker's typos the model didn't already cover, in the text's language.
                     let lang = r.as_ref().map(|r| r.language.clone()).unwrap_or_default();
                     let typos = if r.is_ok() && lang.len() == 2 { spelling(&app2, &t, &lang) } else { Vec::new() };
-                    let mut s = st.lock().unwrap();
+                    let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     match r {
                         Ok(mut r) => {
                             s.last_check = Some((r.model.clone(), r.took_ms));
@@ -466,14 +486,14 @@ pub fn spawn(app: AppHandle, state: Shared) {
             hover(&app, &state);
             paint(&app, &state);
         }
-    });
+    }
 }
 
 /// Which issue is under the mouse; shows or hides the card for it.
 fn hover(app: &AppHandle, state: &Shared) {
     let (mx, my) = ax::mouse();
     let down = ax::mouse_down();
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let clicked = down && !s.mouse_was_down;
     s.mouse_was_down = down;
     let over = s.current.as_ref().and_then(|c| {
@@ -504,7 +524,7 @@ fn hover(app: &AppHandle, state: &Shared) {
 /// Moves the card to the next (+1) or previous (-1) open issue, pinned; with no card, opens the one at the caret, or
 /// the first. Shortcuts and the card's arrows.
 pub fn nav(state: &Shared, dir: i32) {
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(c) = s.current.as_ref() else { return };
     let placed: Vec<(usize, Rect)> = c.rects.iter().filter_map(|(n, rs)| rs.first().map(|r| (*n, *r))).collect();
     if placed.is_empty() {
@@ -536,7 +556,7 @@ pub fn card_view(s: &State) -> Option<CardView> {
 }
 
 fn show_card(app: &AppHandle, state: &Shared) {
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let view = card_view(&s);
     let key = serde_json::to_string(&(&view, s.card.as_ref().map(|c| (c.rect.x as i64, c.rect.y as i64)))).unwrap_or_default();
     if key == s.carded {
@@ -565,7 +585,7 @@ fn show_card(app: &AppHandle, state: &Shared) {
 
 /// The card's height, as its page measured it: placed again, since it may now flip above.
 pub fn card_height(app: &AppHandle, state: &Shared, h: f64) {
-    let rect = state.lock().unwrap().card.as_mut().map(|c| {
+    let rect = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card.as_mut().map(|c| {
         c.rect = fit(c.mode, c.anchor, h);
         c.rect
     });
@@ -711,7 +731,7 @@ pub fn reveal(w: &tauri::WebviewWindow) {
 }
 
 pub fn paint(app: &AppHandle, state: &Shared) {
-    let mut s = state.lock().unwrap();
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let p = paint_now(&s);
     let key = serde_json::to_string(&p).unwrap_or_default();
     if key == s.painted {
@@ -721,7 +741,7 @@ pub fn paint(app: &AppHandle, state: &Shared) {
     drop(s);
     let (overlay, badge) = (app.get_webview_window("overlay"), app.get_webview_window("badge"));
     if !p.visible {
-        state.lock().unwrap().badge_rect = None;
+        state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).badge_rect = None;
         if let Some(w) = overlay {
             let _ = w.hide();
         }
@@ -741,7 +761,7 @@ pub fn paint(app: &AppHandle, state: &Shared) {
         const W: f64 = 34.0;
         const H: f64 = 22.0;
         let r = Rect { x: f.x + f.w - W - 4.0, y: f.y + f.h - H - 4.0, w: W, h: H };
-        state.lock().unwrap().badge_rect = Some(r);
+        state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).badge_rect = Some(r);
         place(&w, r);
         let _ = app.emit_to("badge", "paint", &p);
         reveal(&w);

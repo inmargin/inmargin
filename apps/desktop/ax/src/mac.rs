@@ -204,7 +204,7 @@ static AWAKE: Mutex<Option<HashSet<i32>>> = Mutex::new(None);
 
 /// Electron apps (Slack, VS Code…) and Chromium browsers expose their text only to assistive apps that say so.
 fn wake(app: &Cf, pid: i32) {
-    let mut g = AWAKE.lock().unwrap();
+    let mut g = AWAKE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let set = g.get_or_insert_with(HashSet::new);
     if set.insert(pid) {
         unsafe {
@@ -382,8 +382,12 @@ impl Element {
         let (el, at, len) = runs.iter().find(|(_, at, len)| start >= *at && end <= at + len)?;
         let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT))?;
         let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE))?;
+        // Read again: it can have changed since the runs were found (someone typing), so the run may not be there.
         let text: Vec<u16> = self.text()?.encode_utf16().collect();
-        let run: Vec<u16> = text[*at..at + len].to_vec();
+        let run: Vec<u16> = text.get(*at..at + len)?.to_vec();
+        if end > at + run.len() {
+            return None;
+        }
         let (a, b) = (start - at, end - at);
         const LINE: f64 = 22.0;   // a line's height in a chat box at the usual 15 pt
         let lines = ((size.h / LINE).round() as usize).max(1);
@@ -451,7 +455,7 @@ impl Element {
         if end > len {
             return None;
         }
-        let mut cache = MARKERS.lock().unwrap();
+        let mut cache = MARKERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = (unsafe { CFHash(self.0 .0) }, text.clone());
         if cache.as_ref().map(|(k, _)| k) != Some(&key) {
             let mut marks = Vec::with_capacity(len + 1);

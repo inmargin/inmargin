@@ -102,7 +102,7 @@ pub fn remember(sent: &Sent, app: &str, language: Option<&str>) {
         id: uuid::Uuid::new_v4().to_string(), text: sent.text.clone(), app: app.to_string(), language: language.map(String::from), source: "typing".into(),
         captured_at: chrono::Utc::now().to_rfc3339(), issues: sent.issues.clone(),
     };
-    let _g = OUTBOX.lock().unwrap();
+    let _g = OUTBOX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _ = std::fs::create_dir_all(config::dir());
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(outbox()) {
@@ -113,7 +113,7 @@ pub fn remember(sent: &Sent, app: &str, language: Option<&str>) {
 /// Sends what waits in the outbox; what fails stays for next time. Returns how many were delivered.
 pub async fn flush() -> usize {
     let pending: Vec<Sample> = {
-        let _g = OUTBOX.lock().unwrap();
+        let _g = OUTBOX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         std::fs::read_to_string(outbox()).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
     };
     if pending.is_empty() {
@@ -129,7 +129,7 @@ pub async fn flush() -> usize {
             }
         }
     }
-    let _g = OUTBOX.lock().unwrap();
+    let _g = OUTBOX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // Keep what is still pending, and anything added while sending.
     let now: Vec<String> = std::fs::read_to_string(outbox()).unwrap_or_default().lines().map(String::from).collect();
     let keep: Vec<&String> = now
