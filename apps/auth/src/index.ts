@@ -52,7 +52,8 @@ const next = (c: Context, r: { ok: boolean; data: Record<string, any> }, back: s
 /** The Mac app signs in through a loopback redirect: it listens on this port only while a sign-in is in flight. */
 const DESKTOP_REDIRECTS = ["http://127.0.0.1:41719/callback", "http://localhost:41719/callback"];
 
-const query = (c: Context) => new URL(c.req.url).search.slice(1);
+/** The flow's signed query, as it came. Without the `error` added by `next`: it isn't signed, and a retry would be refused. */
+const query = (c: Context) => new URL(c.req.url).search.slice(1).split("&").filter((p) => !p.startsWith("error=")).join("&");
 
 app.get("/sign-in", (c) => {
   const q = query(c);
