@@ -14,7 +14,7 @@
 #
 # No service means all of them. Services: auth api worker mcp web site (the landing page; web: https, a self-signed certificate in apps/web/.cert).
 # `up` first starts Postgres and Redis (compose.yaml, ports 41720/41721) and applies pending migrations.
-# Env: .env, then ~/.inmargin-secrets/*.env. LLM_PROVIDER=fake scripts/dev.sh restart api worker → offline answers.
+# Env: .env, then .envrc.local (gitignored, optional: shell that exports more). LLM_PROVIDER=fake scripts/dev.sh restart api worker → offline answers.
 # DEV_HOST (in .env; default localhost) is the address other machines (the Mac) reach this one at; AUTH_URL/API_URL use it.
 set -euo pipefail
 
@@ -53,7 +53,7 @@ load_env() {
   set -a
   # shellcheck disable=SC1091
   [ -f "$ROOT/.env" ] && . "$ROOT/.env"
-  for f in "$HOME"/.inmargin-secrets/*.env; do [ -e "$f" ] && . "$f"; done
+  [ -f "$ROOT/.envrc.local" ] && . "$ROOT/.envrc.local"
   AUTH_URL=${DEV_AUTH_URL:-http://$HOST:41710}
   API_URL=${DEV_API_URL:-http://$HOST:41711}
   MCP_URL=${DEV_MCP_URL:-http://$HOST:41714}

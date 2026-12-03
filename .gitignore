@@ -2,6 +2,7 @@ CLAUDE.local.md
 .env
 .env.*
 !.env.example
+.envrc.local
 node_modules/
 target/
 *.log
@@ -9,3 +10,4 @@ target/
 apps/desktop/src-tauri/gen/
 .cert/
 dist/
+.verify/
