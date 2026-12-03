@@ -6,3 +6,5 @@
 .git
 apps/desktop
 apps/web/.cert
+.verify
+e2e

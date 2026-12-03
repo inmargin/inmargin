@@ -1,0 +1,74 @@
+# A whole InMargin for tests (bin/verify): built from this checkout, empty database, fixed answers instead of an LLM,
+# no secrets. Every service shares one network namespace (postgres's), so each is on localhost for the others and for
+# the browser, and no port is published: several runs fit on one machine.
+x-app: &app
+  image: ${VERIFY_IMAGE:-inmargin-verify}
+  network_mode: service:postgres
+  environment: &env
+    NODE_ENV: production
+    DATABASE_URL: postgres://inmargin:inmargin@localhost:5432/inmargin
+    AUTH_DATABASE_URL: postgres://inmargin_auth:inmargin_auth@localhost:5432/inmargin
+    REDIS_URL: redis://localhost:6379
+    BETTER_AUTH_SECRET: test-only-secret-0123456789abcdef0123
+    AUTH_URL: http://localhost:41710
+    API_URL: http://localhost:41711
+    MCP_URL: http://localhost:41714
+    WEB_ORIGINS: http://localhost:41712
+    LLM_PROVIDER: fake
+    CHECK_DAILY_LIMIT: "5"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: inmargin, POSTGRES_PASSWORD: inmargin, POSTGRES_DB: inmargin }
+    tmpfs: [/var/lib/postgresql/data]
+    volumes: ["./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    healthcheck:
+      # Over TCP: the server that runs the init scripts only listens on the socket.
+      test: pg_isready -h 127.0.0.1 -U inmargin
+      interval: 1s
+      retries: 60
+  redis:
+    image: redis:7-alpine
+    network_mode: service:postgres
+  migrate:
+    <<: *app
+    build:
+      context: .
+      args: { AUTH_URL: "http://localhost:41710", API_URL: "http://localhost:41711", MCP_URL: "http://localhost:41714", WEB_URL: "http://localhost:41712" }
+    command: sh -c "bun run --cwd packages/db db:migrate && bun run --cwd apps/auth db:migrate"
+    depends_on: { postgres: { condition: service_healthy } }
+  auth:
+    <<: *app
+    command: bun apps/auth/src/index.ts
+    # Not "production": Better Auth's limit on sign-ups per address is off, since every test signs up from this one.
+    environment: { <<: *env, NODE_ENV: test }
+    depends_on: &migrated { migrate: { condition: service_completed_successfully }, redis: { condition: service_started } }
+    healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:41710/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
+  api:
+    <<: *app
+    command: bun apps/api/src/index.ts
+    depends_on: *migrated
+    healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:41711/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
+  worker:
+    <<: *app
+    command: bun apps/worker/src/index.ts
+    depends_on: *migrated
+  web:
+    <<: *app
+    command: bun apps/web/serve.ts
+    healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:41712/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
+    depends_on: { postgres: { condition: service_healthy } }
+
+  # The tests themselves, run one at a time by bin/verify.
+  smoke:
+    <<: *app
+    profiles: [tests]
+    command: bun scripts/smoke.ts
+    volumes: ["./scripts:/app/scripts:ro"]
+  e2e:
+    profiles: [tests]
+    build: ./e2e
+    network_mode: service:postgres
+    ipc: host
+    environment: { CI: "1" }

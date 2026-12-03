@@ -43,6 +43,12 @@ Writing coach + language memory. See README.md.
 
 ## Loop
 
+**Done means `bin/verify` passes**: a whole InMargin from this checkout (needs only Docker), the smoke and the web e2e
+(`e2e/`, Playwright); screenshots, traces and logs in `.verify/`. A deploy waits for the smoke and the tests tagged
+`@critical` (what must never break: signing in, keeping what was written); the others only run here, so run them all. Keep `@critical`
+few. A bug found by hand gets a test there first. Each test signs up its own person (`user` in `e2e/fixtures.ts`); wait for what the page shows, never for a
+time; never loosen a check to make a test pass.
+
 `scripts/dev.sh up|status|logs <svc>|errors`, `bun scripts/smoke.ts`, `bun scripts/agents.ts` (MCP), `bun run typecheck`, `bun run test`,
 `cargo test -p inmargin-core` (apps/desktop), `scripts/mac.sh build|lab|e2e`, `scripts/win.sh build|run|lab|e2e`,
 `bun scripts/eval-check.ts` (the model). After changing a route:

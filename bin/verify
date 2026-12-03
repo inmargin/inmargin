@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Does this checkout work? Builds InMargin, starts a whole one from scratch (compose.test.yaml), tests it and removes it.
+# Needs only Docker: no accounts, no keys, no ports. Screenshots, traces and logs end up in .verify/.
+#   bin/verify                 the smoke (API) and the web e2e
+#   bin/verify smoke|e2e       one of them; what follows e2e goes to Playwright (bin/verify e2e -g "keeps coming back")
+#   bin/verify all --grep @critical   what a deploy waits for
+#   KEEP=1 bin/verify …        leaves it running, to look around; it prints how to remove it
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+what=${1:-all}; shift || true
+case "$what" in all | smoke | e2e) ;; *) sed -n '2,8p' "$0"; exit 2 ;; esac
+
+export COMPOSE_PROJECT_NAME=inmargin-verify-$$
+export VERIFY_IMAGE=$COMPOSE_PROJECT_NAME COMPOSE_PROGRESS=quiet
+out=.verify
+rm -rf "$out"; mkdir -p "$out"
+dc() { docker compose -f compose.test.yaml --profile tests "$@"; }
+
+finish() {
+  local code=$?
+  dc logs --no-color auth api worker web migrate >"$out/services.log" 2>&1 || true
+  if [ "${KEEP:-}" = 1 ]; then
+    echo "left running: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME docker compose -f compose.test.yaml --profile tests down -v --rmi local"
+  else
+    dc down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
+    docker image rm "$VERIFY_IMAGE" >/dev/null 2>&1 || true
+  fi
+  [ "$code" = 0 ] && echo "✓ verified" || echo "✗ failed (exit $code): see $out/"
+  exit "$code"
+}
+trap finish EXIT
+
+echo "▶ building"
+dc build migrate
+[ "$what" = smoke ] || dc build e2e
+echo "▶ starting"
+dc up -d --wait --no-build auth api worker web
+
+failed=0
+if [ "$what" != e2e ]; then
+  echo "▶ smoke"
+  dc run --rm -T smoke 2>&1 | tee "$out/smoke.log" || failed=1
+fi
+if [ "$what" != smoke ]; then
+  echo "▶ e2e"
+  dc run -T --name "$COMPOSE_PROJECT_NAME-e2e" e2e npx playwright test "$@" || failed=1
+  docker cp -q "$COMPOSE_PROJECT_NAME-e2e:/e2e/results/." "$out/" || true
+  docker rm -f "$COMPOSE_PROJECT_NAME-e2e" >/dev/null 2>&1 || true
+fi
+exit "$failed"
