@@ -19,6 +19,11 @@ impl Rect {
     }
 }
 
+/// What rich editors call themselves, or their only paragraph, while empty and showing a placeholder: ProseMirror as
+/// ChatGPT and Codex use it, Tiptap, Quill.
+#[allow(dead_code)]
+pub(crate) const EMPTY_CLASSES: [&str; 4] = ["placeholder", "is-editor-empty", "is-empty", "ql-blank"];
+
 /// Whether a field is a password field. `Unknown` when asking failed (a busy app, a timeout): treated as one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Secure {

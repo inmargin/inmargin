@@ -317,7 +317,27 @@ impl Element {
     }
 
     pub fn text(&self) -> Option<String> {
-        self.0.attr("AXValue").and_then(|v| v.string())
+        let text = self.0.attr("AXValue").and_then(|v| v.string())?;
+        Some(if self.shows_placeholder(&text) { String::new() } else { text })
+    }
+
+    /// Whether `text` is the placeholder of an empty field. Rich editors draw it in CSS inside the field, and Chromium
+    /// reports it as the field's text: ChatGPT and Codex say "Work with ChatGPT" with nothing written.
+    fn shows_placeholder(&self, text: &str) -> bool {
+        let shown = text.trim();
+        // Placeholders are short: a long text isn't worth the questions (this runs on every read).
+        if shown.is_empty() || shown.len() > 200 {
+            return false;
+        }
+        if self.0.attr("AXPlaceholderValue").and_then(|v| v.string()).is_some_and(|p| p.trim() == shown) {
+            return true;
+        }
+        // Most editors declare nothing: they mark the editor, or its only paragraph, while it is empty.
+        let marked = |el: &Cf| {
+            let classes = el.attr("AXDOMClassList").map(|c| items(c.0)).unwrap_or_default();
+            classes.iter().filter_map(|c| c.string()).any(|c| crate::EMPTY_CLASSES.contains(&c.as_str()))
+        };
+        marked(&self.0) || matches!(self.0.attr("AXChildren").map(|c| items(c.0)).unwrap_or_default().as_slice(), [only] if marked(only))
     }
 
     fn rect(&self, start: usize, end: usize) -> Option<Rect> {
@@ -554,7 +574,10 @@ impl Element {
             let kids: Vec<serde_json::Value> = if depth == 0 { Vec::new() } else {
                 el.attr("AXChildren").map(|c| items(c.0)).unwrap_or_default().iter().take(30).map(|k| walk(k, depth - 1)).collect()
             };
-            serde_json::json!({ "role": role, "value": value, "frame": pos.zip(size).map(|(p, s)| [p.x, p.y, s.w, s.h]), "children": kids })
+            let placeholder = el.attr("AXPlaceholderValue").and_then(|v| v.string());
+            let class: Vec<String> = el.attr("AXDOMClassList").map(|c| items(c.0)).unwrap_or_default().iter().filter_map(|c| c.string()).collect();
+            serde_json::json!({ "role": role, "value": value, "placeholder": placeholder, "class": class,
+                "frame": pos.zip(size).map(|(p, s)| [p.x, p.y, s.w, s.h]), "children": kids })
         }
         walk(&self.0, depth)
     }

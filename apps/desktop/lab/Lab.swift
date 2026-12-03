@@ -207,21 +207,35 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
       h4 { margin: 10px 0 4px; font-size: 11px; color: #60646c; }
       textarea, [contenteditable] { box-sizing: border-box; width: 100%; height: 70px; font: 14px -apple-system, system-ui; padding: 8px;
         border: 1px solid #d0d1d6; border-radius: 8px; outline: none; resize: none; overflow: auto; }
+      #prompt { height: 44px; } #prompt p { margin: 0; }
+      #prompt .placeholder::before { content: attr(data-placeholder); color: #999; float: left; height: 0; pointer-events: none; }
     </style></head><body>
       <h4>Chrome textarea</h4><textarea id=textarea></textarea>
       <h4>Chrome contenteditable</h4><div id=editable contenteditable=true role=textbox aria-multiline=true></div>
+      <h4>Chrome rich editor, with a placeholder drawn in CSS (ProseMirror: ChatGPT, Codex)</h4>
+      <div id=prompt class=ProseMirror contenteditable=true role=textbox aria-multiline=true></div>
       <button id=send onclick="send('editable')"><span>Send</span></button>
       <script>
         const el = (f) => document.getElementById(f);
         // The Send button on screen (points, top-left of the main screen), for the hit test.
         const btn = () => { const r = el("send").getBoundingClientRect(); return [screenX + r.left, screenY + (outerHeight - innerHeight) + r.top, r.width, r.height].map(Math.round).join(","); };
-        const text = (f) => f === "textarea" ? el(f).value : el(f).innerText;
+        const text = (f) => f === "textarea" ? el(f).value : f === "prompt" ? [...el(f).children].map((p) => p.textContent).join("\\n") : el(f).innerText;
+        // As ProseMirror does: an empty editor keeps one paragraph, marked while it shows the placeholder.
+        const emptyPrompt = () => { el("prompt").innerHTML = '<p class=placeholder data-placeholder="Ask for informations"><br class=ProseMirror-trailingBreak></p>'; };
+        el("prompt").addEventListener("input", () => { if (text("prompt").trim()) el("prompt").querySelectorAll(".placeholder").forEach((p) => p.classList.remove("placeholder")); else emptyPrompt(); });
+        // A paragraph per pasted line.
+        el("prompt").addEventListener("paste", (e) => {
+          e.preventDefault();
+          e.clipboardData.getData("text/plain").split(/\\r?\\n/).forEach((line, n) => { if (n) document.execCommand("insertParagraph"); document.execCommand("insertText", false, line); });
+        });
+        emptyPrompt();
+        function clear(f) { if (f === "prompt") emptyPrompt(); else if (f === "textarea") el(f).value = ""; else el(f).innerHTML = ""; }
         function send(f) {
           const t = text(f);
           if (t.trim()) fetch(`/chrome/sent?f=${f}&text=${encodeURIComponent(t)}`);
-          if (f === "textarea") el(f).value = ""; else el(f).innerHTML = "";
+          clear(f);
         }
-        for (const f of ["textarea", "editable"]) el(f).addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(f); } });
+        for (const f of ["textarea", "editable", "prompt"]) el(f).addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(f); } });
         async function typeInto(f, t) { el(f).focus(); for (const ch of t) { document.execCommand("insertText", false, ch); await new Promise((r) => setTimeout(r, 15)); } }
         async function loop() {
           for (;;) {
@@ -230,9 +244,9 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
               if (c.cmd === "focus") el(c.f).focus();
               else if (c.cmd === "type") await typeInto(c.f, c.text);
               else if (c.cmd === "enter") send(c.f);
-              else if (c.cmd === "reset") { el("textarea").value = ""; el("editable").innerHTML = ""; }
+              else if (c.cmd === "reset") for (const f of ["textarea", "editable", "prompt"]) clear(f);
               const active = document.hasFocus() ? (document.activeElement?.id ?? "") : "";
-              await fetch(`/chrome/report?textarea=${encodeURIComponent(text("textarea"))}&editable=${encodeURIComponent(text("editable"))}&active=${active}&btn=${btn()}`);
+              await fetch(`/chrome/report?textarea=${encodeURIComponent(text("textarea"))}&editable=${encodeURIComponent(text("editable"))}&prompt=${encodeURIComponent(text("prompt"))}&active=${active}&btn=${btn()}`);
             } catch {}
             await new Promise((r) => setTimeout(r, 120));
           }
@@ -285,7 +299,7 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
                 case "/chrome/close": self.chrome?.terminate(); self.chrome = nil; reply("ok")
                 case "/chrome/next": reply(self.chromeQueue.isEmpty ? [:] : self.chromeQueue.removeFirst())
                 case "/chrome/report":
-                    for k in ["textarea", "editable", "active", "btn"] { self.chromeState[k] = item(k) }
+                    for k in ["textarea", "editable", "prompt", "active", "btn"] { self.chromeState[k] = item(k) }
                     reply("ok")
                 case "/chrome/sent": self.log("chrome-" + item("f"), item("text")); reply("ok")
                 case "/focus": self.focus(f); reply("ok")

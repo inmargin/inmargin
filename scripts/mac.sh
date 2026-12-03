@@ -26,6 +26,6 @@ case "${1:-}" in
   lab) sync; ssh "$MAC" "cd ~/inmargin/apps/desktop && scripts/lab.sh" ;;
   tunnel) tunnel ;;
   logs) ssh "$MAC" 'log show --last 5m --predicate "process == \"inmargin Dev\"" --style compact 2>/dev/null | tail -80' ;;
-  e2e) tunnel; shift; cd "$ROOT" && LAB_FIELDS="${LAB_FIELDS:-native textarea editable chrome-editable chrome-textarea}" bun scripts/e2e.ts "$@" ;;
+  e2e) tunnel; shift; cd "$ROOT" && LAB_FIELDS="${LAB_FIELDS:-native textarea editable chrome-editable chrome-textarea chrome-prompt}" bun scripts/e2e.ts "$@" ;;
   *) sed -n '2,10p' "$0"; exit 1 ;;
 esac

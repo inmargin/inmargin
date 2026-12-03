@@ -29,7 +29,9 @@ Writing coach + language memory. See README.md.
 - **Where words are, per app** (`ax/src/mac.rs` `rect`): native fields answer `AXBoundsForRange`. Chromium/Electron
   (Slack, Chrome) answer it with the whole window: words are placed by measuring the text (CoreText) inside the
   `AXStaticText` runs' real frames. Chromium's `<textarea>` tells nothing at all: no underlines there, the badge and the
-  panel still work. e2e fields: `native textarea editable chrome-editable chrome-textarea` (the lab opens its own Chrome).
+  panel still work. e2e fields: `native textarea editable chrome-editable chrome-textarea chrome-prompt` (the lab opens its own Chrome).
+- **A placeholder isn't text.** Rich editors draw it in CSS inside the field and Chromium reports it as the value: `ax::text`
+  (Mac) reads such a field as empty (`EMPTY_CLASSES`). `chrome-prompt` is that field; not checked on Windows yet.
 - **Sent = emptied right after Return or a click on a button** (a message box: multi-line, or a one-line field that empties right after Return, as WhatsApp's) (a key and mouse watcher; `ax::button_at` hit-tests the click); clearing a field is not sending. Until a Mac has shown a
   Return press once (`sees_return`), an emptied field counts as sent.
 - **Our floating windows never take the keyboard**: shown with `orderFrontRegardless` and placed with `setFrame` on the

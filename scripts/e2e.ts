@@ -69,7 +69,7 @@ for (const field of FIELDS) {
   // Bring the lab to the front and focus the field, until the app follows it (macOS can take a moment).
   // Bring the lab to the front, focus the field, type. On a Mac someone is also using, the keyboard can be taken
   // away mid-way: then again, up to three times (the app refuses to type anywhere but the lab).
-  let s: any = null;
+  let s: any = null, empty: string | undefined;
   for (let attempt = 1; attempt <= 3; attempt++) {
     await lab("/reset");
     let active = "";
@@ -81,12 +81,14 @@ for (const field of FIELDS) {
     if (active !== field) continue;
     await Bun.sleep(300);
     s = await until(() => door("/state"), (s) => s.current?.bundle === appOf(field) && s.current.text.trim() === "", 3000);
+    empty = s.current?.text;
     // The lab types into its field itself (its input path, no keyboard events: nothing can reach another app).
     await lab(`/type?f=${field}&text=${encodeURIComponent(TEXT)}`);
     s = await until(() => door("/state"), (s) => same(s.current?.text, TEXT), 8000);
     if (same(s.current?.text, TEXT)) break;
     console.log(`   attempt ${attempt}: lab has ${JSON.stringify(await lab(`/text?f=${field}`))}, app sees ${JSON.stringify(s.current?.text ?? s.idle_reason)}`);
   }
+  step("an empty field reads as empty (not its placeholder)", empty?.trim() === "", empty);
   step("follows the lab's field, reads what is typed", same(s?.current?.text, TEXT), s?.current ? `${s.current.role}: ${s.current.text}` : s?.idle_reason);
   const typed: string = s.current?.text ?? TEXT;
 

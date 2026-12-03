@@ -36,7 +36,7 @@ services:
     build:
       context: .
       args: { AUTH_URL: "http://localhost:41710", API_URL: "http://localhost:41711", MCP_URL: "http://localhost:41714", WEB_URL: "http://localhost:41712" }
-    command: sh -c "bun run --cwd packages/db db:migrate && bun run --cwd apps/auth db:migrate"
+    command: bun run db:migrate
     depends_on: { postgres: { condition: service_healthy } }
   auth:
     <<: *app
