@@ -8,3 +8,5 @@ apps/desktop
 apps/web/.cert
 .verify
 e2e
+.playwright-cli
+.qa

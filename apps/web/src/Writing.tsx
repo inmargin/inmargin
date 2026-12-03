@@ -12,11 +12,13 @@ export function Writing({ lang, q, to }: { lang?: string; q: string; to: (p: str
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState(q);
 
-  const load = (cursor?: string) =>
-    api.samples.list({ language: lang, q: q || undefined, limit: 30, cursor }).then((r) => {
+  const load = (cursor?: string) => {
+    setNext(null); // a second click must not ask for the same page
+    return api.samples.list({ language: lang, q: q || undefined, limit: 30, cursor }).then((r) => {
       setItems((old) => (cursor ? [...(old ?? []), ...r.items] : r.items));
       setNext(r.next);
-    }, (e: Error) => setError(e.message));
+    }, (e: Error) => { setError(e.message); setNext(cursor ?? null); });
+  };
   useEffect(() => { setItems(null); setQuery(q); load(); }, [lang, q]);
 
   const forget = async (s: Sample) => {

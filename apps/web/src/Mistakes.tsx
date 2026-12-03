@@ -42,10 +42,13 @@ export function Pattern({ patternKey, lang, to }: { patternKey: string; lang?: s
   const [items, setItems] = useState<Schemas["IssueOccurrence"][] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = (cursor?: string) => api.issues.list({ pattern: patternKey, language: lang, limit: 50, cursor }).then((r) => {
-    setItems((old) => (cursor ? [...(old ?? []), ...r.items] : r.items));
-    setNext(r.next);
-  }, (e: Error) => setError(e.message));
+  const load = (cursor?: string) => {
+    setNext(null); // a second click must not ask for the same page
+    return api.issues.list({ pattern: patternKey, language: lang, limit: 50, cursor }).then((r) => {
+      setItems((old) => (cursor ? [...(old ?? []), ...r.items] : r.items));
+      setNext(r.next);
+    }, (e: Error) => { setError(e.message); setNext(cursor ?? null); });
+  };
   useEffect(() => { setItems(null); load(); }, [patternKey, lang]);
 
   const first = items?.[0];

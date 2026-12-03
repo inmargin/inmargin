@@ -1,6 +1,6 @@
 # A whole InMargin for tests (bin/verify): built from this checkout, empty database, fixed answers instead of an LLM,
 # no secrets. Every service shares one network namespace (postgres's), so each is on localhost for the others and for
-# the browser, and no port is published: several runs fit on one machine.
+# the browser, and no fixed port is taken: several runs fit on one machine.
 x-app: &app
   image: ${VERIFY_IMAGE:-inmargin-verify}
   network_mode: service:postgres
@@ -22,6 +22,7 @@ services:
     image: postgres:17-alpine
     environment: { POSTGRES_USER: inmargin, POSTGRES_PASSWORD: inmargin, POSTGRES_DB: inmargin }
     tmpfs: [/var/lib/postgresql/data]
+    ports: ["127.0.0.1::9223"] # the browser's, below: a free port of this machine, for this machine only
     volumes: ["./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
     healthcheck:
       # Over TCP: the server that runs the init scripts only listens on the socket.
@@ -72,3 +73,17 @@ services:
     network_mode: service:postgres
     ipc: host
     environment: { CI: "1" }
+
+  # A browser on the same localhost as the app, for `playwright-cli attach` or anything that speaks CDP (bin/verify up).
+  browser:
+    profiles: [tests]
+    image: mcr.microsoft.com/playwright:v1.65.2-noble
+    network_mode: service:postgres
+    ipc: host
+    init: true
+    command: sh -c "exec /ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell --no-sandbox --remote-debugging-port=9222 about:blank"
+  cdp: # Chrome only listens on its own localhost.
+    profiles: [tests]
+    image: alpine/socat
+    network_mode: service:postgres
+    command: tcp-listen:9223,fork,reuseaddr tcp-connect:127.0.0.1:9222

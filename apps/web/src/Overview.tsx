@@ -19,7 +19,7 @@ export function Overview({ lang, to }: { lang?: string; to: (p: string) => strin
       api.stats({ language: lang, from: iso(now - 30 * DAY) }),
       api.stats({ language: lang, from: iso(now - 60 * DAY), to: iso(now - 30 * DAY) }),
       api.stats({ language: lang }),
-      api.patterns.list({ language: lang, from: iso(now - 90 * DAY), limit: 8, min_count: 1 }),
+      api.patterns.list({ language: lang, from: iso(now - 90 * DAY), limit: 8, min_count: 2 }),
     ]).then(([n, b, e, p]) => setData({ now: n, before: b, ever: e, patterns: p.items }), (e: Error) => setError(e.message));
   }, [lang]);
 
@@ -37,7 +37,7 @@ export function Overview({ lang, to }: { lang?: string; to: (p: string) => strin
     <article className="overview">
       <h1 className="lede">
         {now.samples
-          ? <>In the last 30 days you wrote <b>{int(now.words)} words</b>{where} across {int(now.samples)} message{now.samples === 1 ? "" : "s"}, with <b>{fmt(rate)} mistakes</b> every 100 words.</>
+          ? <>In the last 30 days you wrote <b>{int(now.words)} word{now.words === 1 ? "" : "s"}</b>{where} across {int(now.samples)} message{now.samples === 1 ? "" : "s"}, with <b>{fmt(rate)} mistakes</b> every 100 words.</>
           : <>Nothing written{where} in the last 30 days. Before that, {int(ever.words)} words.</>}
       </h1>
       {now.samples > 0 && before.samples > 0 && (
@@ -81,7 +81,7 @@ export function Overview({ lang, to }: { lang?: string; to: (p: string) => strin
             <tbody>
               {ever.by_language.map((l) => (
                 <tr key={l.language ?? "und"}>
-                  <td><a {...link(`/?lang=${l.language}`)}>{languageName(l.language)}</a></td>
+                  <td>{l.language ? <a {...link(`/?lang=${l.language}`)}>{languageName(l.language)}</a> : languageName(l.language)}</td>
                   <td>{int(l.words)}</td>
                   <td>{l.words ? fmt((l.issues / l.words) * 100) : "–"}</td>
                 </tr>

@@ -4,28 +4,37 @@
 #   bin/verify                 the smoke (API) and the web e2e
 #   bin/verify smoke|e2e       one of them; what follows e2e goes to Playwright (bin/verify e2e -g "keeps coming back")
 #   bin/verify all --grep @critical   what a deploy waits for
-#   KEEP=1 bin/verify …        leaves it running, to look around; it prints how to remove it
+# To use it yourself, as a person would (one per checkout, separate from the runs above):
+#   bin/verify up              builds and starts it, with a browser for `playwright-cli attach`; again after changing code
+#   bin/verify down            removes it
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 what=${1:-all}; shift || true
-case "$what" in all | smoke | e2e) ;; *) sed -n '2,8p' "$0"; exit 2 ;; esac
+dc() { docker compose -f compose.test.yaml --profile tests "$@"; }
+name() { export COMPOSE_PROJECT_NAME=$1 VERIFY_IMAGE=$1 COMPOSE_PROGRESS=quiet; }
 
-export COMPOSE_PROJECT_NAME=inmargin-verify-$$
-export VERIFY_IMAGE=$COMPOSE_PROJECT_NAME COMPOSE_PROGRESS=quiet
+case "$what" in
+  all | smoke | e2e) name "inmargin-verify-$$" ;;
+  up | down)
+    name "inmargin-qa-$(pwd -P | cksum | cut -d' ' -f1)"
+    [ "$what" = down ] && { dc down -v --remove-orphans --rmi local; docker image rm "$VERIFY_IMAGE" >/dev/null 2>&1 || true; exit; }
+    dc build migrate
+    dc up -d --wait --no-build auth api worker web browser cdp
+    echo "browser  playwright-cli attach --cdp=http://$(dc port postgres 9223) && playwright-cli goto http://localhost:41712"
+    echo "logs     docker compose -p $COMPOSE_PROJECT_NAME logs api"
+    exit ;;
+  *) sed -n '2,9p' "$0"; exit 2 ;;
+esac
+
 out=.verify
 rm -rf "$out"; mkdir -p "$out"
-dc() { docker compose -f compose.test.yaml --profile tests "$@"; }
 
 finish() {
   local code=$?
   dc logs --no-color auth api worker web migrate >"$out/services.log" 2>&1 || true
-  if [ "${KEEP:-}" = 1 ]; then
-    echo "left running: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME docker compose -f compose.test.yaml --profile tests down -v --rmi local"
-  else
-    dc down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
-    docker image rm "$VERIFY_IMAGE" >/dev/null 2>&1 || true
-  fi
+  dc down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
+  docker image rm "$VERIFY_IMAGE" >/dev/null 2>&1 || true
   [ "$code" = 0 ] && echo "✓ verified" || echo "✗ failed (exit $code): see $out/"
   exit "$code"
 }

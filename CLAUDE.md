@@ -51,6 +51,12 @@ Writing coach + language memory. See README.md.
 few. A bug found by hand gets a test there first. Each test signs up its own person (`user` in `e2e/fixtures.ts`); wait for what the page shows, never for a
 time; never loosen a check to make a test pass.
 
+**To use it as a person would**: `bin/verify up` (it prints how to attach `playwright-cli` to the copy's browser), `bin/verify down`.
+Sign up with any email. The web app only shows what was sent from other apps: on a signed-in page,
+`playwright-cli eval '() => sent("It depends of you.")'` sends one (`e2e/desktop.js`, already in every page; its second argument sets fields such as
+`captured_at`, `language`, or `issues: []` for a text already checked). `life()` sends 90 days of writing
+and says what the screens should count; reload to see it. The checker is fixed answers (`packages/checker/src/fake.ts`), 5 a day per person.
+
 `scripts/dev.sh up|status|logs <svc>|errors`, `bun scripts/smoke.ts`, `bun scripts/agents.ts` (MCP), `bun run typecheck`, `bun run test`,
 `cargo test -p inmargin-core` (apps/desktop), `scripts/mac.sh build|lab|e2e`, `scripts/win.sh build|run|lab|e2e`,
 `bun scripts/eval-check.ts` (the model). After changing a route:

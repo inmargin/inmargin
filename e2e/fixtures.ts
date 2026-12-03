@@ -2,13 +2,12 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
-const API = process.env.API_URL ?? "http://localhost:41711";
 export const PASSWORD = "e2e-password-1";
 
 export type User = {
   email: string;
-  /** What the desktop app does when a message goes out; the worker checks it. Resolves once it is checked. */
-  sent: (text: string) => Promise<void>;
+  /** A message sent from another app (desktop.js). Resolves once it is checked. */
+  sent: (text: string, more?: Record<string, unknown>) => Promise<void>;
 };
 
 async function signUp(page: Page, email: string) {
@@ -24,19 +23,10 @@ async function signUp(page: Page, email: string) {
 
 export const test = base.extend<{ user: User }>({
   user: async ({ page }, use) => {
+    await page.addInitScript({ path: "desktop.js" });
     const email = `e2e+${randomUUID()}@inmargin.dev`;
     await signUp(page, email);
-    const token = await page.evaluate(() => JSON.parse(localStorage.getItem("inmargin.tokens")!).access as string);
-    const headers = { authorization: `Bearer ${token}` };
-    await use({
-      email,
-      async sent(text) {
-        const id = randomUUID();
-        const res = await page.request.post(`${API}/v1/samples`, { headers, data: { id, text, source: "typing", captured_at: new Date().toISOString(), issues: null } });
-        expect(res.ok(), await res.text()).toBe(true);
-        await expect.poll(async () => (await (await page.request.get(`${API}/v1/samples/${id}`, { headers })).json()).checked).toBe(true);
-      },
-    });
+    await use({ email, sent: (text, more) => page.evaluate(([t, m]) => (window as any).sent(t, m), [text, more] as const) });
   },
 });
 export { expect };
