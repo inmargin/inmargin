@@ -113,6 +113,9 @@ pub struct State {
     pub applying: bool,
     /// The left mouse button, last tick: a press is a click.
     mouse_was_down: bool,
+    /// The field's window is being dragged or resized: nothing is shown until the button is let go, since what we draw
+    /// would trail behind, over other windows.
+    moving: bool,
     /// Checks of texts seen lately (by text): coming back to a field, or to the same words, needs no new check.
     cache: std::collections::HashMap<String, (Instant, Vec<inmargin_core::Issue>, Option<String>)>,
     /// What was sent lately (a hash of the text, when): the same text again is not remembered twice.
@@ -610,6 +613,11 @@ fn follow(app: AppHandle, state: Shared) {
             if s.applying || !s.takes(&origin) {
                 continue;
             }
+            let moved = s.current.as_ref().is_some_and(|c| c.focus.id == f.id && c.focus.frame != f.frame);
+            s.moving = ax::mouse_down() && (s.moving || moved);
+            if s.moving {
+                s.card = None;
+            }
             let sent = s.observe(f, el, &origin, seen.2.clone(), now);
             let c = s.current.as_mut().unwrap();
             let due = c.field.due(now);
@@ -672,8 +680,8 @@ fn hover(app: &AppHandle, state: &Shared) {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let clicked = down && !s.mouse_was_down;
     s.mouse_was_down = down;
-    let over = s.current.as_ref().and_then(|c| {
-        c.rects.iter().find(|(_, rs)| rs.iter().any(|r| Rect { x: r.x - 1.0, y: r.y - 2.0, w: r.w + 2.0, h: r.h + 6.0 }.contains(mx, my))).map(|(n, rs)| (*n, rs[0]))
+    let over = s.current.as_ref().filter(|_| !s.moving).and_then(|c| {
+        c.rects.iter().find(|(_, rs)| rs.iter().any(|r| seen(c, r) && Rect { x: r.x - 1.0, y: r.y - 2.0, w: r.w + 2.0, h: r.h + 6.0 }.contains(mx, my))).map(|(n, rs)| (*n, rs[0]))
     });
     let on_card = s.card.as_ref().is_some_and(|c| c.rect.contains(mx, my));
     let on_badge = s.badge_rect.is_some_and(|b| b.contains(mx, my));
@@ -770,6 +778,11 @@ pub fn card_height(app: &AppHandle, state: &Shared, h: f64) {
     }
 }
 
+/// Whether words at `r` can be seen: their line isn't scrolled out of the field.
+fn seen(c: &Current, r: &Rect) -> bool {
+    c.focus.frame.is_some_and(|f| f.contains(r.x + r.w / 2.0, r.y + r.h / 2.0))
+}
+
 pub fn paint_now(s: &State) -> Paint {
     let Some(c) = s.current.as_ref() else {
         return Paint { visible: false, frame: Rect::default(), status: Status::Idle, open: 0, soft: false, marks: Vec::new(), rewrite: false };
@@ -778,14 +791,15 @@ pub fn paint_now(s: &State) -> Paint {
     let marks = c
         .rects
         .iter()
+        .map(|(n, rs)| (n, rs.iter().copied().filter(|r| seen(c, r)).collect::<Vec<_>>()))
         .filter(|(_, rs)| !rs.is_empty())
         .filter_map(|(n, rs)| {
             let i = c.field.issues().get(*n)?;
-            Some(Mark { n: *n, severity: i.severity.clone(), category: i.category.clone(), rects: rs.clone(), hovered: hovered == Some(*n) })
+            Some(Mark { n: *n, severity: i.severity.clone(), category: i.category.clone(), rects: rs, hovered: hovered == Some(*n) })
         })
         .collect();
     Paint {
-        visible: c.focus.frame.is_some(),
+        visible: c.focus.frame.is_some() && !s.moving,
         frame: c.focus.frame.unwrap_or_default(),
         status: c.field.status(),
         // Every open issue counts, drawn or not: an app may not say where some words are, they are still there.

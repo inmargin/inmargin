@@ -292,13 +292,31 @@ if (FIELDS.includes("native")) {
   await lab("/move?to=top");
 }
 
+// ── A text longer than its field: what is drawn stays on the part that is seen.
+if (FIELDS.includes("native")) {
+  console.log("\n── a text longer than its field");
+  await lab("/reset");
+  await focusLab();
+  // Seen empty first, or it is still the last text being edited, with what was done to its issues.
+  const seen = (await until(() => door("/state"), (s) => s.current?.text === "" && !!s.current.frame, 5000)).current?.frame;
+  const LONG = `It will depend of the plan ${RUN}. ` + "We can talk about the rest of it tomorrow with everyone. ".repeat(8) + "Please explain me the steps.";
+  await lab(`/type?f=native&text=${encodeURIComponent(LONG)}`);
+  const s = await until(() => door("/state"), (s) => s.current?.status === "checked" && s.paint.open === 2 && s.paint.marks.length === 1, 10000);
+  const f = s.current?.frame, b = s.windows.badge;
+  step("the field is the part that is seen", !!f && !!seen && Math.abs(f.h - seen.h) < 2, { empty: seen, long: f });
+  step("the badge stays inside it", !!b && !!f && b.y >= f.y && b.y + b.h <= f.y + f.h, b);
+  step("words scrolled out of it aren't underlined, but count", s.paint.marks.length === 1 && s.paint.open === 2, { marks: s.paint.marks.length, open: s.paint.open });
+  await lab("/reset");
+}
+
 // ── Sending with the mouse: a click on a button right before the field empties counts like Return. The test can't
 // click (no events into the system stream), so it checks what can go wrong: the hit test sees the lab's Send button as a
 // button, and the text field next to it as not one.
 for (const where of ["native", ...(process.env.TARGET === "windows" ? [] : ["web"]), ...(chromePid ? ["chrome"] : [])]) {
   if (where === "chrome") await door("/front", { pid: chromePid }); else await focusLab();
   const b = await until(() => lab(`/send-button?f=${where}`), (r) => r.w > 0, 5000);
-  const on = await door("/button-at", { x: b.x + b.w / 2, y: b.y + b.h / 2 });
+  // A web view may time out on the first question, while it builds its accessibility tree.
+  const on = await until(() => door("/button-at", { x: b.x + b.w / 2, y: b.y + b.h / 2 }), (v) => v === true, 5000);
   // native: the text field to its left; the pages: the contenteditable above it
   const off = await door("/button-at", where === "native" ? { x: b.x - 60, y: b.y + b.h / 2 } : { x: b.x + 20, y: b.y - 30 });
   step(`${where}: a Send button is a button to the hit test`, on === true, b);

@@ -17,6 +17,13 @@ impl Rect {
     pub fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
     }
+
+    /// The part of it inside `o`; None when there is none.
+    pub fn within(&self, o: &Rect) -> Option<Rect> {
+        let (x, y) = (self.x.max(o.x), self.y.max(o.y));
+        let (w, h) = ((self.x + self.w).min(o.x + o.w) - x, (self.y + self.h).min(o.y + o.h) - y);
+        (w > 0.0 && h > 0.0).then_some(Rect { x, y, w, h })
+    }
 }
 
 /// What rich editors call themselves, or their only paragraph, while empty and showing a placeholder: ProseMirror as

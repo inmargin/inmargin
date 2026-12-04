@@ -296,9 +296,17 @@ pub fn field(pid: i32) -> Option<(Field, Element)> {
     } else {
         Secure::No
     };
-    let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT));
-    let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE));
-    let frame = pos.zip(size).map(|(p, s)| Rect { x: p.x, y: p.y, w: s.w, h: s.h });
+    let frame_of = |el: &Cf| {
+        let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT));
+        let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE));
+        pos.zip(size).map(|(p, s)| Rect { x: p.x, y: p.y, w: s.w, h: s.h })
+    };
+    // A native text view is as tall as its text: what is seen of it is the scroll area it sits in.
+    let area = el.attr("AXParent").filter(|p| p.attr("AXRole").and_then(|r| r.string()).as_deref() == Some("AXScrollArea"));
+    let frame = match (frame_of(&el), area.and_then(|a| frame_of(&a))) {
+        (Some(f), Some(seen)) => f.within(&seen),
+        (f, _) => f,
+    };
     let id = (unsafe { CFHash(el.0) } as u64) ^ ((pid as u64) << 40);
     let is_text = TEXT_ROLES.contains(&role_s.as_str());
     Some((Field { pid, bundle: bundle_of(pid), role: role_s, is_text, secure, frame, id }, Element(el)))
@@ -721,9 +729,8 @@ impl Element {
                 return Ok(());
             }
             if self.text().as_deref() == Some(before.as_str()) && self.has_focus() && self.select(sa, sb) && self.selected_is(original, (sa, sb)) {
-                paste(with);
                 tried.push("paste".into());
-                if wait_for(400) {
+                if paste(with, || wait_for(1500)) {
                     return Ok(());
                 }
             }
@@ -756,8 +763,9 @@ fn splice(s: &str, start: usize, end: usize, with: &str) -> String {
     String::from_utf16_lossy(&out)
 }
 
-/// Types `text` with ⌘V, then puts the clipboard back as it was.
-fn paste(text: &str) {
+/// Types `text` with ⌘V, then puts the clipboard back as it was: only once the text `landed` (or never will), since a
+/// busy app reads the clipboard late and would paste what the person had copied before.
+fn paste(text: &str, landed: impl FnOnce() -> bool) -> bool {
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
     use objc2_foundation::NSString;
     let pb = NSPasteboard::generalPasteboard();
@@ -775,11 +783,12 @@ fn paste(text: &str) {
             CFRelease(e);
         }
     }
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    let ok = landed();
     pb.clearContents();
     if let Some(s) = saved {
         pb.setString_forType(&s, kind);
     }
+    ok
 }
 
 /// The mouse, in the same coordinates as element frames.
