@@ -1,4 +1,4 @@
-// How an agent or another app reaches the same memory: the MCP server (for Claude, ChatGPT, editors) and the API.
+// How an agent reaches the same memory: the MCP server (for Claude, ChatGPT, editors).
 import { useState } from "react";
 
 const MCP = `${__MCP_URL__}/mcp`;
@@ -31,11 +31,6 @@ export function Agents() {
         <dl className="tools">
           {TOOLS.map(([n, d]) => <div key={n}><dt><code>{n}</code></dt><dd>{d}</dd></div>)}
         </dl>
-      </section>
-      <section>
-        <h2>Your own app</h2>
-        <p className="muted small">The same memory through the API and its TypeScript SDK: samples, issues, patterns and stats, per language.</p>
-        <Copy text={`import { createClient } from "@inmargin/sdk";\nconst inmargin = createClient({ baseUrl: "${__API_AUDIENCE__}", token });\nconst { items } = await inmargin.patterns.list({ language: "en", min_count: 2 });`} />
       </section>
     </article>
   );

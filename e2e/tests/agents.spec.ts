@@ -4,7 +4,7 @@ test("each Copy button copies what is next to it", async ({ page, context, user 
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("link", { name: "Agents" }).click();
   await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
-  for (const section of ["Claude Code", "Any MCP client", "Your own app"]) {
+  for (const section of ["Claude Code", "Any MCP client"]) {
     const box = page.locator("section").filter({ has: page.getByRole("heading", { name: section }) });
     await box.getByRole("button", { name: "Copy" }).click();
     await expect(box.getByRole("button", { name: "Copied" })).toBeVisible();
