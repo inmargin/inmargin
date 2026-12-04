@@ -71,7 +71,7 @@ fn uia() -> Option<IUIAutomation> {
     })
 }
 
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
@@ -246,7 +246,7 @@ pub fn show_no_activate(h: isize) {
 
 // ---- Processes ----
 
-fn exe_path(pid: i32) -> Option<String> {
+pub(crate) fn exe_path(pid: i32) -> Option<String> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32).ok()?;
         let mut buf = [0u16; 1024];
@@ -260,17 +260,22 @@ fn exe_path(pid: i32) -> Option<String> {
 
 /// An app's identity, as excluded-app lists name it: its executable, lowercase ("slack.exe").
 pub fn bundle_of(pid: i32) -> String {
-    exe_path(pid)
-        .and_then(|p| p.rsplit(['\\', '/']).next().map(str::to_lowercase))
-        .unwrap_or_default()
+    exe_path(pid).map(|p| exe_name(&p)).unwrap_or_default()
+}
+
+pub(crate) fn exe_name(path: &str) -> String {
+    path.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase()
 }
 
 /// An app's name as people see it: its file description ("Slack"), else the executable's name.
 pub fn name_of(pid: i32) -> String {
+    exe_path(pid).map(|p| name_at(&p)).unwrap_or_default()
+}
+
+pub(crate) fn name_at(path: &str) -> String {
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
-    let Some(path) = exe_path(pid) else { return String::new() };
     let stem = path.rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches(".exe").trim_end_matches(".EXE").to_string();
-    let w = wide(&path);
+    let w = wide(path);
     unsafe {
         let size = GetFileVersionInfoSizeW(PCWSTR(w.as_ptr()), None);
         if size == 0 {
@@ -300,7 +305,7 @@ pub fn name_of(pid: i32) -> String {
     }
 }
 
-fn pid_of_window(h: HWND) -> i32 {
+pub(crate) fn pid_of_window(h: HWND) -> i32 {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
     pid as i32
@@ -316,7 +321,7 @@ pub fn frontmost_bundle() -> Option<String> {
 }
 
 /// A process's main window: visible, top level, not owned, with a title.
-fn main_window(pid: i32) -> Option<HWND> {
+pub(crate) fn main_window(pid: i32) -> Option<HWND> {
     struct Find {
         pid: i32,
         found: Option<HWND>,

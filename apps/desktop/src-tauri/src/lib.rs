@@ -131,7 +131,7 @@ pub fn view(state: &Shared) -> View {
         email: c.email, paused: c.paused, remember: c.remember, memory, api_url: c.api_url, auth_url: c.auth_url,
         native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded,
         idle_reason: s.idle_reason.clone(), last_error: s.last_error.clone(), last_check: s.last_check.clone(),
-        focused: s.current.as_ref().map(|c| c.focus.bundle.clone()), sent: s.sent, pending: api::pending(),
+        focused: s.current.as_ref().map(|c| ax::name_of(c.focus.pid)), sent: s.sent, pending: api::pending(),
     }
 }
 
@@ -424,22 +424,66 @@ fn card_nav(state: State<Shared>, dir: i32) {
     std::thread::spawn(move || refocus_current(&st));
 }
 
-/// "Pause in this app": the app joins the never-read list.
+/// The app joins the never-read list: "Pause in this app" (the panel gives way to how to undo it), or the settings.
 #[tauri::command]
-fn exclude_app(state: State<Shared>, bundle: String) -> Result<(), String> {
-    config::update(|c| {
-        if !c.excluded.contains(&bundle) {
-            c.excluded.push(bundle);
-        }
-    })
-    .map_err(|e| e.to_string())?;
-    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card = None;
+fn exclude_app(state: State<Shared>, bundle: String, name: String) -> Result<(), String> {
+    config::update(|c| c.exclude(&bundle, &name)).map_err(|e| e.to_string())?;
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let pid = s.current.as_ref().filter(|c| c.focus.bundle == bundle).map(|c| c.focus.pid);
+    if let (Some(card), Some(pid)) = (s.card.take(), pid) {
+        s.notice = Some(engine::Notice::paused(&bundle, &name, pid, card.anchor));
+    }
     Ok(())
+}
+
+/// Reads in that app again.
+#[tauri::command]
+fn include_app(state: State<Shared>, bundle: String) -> Result<(), String> {
+    config::update(|c| c.include(&bundle)).map_err(|e| e.to_string())?;
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notice = None;
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct AppRow {
+    id: String,
+    name: String,
+    icon: Option<String>,
+}
+
+impl From<ax::App> for AppRow {
+    fn from(a: ax::App) -> AppRow {
+        use base64::Engine;
+        let url = |png| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png));
+        AppRow { id: a.id, name: a.name, icon: a.icon.map(url) }
+    }
+}
+
+/// The never-read list, as this system's apps (the other's are kept, and can't be open here).
+#[tauri::command]
+async fn excluded_apps() -> Result<Vec<AppRow>, String> {
+    let list = || {
+        let c = config::load();
+        let ids: Vec<String> = c.excluded.iter().filter(|id| id.ends_with(".exe") == cfg!(windows)).cloned().collect();
+        let found = ax::find_apps(&ids);
+        ids.into_iter().zip(found).map(|(id, a)| a.map(AppRow::from).unwrap_or_else(|| AppRow { name: c.excluded_name(&id), id, icon: None })).collect()
+    };
+    tauri::async_runtime::spawn_blocking(list).await.map_err(|e| e.to_string())
+}
+
+/// The apps that could join it.
+#[tauri::command]
+async fn other_apps() -> Result<Vec<AppRow>, String> {
+    let list = || {
+        let (c, own) = (config::load(), ax::bundle_of(std::process::id() as i32));
+        ax::apps().into_iter().filter(|a| a.id != own && !c.excluded.contains(&a.id)).map(AppRow::from).collect()
+    };
+    tauri::async_runtime::spawn_blocking(list).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn open_settings(app: AppHandle, state: State<Shared>) {
-    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card = None;
+    clear_card(&state);
     show_settings(&app);
 }
 
@@ -507,9 +551,14 @@ fn badge_click(state: State<Shared>) {
     std::thread::spawn(move || refocus_current(&st));
 }
 
+fn clear_card(state: &Shared) {
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    (s.card, s.notice) = (None, None);
+}
+
 #[tauri::command]
 fn close_card(state: State<Shared>) {
-    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card = None;
+    clear_card(&state);
     let st = state.inner().clone();
     std::thread::spawn(move || refocus_current(&st));
 }
@@ -731,7 +780,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, sign_in, sign_out, request_permission, card_action, apply_rewrite, badge_click, close_card,
-            card_height, open_portal, card_nav, exclude_app, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update
+            card_height, open_portal, card_nav, exclude_app, include_app, excluded_apps, other_apps, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running InMargin");

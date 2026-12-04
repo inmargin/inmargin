@@ -61,7 +61,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     let out = serde_json::json!({
                         "trusted": s.trusted, "signed_in": s.signed_in, "paused": s.paused, "idle_reason": s.idle_reason,
                         "last_error": s.last_error, "last_check": s.last_check, "sent": s.sent, "pending": api::pending(),
-                        "current": cur, "card": s.card, "card_view": engine::card_view(&s), "paint": engine::paint_now(&s),
+                        "current": cur, "card": s.card, "notice": s.notice, "card_view": engine::card_view(&s), "paint": engine::paint_now(&s),
                         "mouse": ax::mouse(), "windows": windows, "can_post": ax::can_post(), "screens": ax::screens(), "page_errors": s.page_errors,
                     });
                     json(&out)

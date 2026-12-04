@@ -57,7 +57,7 @@
   .tabs button.on { background: var(--bg-tab, rgba(255,255,255,.9)); color: var(--ink); box-shadow: 0 .5px 1.5px rgba(31,42,68,.18); }
   @media (prefers-color-scheme: dark) { .tabs button.on { --bg-tab: rgba(255,255,255,.14); } }
   .version { min-height: 3em; }
-  .actions.all { margin: 8px 0 2px; }
+  .actions.all { margin: 8px 0 2px; } .actions.paused { margin-top: 10px; }
   .version.loading { color: var(--muted); font-style: italic; }
   .item .note { font-size: 14px; margin: 1px 0 7px; }
   .rewrite { margin-top: 10px; padding-top: 10px; border-top: .5px solid var(--line); }
@@ -81,6 +81,17 @@
     : `<div class="actions"><button data-n="${n}" data-a="reveal">Show answer${k("⌃⌥↩", on)}</button><button class="quiet" data-n="${n}" data-a="dismiss"${tip("⌃⌥⌫", on)}>Ignore</button></div>`;
   function render(v) {
     if (!v) return;
+    if (v.mode === "paused") {
+      card.className = "card panel";
+      card.innerHTML = `<div class="top"><h2>Paused in ${esc(v.app_name || "this app")}</h2><button class="x" id="close" aria-label="Close">×</button></div>
+        <p class="status">Nothing you write there is read. To turn it back on later, remove it from the list in Settings.</p>
+        <div class="actions paused"><button class="go" id="undo">Undo</button><button class="quiet" id="settings">Settings</button></div>`;
+      press(document.getElementById("undo"), () => invoke("include_app", { bundle: v.app }));
+      press(document.getElementById("settings"), () => invoke("open_settings"));
+      press(document.getElementById("close"), () => invoke("close_card"));
+      requestAnimationFrame(() => invoke("card_height", { h: Math.ceil(card.getBoundingClientRect().height) }));
+      return;
+    }
     if (v.mode === "issue" && v.issue) {
       const [n, i] = v.issue;
       card.className = `card ${group(i.category, i.severity)}`;
@@ -107,7 +118,7 @@
           <div class="tabs" role="tablist">${TONES.map(([t, label]) => `<button role="tab" data-tone="${t}" class="${t === tone ? "on" : ""}">${label}</button>`).join("")}</div>
           <p class="version" id="version"></p><div class="actions"><button class="go" id="rw">Use this version</button></div></div>` : ""}
         <div class="foot"><button id="pause">Pause in ${esc(v.app_name || "this app")}</button><button id="settings">Settings</button></div>`;
-      press(document.getElementById("pause"), () => invoke("exclude_app", { bundle: v.app }));
+      press(document.getElementById("pause"), () => invoke("exclude_app", { bundle: v.app, name: v.app_name }));
       press(document.getElementById("settings"), () => invoke("open_settings"));
       press(document.getElementById("close"), () => invoke("close_card"));
       const all = document.getElementById("all");
