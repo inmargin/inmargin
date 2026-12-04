@@ -117,7 +117,8 @@
     $("picker").hidden = !open; $("add").textContent = open ? "Cancel" : "Add an app…"; $("add").setAttribute("aria-expanded", open);
   }
   const change = (what, args) => invoke(what, args).then(() => refresh()).catch((e) => ($("error").textContent = e));
-  $("excluded").onclick = (e) => { const b = e.target.closest("button"); if (b) change("include_app", { bundle: b.dataset.id }); };
+  // Not a double click's second one: the list has moved, it would remove the next app.
+  $("excluded").onclick = (e) => { const b = e.target.closest("button"); if (b && e.detail < 2) change("include_app", { bundle: b.dataset.id }); };
   $("apps").onclick = (e) => {
     const a = others.find((a) => a.id === e.target.closest("button")?.dataset.id);
     if (a) { pick(false); change("exclude_app", { bundle: a.id, name: a.name }); }
