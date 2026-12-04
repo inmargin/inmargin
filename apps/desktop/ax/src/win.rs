@@ -236,6 +236,13 @@ pub fn no_activate(h: isize) {
     }
 }
 
+/// Hides a window `show_no_activate` showed: Tauri's own hide() does nothing, since it never saw it shown.
+pub fn hide(h: isize) {
+    unsafe {
+        let _ = ShowWindow(hwnd(h), SW_HIDE);
+    }
+}
+
 /// Shows a window without taking the keyboard.
 pub fn show_no_activate(h: isize) {
     unsafe {

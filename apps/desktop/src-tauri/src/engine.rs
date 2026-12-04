@@ -792,7 +792,7 @@ fn show_card(app: &AppHandle, state: &Shared) {
             }
         }
         _ => {
-            let _ = w.hide();
+            conceal(&w);
         }
     }
 }
@@ -958,6 +958,16 @@ pub fn reveal(w: &tauri::WebviewWindow) {
     let _ = w.show();
 }
 
+/// Hides one of our floating windows, as `reveal` showed it.
+fn conceal(w: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        ax::hide(h.0 as isize);
+    }
+    #[cfg(not(windows))]
+    let _ = w.hide();
+}
+
 pub fn paint(app: &AppHandle, state: &Shared) {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let p = paint_now(&s);
@@ -971,10 +981,10 @@ pub fn paint(app: &AppHandle, state: &Shared) {
     if !p.visible {
         state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).badge_rect = None;
         if let Some(w) = overlay {
-            let _ = w.hide();
+            conceal(&w);
         }
         if let Some(w) = badge {
-            let _ = w.hide();
+            conceal(&w);
         }
         return;
     }
