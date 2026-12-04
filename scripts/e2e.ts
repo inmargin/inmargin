@@ -292,6 +292,27 @@ if (FIELDS.includes("native")) {
   await lab("/move?to=top");
 }
 
+// ── Pausing in an app from its panel, and back.
+if (FIELDS.includes("native")) {
+  console.log("\n── pause in an app");
+  const pressOn = (id: string) => door("/eval", { label: "card", js: `document.getElementById(${JSON.stringify(id)}).dispatchEvent(new PointerEvent("pointerdown", { button: 0 }))` });
+  await lab("/reset");
+  await focusLab();
+  await lab(`/type?f=native&text=${encodeURIComponent(`${BASE} pause`)}`);
+  await until(() => door("/state"), (s) => s.current?.status === "checked", 20000);
+  await door("/panel", {});
+  await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 5000);
+  await Bun.sleep(300);   // the page draws it
+  await pressOn("pause");
+  let s = await until(() => door("/state"), (s) => !!s.notice && !s.current && !!s.windows.card, 5000);
+  step("Pause in this app: nothing is read there, and the card says how to undo it", s.notice?.app === LAB_APP && !s.current && !!s.windows.card, { notice: s.notice, idle: s.idle_reason });
+  if (SHOTS) await door("/screenshot", { path: `${SHOTS}/paused.png` });
+  await Bun.sleep(300);
+  await pressOn("undo");
+  s = await until(() => door("/state"), (s) => !!s.current && !s.notice, 5000);
+  step("Undo reads it again", s.current?.bundle === LAB_APP && !s.notice, s.idle_reason);
+}
+
 // ── A text longer than its field: what is drawn stays on the part that is seen.
 if (FIELDS.includes("native")) {
   console.log("\n── a text longer than its field");

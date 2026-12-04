@@ -1,6 +1,7 @@
 // The app's settings and sign-in, in ~/Library/Application Support/inmargin/config.json (0600). A dev build
 // (scripts/dev-build.sh) is "inmargin Dev", with its own folder, so it never touches the release's sign-in.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The app's name: "inmargin", or "inmargin Dev" for a dev build.
@@ -11,6 +12,16 @@ pub const APP: &str = match option_env!("INMARGIN_APP") {
 pub const DEV: bool = option_env!("INMARGIN_APP").is_some();
 /// The name people see.
 pub const NAME: &str = if DEV { "InMargin Dev" } else { "InMargin" };
+
+/// Never read to start with: password managers and terminals, on a Mac and on Windows (by executable).
+const EXCLUDED: [(&str, &str); 18] = [
+    ("com.1password.1password", "1Password"), ("com.agilebits.onepassword7", "1Password 7"), ("com.bitwarden.desktop", "Bitwarden"),
+    ("com.apple.keychainaccess", "Keychain Access"), ("com.apple.Passwords", "Passwords"), ("com.apple.Terminal", "Terminal"),
+    ("com.googlecode.iterm2", "iTerm"), ("dev.warp.Warp-Stable", "Warp"), ("com.mitchellh.ghostty", "Ghostty"),
+    ("1password.exe", "1Password"), ("bitwarden.exe", "Bitwarden"), ("keepass.exe", "KeePass"), ("keepassxc.exe", "KeePassXC"),
+    ("windowsterminal.exe", "Windows Terminal"), ("cmd.exe", "Command Prompt"), ("powershell.exe", "Windows PowerShell"),
+    ("pwsh.exe", "PowerShell"), ("conhost.exe", "Console Window Host"),
+];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -32,6 +43,8 @@ pub struct Config {
     pub hint_language: String,
     /// Bundle ids never read.
     pub excluded: Vec<String>,
+    /// Their names when they were excluded, for when the app can't be found to ask it.
+    pub excluded_names: BTreeMap<String, String>,
     pub paused: bool,
     /// Old: keep what is sent in the memory (false is `memory: "off"`).
     pub remember: bool,
@@ -124,6 +137,26 @@ impl Config {
         }
     }
 
+    pub fn exclude(&mut self, id: &str, name: &str) {
+        if !self.excluded.iter().any(|x| x == id) {
+            self.excluded.push(id.into());
+        }
+        if !name.is_empty() {
+            self.excluded_names.insert(id.into(), name.into());
+        }
+    }
+
+    pub fn include(&mut self, id: &str) {
+        self.excluded.retain(|x| x != id);
+        self.excluded_names.remove(id);
+    }
+
+    /// An excluded app's name when the app itself can't be asked: the one it had, else its id.
+    pub fn excluded_name(&self, id: &str) -> String {
+        let known = || EXCLUDED.iter().find(|(x, _)| *x == id).map(|(_, name)| name.to_string());
+        self.excluded_names.get(id).cloned().or_else(known).unwrap_or_else(|| id.into())
+    }
+
     pub fn memory(&self) -> &str {
         if !self.remember { "off" } else { self.memory.as_str() }
     }
@@ -142,14 +175,8 @@ impl Default for Config {
             account: None,
             native_language: "pt-BR".into(),
             hint_language: "en".into(),
-            excluded: vec![
-                "com.1password.1password".into(), "com.agilebits.onepassword7".into(), "com.bitwarden.desktop".into(),
-                "com.apple.keychainaccess".into(), "com.apple.Passwords".into(), "com.apple.Terminal".into(),
-                "com.googlecode.iterm2".into(), "dev.warp.Warp-Stable".into(), "com.mitchellh.ghostty".into(),
-                // Windows names apps by their executable.
-                "1password.exe".into(), "bitwarden.exe".into(), "keepass.exe".into(), "keepassxc.exe".into(),
-                "windowsterminal.exe".into(), "cmd.exe".into(), "powershell.exe".into(), "pwsh.exe".into(), "conhost.exe".into(),
-            ],
+            excluded: EXCLUDED.iter().map(|(id, _)| id.to_string()).collect(),
+            excluded_names: BTreeMap::new(),
             paused: false,
             remember: true,
             memory: "all".into(),
@@ -223,6 +250,19 @@ mod tests {
         let mut elsewhere = o("s1", Some(("ana", "w1")));
         elsewhere.api_url = "https://api.other".into();
         assert!(!ana.delivers_with(&elsewhere), "another server");
+    }
+
+    #[test]
+    fn excluded_apps_have_names() {
+        // Settings saved before names were kept.
+        let mut c: Config = serde_json::from_str(r#"{ "excluded": ["com.apple.Terminal", "com.gone.app"] }"#).unwrap();
+        assert_eq!((c.excluded_name("com.apple.Terminal"), c.excluded_name("com.gone.app")), ("Terminal".into(), "com.gone.app".into()));
+        c.exclude("slack.exe", "Slack");
+        c.exclude("slack.exe", "Slack");
+        assert_eq!(c.excluded, ["com.apple.Terminal", "com.gone.app", "slack.exe"]);
+        assert_eq!(c.excluded_name("slack.exe"), "Slack");
+        c.include("slack.exe");
+        assert_eq!(c.excluded, ["com.apple.Terminal", "com.gone.app"]);
     }
 
     #[test]

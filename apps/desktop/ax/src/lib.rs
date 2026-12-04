@@ -70,6 +70,22 @@ pub struct Focus {
     pub id: u64,
 }
 
+/// An app, as a list shows it.
+#[derive(Debug, Clone)]
+pub struct App {
+    /// What `Field::bundle` says for it: a bundle id on a Mac, an executable on Windows ("slack.exe").
+    pub id: String,
+    pub name: String,
+    /// A PNG.
+    pub icon: Option<Vec<u8>>,
+}
+
+#[allow(dead_code)]
+pub(crate) fn by_name(mut apps: Vec<App>) -> Vec<App> {
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    apps
+}
+
 /// Tests only: how long a write waits between selecting the words and writing them, so a test can change the field
 /// in between (the dev build's test door sets it). 0 in use.
 static WRITE_DELAY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -148,11 +164,19 @@ mod tests {
 mod mac;
 #[cfg(target_os = "macos")]
 pub use mac::*;
+#[cfg(target_os = "macos")]
+mod apps_mac;
+#[cfg(target_os = "macos")]
+pub use apps_mac::*;
 
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
 pub use win::*;
+#[cfg(windows)]
+mod apps_win;
+#[cfg(windows)]
+pub use apps_win::*;
 
 #[cfg(not(any(target_os = "macos", windows)))]
 mod other {
@@ -176,6 +200,8 @@ mod other {
     pub fn roles_at(_x: f64, _y: f64) -> Vec<String> { Vec::new() }
     pub fn key_down(_code: u16) -> bool { false }
     pub fn name_of(_pid: i32) -> String { String::new() }
+    pub fn find_apps(ids: &[String]) -> Vec<Option<App>> { vec![None; ids.len()] }
+    pub fn apps() -> Vec<App> { Vec::new() }
     pub fn language(_text: &str) -> Option<String> { None }
     pub struct Misspelling { pub start: usize, pub end: usize, pub word: String, pub guess: String }
     pub fn misspellings(_text: &str, _lang: &str) -> Vec<Misspelling> { Vec::new() }

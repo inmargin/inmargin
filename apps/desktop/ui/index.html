@@ -21,10 +21,16 @@
   input[type=text], select { font: inherit; color: var(--ink); background: transparent; border: 0; text-align: right; max-width: 220px; padding: 2px 0; outline: none; }
   input[type=text]::placeholder { color: var(--muted); opacity: .7; }
   select { -webkit-appearance: none; padding-right: 2px; color: var(--muted); }
-  textarea { font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--ink); width: 100%; min-height: 70px; border: 0; background: transparent; resize: vertical; outline: none; padding: 0; }
+  .app { min-height: 36px; padding: 5px 12px; justify-content: flex-start; } .app .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app img, .app i { width: 22px; height: 22px; flex: none; }
+  .app i { border-radius: 6px; background: color-mix(in srgb, var(--muted) 18%, transparent); color: var(--muted); font: 600 11px/22px -apple-system, system-ui; text-align: center; }
+  #apps { max-height: 218px; overflow-y: auto; } #apps button { box-shadow: none; background: none; width: 100%; border-radius: 0; text-align: left; font-weight: 400; font-size: 13px; }
+  #apps button:hover, #apps button:focus-visible { background: var(--bg); }
+  #excluded:not(:empty) + .row { border-top: .5px solid var(--line); } #apps .note { margin: 8px 12px 12px; }
+  #picker { border-top: .5px solid var(--line); } input#find { width: 100%; max-width: none; text-align: left; }
   button { font: 500 12.5px/1 -apple-system, system-ui; border: 0; border-radius: 6px; padding: 7px 12px; color: var(--ink); background: var(--bg); box-shadow: inset 0 0 0 .5px var(--line); }
   button.go { background: var(--blue); color: #fff; box-shadow: none; }
-  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
   /* A switch, as on a Mac */
   .switch { appearance: none; -webkit-appearance: none; width: 32px; height: 19px; border-radius: 10px; background: color-mix(in srgb, var(--muted) 35%, transparent); position: relative; transition: background .15s; margin: 0; }
   .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
@@ -73,8 +79,15 @@
 </div>
 
 <h2>Never read in these apps</h2>
-<div class="group"><div class="row"><textarea id="excluded" spellcheck="false" aria-label="Bundle ids of apps to skip, one per line"></textarea></div></div>
-<p class="note">One app per line, by bundle id. Terminals and password managers are on the list to start.</p>
+<div class="group">
+  <div id="excluded"></div>
+  <div class="row"><button id="add" aria-expanded="false" aria-controls="picker">Add an app…</button></div>
+  <div id="picker" hidden>
+    <div class="row"><input type="text" id="find" placeholder="Find an app" aria-label="Find an app" spellcheck="false"></div>
+    <div id="apps"></div>
+  </div>
+</div>
+<p class="note">Terminals and password managers are on the list to start.</p>
 
 <h2>Right now</h2>
 <div class="group">
@@ -87,7 +100,36 @@
 <script src="common.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
-  let s = null;
+  let s = null, shown = null, others = [];
+  const icon = (a) => (a.icon ? `<img src="${a.icon}" alt="">` : `<i aria-hidden="true">${esc(a.name[0]?.toUpperCase())}</i>`);
+  async function showExcluded() {
+    const apps = await invoke("excluded_apps");
+    $("excluded").innerHTML = apps.map((a) => `<div class="row app">${icon(a)}<span class="label">${esc(a.name)}</span>
+      <button data-id="${esc(a.id)}" aria-label="Remove ${esc(a.name)}">Remove</button></div>`).join("");
+  }
+  function showOthers() {
+    const q = $("find").value.trim().toLowerCase();
+    const found = others.filter((a) => a.name.toLowerCase().includes(q));
+    $("apps").innerHTML = found.map((a) => `<button class="row app" data-id="${esc(a.id)}">${icon(a)}<span class="label">${esc(a.name)}</span></button>`).join("")
+      || `<p class="note">No app by that name. Open it and try again.</p>`;
+  }
+  function pick(open) {
+    $("picker").hidden = !open; $("add").textContent = open ? "Cancel" : "Add an app…"; $("add").setAttribute("aria-expanded", open);
+  }
+  const change = (what, args) => invoke(what, args).then(() => refresh()).catch((e) => ($("error").textContent = e));
+  $("excluded").onclick = (e) => { const b = e.target.closest("button"); if (b) change("include_app", { bundle: b.dataset.id }); };
+  $("apps").onclick = (e) => {
+    const a = others.find((a) => a.id === e.target.closest("button")?.dataset.id);
+    if (a) { pick(false); change("exclude_app", { bundle: a.id, name: a.name }); }
+  };
+  $("add").onclick = async () => {
+    if (!$("picker").hidden) return pick(false);
+    $("find").value = ""; $("apps").innerHTML = `<p class="note">Looking for your apps…</p>`;
+    pick(true); $("find").focus();
+    others = await invoke("other_apps");
+    showOthers();
+  };
+  $("find").oninput = showOthers;
   async function refresh(first) {
     s = await invoke("get_state");
     $("title").textContent = s.name;
@@ -103,11 +145,13 @@
       $("api_url").value = s.api_url; $("auth_url").value = s.auth_url;
       $("native_language").value = s.native_language;
       $("hint_language").value = s.hint_language === s.native_language && s.hint_language !== "en" ? "native" : "en";
-      $("memory").checked = s.memory !== "off"; $("excluded").value = s.excluded.join("\n");
+      $("memory").checked = s.memory !== "off";
     }
+    // Also when an app is paused from its panel.
+    if (shown !== s.excluded.join()) { shown = s.excluded.join(); showExcluded(); }
     $("paused").checked = s.paused;
     const watching = !s.trusted ? ["Needs Accessibility access", "bad"] : s.paused ? ["Paused", ""] : !s.signed_in ? ["Sign in to start", "bad"]
-      : s.idle_reason ? [s.idle_reason[0].toUpperCase() + s.idle_reason.slice(1), ""] : [s.focused ?? "—", "ok"];
+      : s.idle_reason ? [(s.idle_reason[0].toUpperCase() + s.idle_reason.slice(1)).replace(/ \(.*\)$/, ""), ""] : [s.focused ?? "—", "ok"];
     $("watching").textContent = watching[0]; $("watching").className = `state ${watching[1]}`;
     $("last").textContent = s.last_check ? `${(s.last_check[1] / 1000).toFixed(1)} s` : "—";
     $("last").title = s.last_check ? s.last_check[0] : "";
@@ -117,9 +161,9 @@
   const save = () => invoke("save_settings", { settings: {
     api_url: $("api_url").value, auth_url: $("auth_url").value, native_language: $("native_language").value,
     hint_language: $("hint_language").value === "native" ? $("native_language").value : "en",
-    paused: $("paused").checked, memory: $("memory").checked ? "all" : "off", excluded: $("excluded").value.split("\n"),
+    paused: $("paused").checked, memory: $("memory").checked ? "all" : "off",
   } }).then(() => refresh()).catch((e) => ($("error").textContent = e));
-  for (const id of ["api_url", "auth_url", "native_language", "hint_language", "paused", "memory", "excluded"]) $(id).addEventListener("change", save);
+  for (const id of ["api_url", "auth_url", "native_language", "hint_language", "paused", "memory"]) $(id).addEventListener("change", save);
   $("grant").onclick = () => invoke("request_permission");
   $("web").onclick = () => invoke("open_portal");
   $("update").onclick = async () => {

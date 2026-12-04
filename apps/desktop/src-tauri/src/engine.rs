@@ -99,10 +99,36 @@ pub fn fit(mode: CardMode, anchor: Rect, h: f64) -> Rect {
     Rect { x, y, w: CARD_W, h }
 }
 
+/// How long "Paused in Slack" stays, with its Undo.
+const NOTICE_FOR: Duration = Duration::from_secs(12);
+
+/// An app was just paused from its panel: the card says so, and how to undo it, while that app is in front.
+#[derive(Clone, Serialize)]
+pub struct Notice {
+    mode: &'static str,
+    app: String,
+    app_name: String,
+    #[serde(skip)]
+    pid: i32,
+    #[serde(skip)]
+    anchor: Rect,
+    #[serde(skip)]
+    rect: Rect,
+    #[serde(skip)]
+    until: Instant,
+}
+
+impl Notice {
+    pub fn paused(app: &str, app_name: &str, pid: i32, anchor: Rect) -> Notice {
+        Notice { mode: "paused", app: app.into(), app_name: app_name.into(), pid, anchor, rect: fit(CardMode::Panel, anchor, 120.0), until: Instant::now() + NOTICE_FOR }
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     pub current: Option<Current>,
     pub card: Option<Card>,
+    pub notice: Option<Notice>,
     pub trusted: bool,
     pub signed_in: bool,
     pub paused: bool,
@@ -386,7 +412,7 @@ pub fn capture<S: Source>(src: &S, cfg: &config::Config, own: i32) -> Capture<S:
     }
     let bundle = src.bundle(pid);
     if cfg.excluded.contains(&bundle) {
-        return Capture::Idle(format!("{bundle} is excluded"));
+        return Capture::Idle(format!("this app is excluded ({bundle})"));
     }
     let Some((f, el)) = src.field(pid) else { return Capture::Idle("nothing focused".into()) };
     match f.secure {
@@ -589,6 +615,10 @@ fn follow(app: AppHandle, state: Shared) {
             hover(&app, &state);
             continue;
         }
+        let notice = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notice.as_ref().map(|n| (n.pid, n.until));
+        if notice.is_some_and(|(pid, until)| Instant::now() > until || ax::frontmost_pid().is_some_and(|p| p != pid && p != own)) {
+            state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notice = None;
+        }
         let (f, el) = match capture(&Ax, &cfg, own) {
             Capture::Own => {
                 hover(&app, &state);
@@ -741,17 +771,17 @@ pub fn card_view(s: &State) -> Option<CardView> {
 
 fn show_card(app: &AppHandle, state: &Shared) {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let view = card_view(&s);
-    let key = serde_json::to_string(&(&view, s.card.as_ref().map(|c| (c.rect.x as i64, c.rect.y as i64)))).unwrap_or_default();
+    let card = card_view(&s).map(|v| serde_json::json!(v)).zip(s.card.as_ref().map(|c| c.rect));
+    let shown = card.or_else(|| s.notice.as_ref().map(|n| (serde_json::json!(n), n.rect)));
+    let key = serde_json::to_string(&shown.as_ref().map(|(v, r)| (v, r.x as i64, r.y as i64))).unwrap_or_default();
     if key == s.carded {
         return;
     }
     s.carded = key;
-    let rect = s.card.as_ref().map(|c| c.rect);
     drop(s);
     let Some(w) = app.get_webview_window("card") else { return };
-    match (view, rect) {
-        (Some(v), Some(r)) => {
+    match shown {
+        Some((v, r)) => {
             place(&w, r);
             let _ = app.emit_to("card", "card", &v);
             reveal(&w);
@@ -769,10 +799,18 @@ fn show_card(app: &AppHandle, state: &Shared) {
 
 /// The card's height, as its page measured it: placed again, since it may now flip above.
 pub fn card_height(app: &AppHandle, state: &Shared, h: f64) {
-    let rect = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card.as_mut().map(|c| {
-        c.rect = fit(c.mode, c.anchor, h);
-        c.rect
-    });
+    let rect = {
+        let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(c) = s.card.as_mut() {
+            c.rect = fit(c.mode, c.anchor, h);
+            Some(c.rect)
+        } else {
+            s.notice.as_mut().map(|n| {
+                n.rect = fit(CardMode::Panel, n.anchor, h);
+                n.rect
+            })
+        }
+    };
     if let (Some(r), Some(w)) = (rect, app.get_webview_window("card")) {
         place(&w, r);
     }
