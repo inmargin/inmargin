@@ -140,7 +140,7 @@ export function App() {
             on the mistakes you repeat, or draft in your voice without them. It signs in as you and asks what it may read.
           </p>
           <pre className="code"><code><span className="c">$</span> claude mcp add --transport http inmargin https://your-server/mcp{"\n\n"}<span className="c">&gt;</span> What do I keep getting wrong in English?{"\n"}<span className="out">writing_profile → 412 messages, 3.1 mistakes per 100 words.{"\n"}Most frequent: depend of → on (7×), I’m agree → I agree (4×)…</span></code></pre>
-          <p className="small">Or build on it yourself: one OpenAPI contract, a typed TypeScript SDK, every list filterable by language.</p>
+          <p className="small">Or build on it yourself: one OpenAPI contract, every list filterable by language.</p>
         </Section>
 
         <Section note="Yours" id="yours">
