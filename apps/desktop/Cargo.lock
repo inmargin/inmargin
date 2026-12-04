@@ -1875,7 +1875,7 @@ dependencies = [
 
 [[package]]
 name = "inmargin"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1903,7 +1903,7 @@ dependencies = [
 
 [[package]]
 name = "inmargin-ax"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "objc2",
  "objc2-app-kit",
@@ -1918,7 +1918,7 @@ dependencies = [
 
 [[package]]
 name = "inmargin-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
