@@ -297,7 +297,8 @@ if (FIELDS.includes("native")) {
   console.log("\n── a text longer than its field");
   await lab("/reset");
   await focusLab();
-  const seen = (await until(() => door("/state"), (s) => !!s.current?.frame, 3000)).current?.frame;
+  // Seen empty first, or it is still the last text being edited, with what was done to its issues.
+  const seen = (await until(() => door("/state"), (s) => s.current?.text === "" && !!s.current.frame, 5000)).current?.frame;
   const LONG = `It will depend of the plan ${RUN}. ` + "We can talk about the rest of it tomorrow with everyone. ".repeat(8) + "Please explain me the steps.";
   await lab(`/type?f=native&text=${encodeURIComponent(LONG)}`);
   const s = await until(() => door("/state"), (s) => s.current?.status === "checked" && s.paint.open === 2 && s.paint.marks.length === 1, 10000);
