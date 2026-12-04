@@ -296,9 +296,17 @@ pub fn field(pid: i32) -> Option<(Field, Element)> {
     } else {
         Secure::No
     };
-    let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT));
-    let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE));
-    let frame = pos.zip(size).map(|(p, s)| Rect { x: p.x, y: p.y, w: s.w, h: s.h });
+    let frame_of = |el: &Cf| {
+        let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT));
+        let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE));
+        pos.zip(size).map(|(p, s)| Rect { x: p.x, y: p.y, w: s.w, h: s.h })
+    };
+    // A native text view is as tall as its text: what is seen of it is the scroll area it sits in.
+    let area = el.attr("AXParent").filter(|p| p.attr("AXRole").and_then(|r| r.string()).as_deref() == Some("AXScrollArea"));
+    let frame = match (frame_of(&el), area.and_then(|a| frame_of(&a))) {
+        (Some(f), Some(seen)) => f.within(&seen),
+        (f, _) => f,
+    };
     let id = (unsafe { CFHash(el.0) } as u64) ^ ((pid as u64) << 40);
     let is_text = TEXT_ROLES.contains(&role_s.as_str());
     Some((Field { pid, bundle: bundle_of(pid), role: role_s, is_text, secure, frame, id }, Element(el)))

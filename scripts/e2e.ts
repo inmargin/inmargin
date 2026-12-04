@@ -292,6 +292,22 @@ if (FIELDS.includes("native")) {
   await lab("/move?to=top");
 }
 
+// ── A text longer than its field: what is drawn stays on the part that is seen.
+if (FIELDS.includes("native")) {
+  console.log("\n── a text longer than its field");
+  await lab("/reset");
+  await focusLab();
+  const seen = (await until(() => door("/state"), (s) => !!s.current?.frame, 3000)).current?.frame;
+  const LONG = `It will depend of the plan ${RUN}. ` + "We can talk about the rest of it tomorrow with everyone. ".repeat(8) + "Please explain me the steps.";
+  await lab(`/type?f=native&text=${encodeURIComponent(LONG)}`);
+  const s = await until(() => door("/state"), (s) => s.current?.status === "checked" && s.paint.open === 2 && s.paint.marks.length === 1, 10000);
+  const f = s.current?.frame, b = s.windows.badge;
+  step("the field is the part that is seen", !!f && !!seen && Math.abs(f.h - seen.h) < 2, { empty: seen, long: f });
+  step("the badge stays inside it", !!b && !!f && b.y >= f.y && b.y + b.h <= f.y + f.h, b);
+  step("words scrolled out of it aren't underlined, but count", s.paint.marks.length === 1 && s.paint.open === 2, { marks: s.paint.marks.length, open: s.paint.open });
+  await lab("/reset");
+}
+
 // ── Sending with the mouse: a click on a button right before the field empties counts like Return. The test can't
 // click (no events into the system stream), so it checks what can go wrong: the hit test sees the lab's Send button as a
 // button, and the text field next to it as not one.
