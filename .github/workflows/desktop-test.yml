@@ -6,8 +6,6 @@ on:
   workflow_dispatch:
     inputs:
       fields: { description: "Which of the lab's fields to test", default: "native textarea editable chrome-editable chrome-textarea chrome-prompt" }
-  pull_request:
-    paths: ['apps/desktop/**', 'scripts/e2e.ts', 'scripts/mac-test.sh', '.github/workflows/desktop-test.yml']
 
 permissions:
   contents: read

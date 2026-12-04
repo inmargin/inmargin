@@ -53,8 +53,7 @@ time; never loosen a check to make a test pass.
 
 **A change in `apps/desktop`** is tested on a throwaway Mac, from a copy of this checkout there: `scripts/mac-test.sh up` once,
 `scripts/mac-test.sh app` after each change (about half a minute), `scripts/mac-test.sh e2e [field…]` at the end. Without one,
-`gh workflow run desktop-test.yml --ref <branch>` does it all on GitHub's (pull requests that touch the app run it too; GitHub
-can be out of Macs: run it again later).
+`gh workflow run desktop-test.yml --ref <branch>` does it all on GitHub's (slow, and GitHub can be out of Macs).
 
 **To use it as a person would**: `bin/verify up` (it prints how to attach `playwright-cli` to the copy's browser), `bin/verify down`.
 Sign up with any email. The web app only shows what was sent from other apps: on a signed-in page,
