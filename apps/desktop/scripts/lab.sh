@@ -18,6 +18,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 codesign -s - --force "$APP" >/dev/null 2>&1 || true
 pkill -f "inmargin Lab.app/Contents/MacOS" || true
-sleep 0.5
+while pgrep -f "inmargin Lab.app/Contents/MacOS" >/dev/null; do sleep 0.2; done
 open "$APP"
 echo "✓ lab: $APP (http://127.0.0.1:41717)"
