@@ -298,7 +298,8 @@ if (FIELDS.includes("native")) {
 for (const where of ["native", ...(process.env.TARGET === "windows" ? [] : ["web"]), ...(chromePid ? ["chrome"] : [])]) {
   if (where === "chrome") await door("/front", { pid: chromePid }); else await focusLab();
   const b = await until(() => lab(`/send-button?f=${where}`), (r) => r.w > 0, 5000);
-  const on = await door("/button-at", { x: b.x + b.w / 2, y: b.y + b.h / 2 });
+  // A web view may time out on the first question, while it builds its accessibility tree.
+  const on = await until(() => door("/button-at", { x: b.x + b.w / 2, y: b.y + b.h / 2 }), (v) => v === true, 5000);
   // native: the text field to its left; the pages: the contenteditable above it
   const off = await door("/button-at", where === "native" ? { x: b.x - 60, y: b.y + b.h / 2 } : { x: b.x + 20, y: b.y - 30 });
   step(`${where}: a Send button is a button to the hit test`, on === true, b);

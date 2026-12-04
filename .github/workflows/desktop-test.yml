@@ -1,7 +1,6 @@
 name: Desktop test
-# The desktop app on a real Mac: builds "InMargin Dev", gives it the permissions a person would, and runs
-# scripts/e2e.ts against the lab app, with a backend of its own on the same machine (fixed answers, no secrets).
-# Screenshots, a recording of the screen and the logs are in the run's artifact.
+# The desktop app on a real Mac (scripts/mac-test.sh, which also runs on a virtual machine). Screenshots, a recording of
+# the screen and the logs are in the run's artifact.
 #   gh workflow run desktop-test.yml --ref <branch>
 on:
   workflow_dispatch:
@@ -21,17 +20,6 @@ jobs:
   mac:
     runs-on: macos-26
     timeout-minutes: 60
-    env:
-      DATABASE_URL: postgres://inmargin:inmargin@localhost:5432/inmargin
-      AUTH_DATABASE_URL: postgres://inmargin_auth:inmargin_auth@localhost:5432/inmargin
-      REDIS_URL: redis://localhost:6379
-      BETTER_AUTH_SECRET: test-only-secret-0123456789abcdef0123
-      AUTH_URL: http://localhost:41710
-      API_URL: http://localhost:41711
-      MCP_URL: http://localhost:41714
-      WEB_ORIGINS: http://localhost:41712
-      LLM_PROVIDER: fake
-      OUT: ${{ github.workspace }}/.verify
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -41,68 +29,12 @@ jobs:
           cache-on-failure: true
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.3.11 }
-      - name: Tauri CLI
-        run: command -v cargo-tauri || cargo install tauri-cli --version "^2" --locked
-
-      - name: Backend
-        run: |
-          mkdir -p "$OUT"
-          brew install --quiet postgresql@17 redis ffmpeg
-          brew services start postgresql@17; brew services start redis
-          export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
-          until pg_isready -q; do sleep 1; done
-          psql -q postgres -c "CREATE ROLE inmargin SUPERUSER LOGIN PASSWORD 'inmargin'" -c "CREATE DATABASE inmargin OWNER inmargin"
-          psql -q "$DATABASE_URL" -f docker/postgres-init.sql
-          bun install --frozen-lockfile
-          bun run db:migrate
-          for s in auth api worker; do NODE_ENV=test nohup bun apps/$s/src/index.ts >"$OUT/$s.log" 2>&1 & done
-          for p in 41710 41711; do curl -sf --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:$p/healthz; done
-
-      - name: Build and install the app
-        run: |
-          apps/desktop/scripts/dev-build.sh --setup
-          INMARGIN_API_URL=$API_URL INMARGIN_AUTH_URL=$AUTH_URL apps/desktop/scripts/dev-build.sh
-          apps/desktop/scripts/lab.sh
-
-      # What a person does in System Settings. Possible because GitHub's Macs let root write the permissions database.
-      - name: Allow the app in Accessibility and Screen Recording
-        run: |
-          APP="/Applications/InMargin Dev.app"
-          codesign -d -r- "$APP" 2>/dev/null | sed -n 's/^.*designated => //p' | csreq -r- -b "$RUNNER_TEMP/req"
-          REQ=$(xxd -p "$RUNNER_TEMP/req" | tr -d '\n')
-          for s in Accessibility ScreenCapture ListenEvent PostEvent; do
-            sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access
-              (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier, flags)
-              VALUES ('kTCCService$s', 'dev.inmargin.app.dev', 0, 2, 4, 1, X'$REQ', 'UNUSED', 0)"
-          done
-          # Or macOS asks, over the app being tested, whether it may go on capturing the screen.
-          A="$HOME/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
-          mkdir -p "$(dirname "$A")"
-          for k in dev.inmargin.app.dev "$APP/Contents/MacOS/inmargin"; do defaults write "$A" "$k" -date "3024-01-01 00:00:00 +0000"; done
-          killall cfprefsd replayd || true
-          sudo pkill tccd || true
-          pkill -f "$APP/Contents/MacOS" || true
-          sleep 2; open -a "$APP"
-          curl -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:41718/state | jq '{trusted, can_post, screens, idle_reason}'
-
+      - run: scripts/mac-test.sh up
       - name: End to end
         timeout-minutes: 25
         env:
           FIELDS: ${{ inputs.fields || 'native textarea editable chrome-editable chrome-textarea chrome-prompt' }}
-        run: |
-          set -m   # or the recording ignores the interrupt that ends it
-          screencapture -x "$OUT/before.png"
-          ffmpeg -nostdin -f avfoundation -capture_cursor 1 -framerate 10 -i "Capture screen 0:none" \
-            -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$OUT/screen.mp4" >"$OUT/recording.log" 2>&1 & REC=$!
-          set +e
-          SHOTS="$OUT" bun scripts/e2e.ts $FIELDS 2>&1 | tee "$OUT/e2e.log"
-          R=${PIPESTATUS[0]}
-          kill -INT $REC; (sleep 20; kill -9 $REC) 2>/dev/null & wait $REC
-          exit $R
-
-      - name: App log
-        if: always()
-        run: log show --last 20m --predicate 'process == "inmargin Dev" OR process == "tccd" AND eventMessage CONTAINS "dev.inmargin"' --style compact > "$OUT/app.log" 2>/dev/null || true
+        run: scripts/mac-test.sh e2e $FIELDS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
