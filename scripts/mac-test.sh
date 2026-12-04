@@ -28,6 +28,8 @@ tools() {
 }
 
 backend() {
+  # Turned off without warning, it leaves a lock behind that stops the next start.
+  pg_isready -q || { brew services stop postgresql@17 >/dev/null 2>&1 || true; rm -f /opt/homebrew/var/postgresql@17/postmaster.pid; }
   brew services start postgresql@17 >/dev/null; brew services start redis >/dev/null
   until pg_isready -q; do sleep 1; done
   if ! psql -q "$DATABASE_URL" -c "" 2>/dev/null; then
@@ -82,7 +84,7 @@ e2e() {
 }
 
 case "${1:-}" in
-  up) tools; backend; app; apps/desktop/scripts/lab.sh ;;
+  up) tools; backend; app; apps/desktop/scripts/lab.sh; ready 'http://127.0.0.1:41717/active?f=native' >/dev/null ;;
   app) app ;;
   backend) backend ;;
   e2e) shift; e2e "$@" ;;
