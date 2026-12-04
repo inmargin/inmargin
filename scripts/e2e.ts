@@ -311,6 +311,25 @@ if (FIELDS.includes("native")) {
   await pressOn("undo");
   s = await until(() => door("/state"), (s) => !!s.current && !s.notice, 5000);
   step("Undo reads it again", s.current?.bundle === LAB_APP && !s.notice, s.idle_reason);
+
+  // Removing one app with a double click: the next one moves to where the second click lands, and must stay on the list.
+  await door("/settings-window", {});
+  await Bun.sleep(1500);   // a window just made loads its page
+  const onSettings = (js: string) => door("/eval", { label: "settings", js: `(async () => { ${js} })()` });
+  await onSettings(`await invoke("exclude_app", { bundle: "com.example.gone", name: "Gone" }); await invoke("exclude_app", { bundle: "${LAB_APP}", name: "Lab" });
+    const row = () => document.querySelector('#excluded [data-id="com.example.gone"]');
+    while (!row() || !document.querySelector('#excluded [data-id="${LAB_APP}"]')) await new Promise((r) => setTimeout(r, 100));
+    row().scrollIntoView({ block: "end" });   // not at the end of the page, where a shorter list scrolls it
+    const { x, y, width, height } = row().getBoundingClientRect();
+    for (const detail of [1, 2]) {
+      document.elementFromPoint(x + width / 2, y + height / 2).dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+      await new Promise((r) => setTimeout(r, 250));
+    }`);
+  await Bun.sleep(3000);   // nothing to wait for: the lab must go on being excluded
+  await focusLab();
+  s = await until(() => door("/state"), (s) => /excluded/.test(s.idle_reason ?? ""), 3000);
+  step("A double click on Remove removes one app, not the next one too", !s.current && /excluded/.test(s.idle_reason ?? ""), s.idle_reason || s.current?.bundle);
+  await onSettings(`for (const bundle of ["com.example.gone", "${LAB_APP}"]) await invoke("include_app", { bundle });`);
 }
 
 // ── A text longer than its field: what is drawn stays on the part that is seen.
