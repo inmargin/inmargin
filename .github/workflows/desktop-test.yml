@@ -75,19 +75,28 @@ jobs:
               (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier, flags)
               VALUES ('kTCCService$s', 'dev.inmargin.app.dev', 0, 2, 4, 1, X'$REQ', 'UNUSED', 0)"
           done
+          # Or macOS asks, over the app being tested, whether it may go on capturing the screen.
+          A="$HOME/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
+          mkdir -p "$(dirname "$A")"
+          for k in dev.inmargin.app.dev "$APP/Contents/MacOS/inmargin"; do defaults write "$A" "$k" -date "3024-01-01 00:00:00 +0000"; done
+          killall cfprefsd replayd || true
           sudo pkill tccd || true
           pkill -f "$APP/Contents/MacOS" || true
           sleep 2; open -a "$APP"
           curl -sf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:41718/state | jq '{trusted, can_post, screens, idle_reason}'
 
       - name: End to end
+        timeout-minutes: 25
+        env:
+          FIELDS: ${{ inputs.fields || 'native textarea editable chrome-editable chrome-textarea chrome-prompt' }}
         run: |
+          set -m   # or the recording ignores the interrupt that ends it
           screencapture -x "$OUT/before.png"
           screencapture -v -x -V 1500 "$OUT/screen.mov" >/dev/null 2>&1 & REC=$!
           set +e
-          SHOTS="$OUT" bun scripts/e2e.ts ${{ inputs.fields || 'native textarea editable chrome-editable chrome-textarea chrome-prompt' }} 2>&1 | tee "$OUT/e2e.log"
+          SHOTS="$OUT" bun scripts/e2e.ts $FIELDS 2>&1 | tee "$OUT/e2e.log"
           R=${PIPESTATUS[0]}
-          kill -INT $REC; wait $REC
+          kill -INT $REC; (sleep 20; kill -9 $REC) 2>/dev/null & wait $REC
           exit $R
 
       - name: App log

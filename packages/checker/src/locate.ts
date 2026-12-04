@@ -8,7 +8,7 @@ export type Found = Omit<IssueT, "start" | "end"> & { occurrence?: number };
 
 /** Typographic quotes and dashes as plain ones (one UTF-16 unit for one, so offsets don't move): macOS turns ' into ’
  * as you type, and models quote with the plain one. */
-const plain = (s: string) => s.replace(/[‘’ʼ′]/g, "'").replace(/[“”″]/g, '"').replace(/[‐‑–—]/g, "-").replace(/\u00a0/g, " ");
+export const plain = (s: string) => s.replace(/[‘’ʼ′]/g, "'").replace(/[“”″]/g, '"').replace(/[‐‑–—]/g, "-").replace(/\u00a0/g, " ");
 
 const WORD = /[\p{L}\p{N}'’]/u;
 
