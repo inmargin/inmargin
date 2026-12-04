@@ -140,6 +140,8 @@ for (const field of FIELDS) {
       && (under || over) && Math.abs(panel.x + panel.w - (frame.x + frame.w)) < 2 && panel.h !== 320,
     { panel, field: frame });
   await door("/panel", {});
+  s = await until(() => door("/state"), (s) => !s.windows.card, 3000);
+  step("closing the panel takes it off the screen", !s.windows.card, s.windows.card);
 
   // The writer asks for the answer to the first issue, applies it, and ignores the second.
   const agree = issues.findIndex((i) => /agree/i.test(i.original));
