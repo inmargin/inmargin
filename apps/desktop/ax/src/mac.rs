@@ -721,9 +721,8 @@ impl Element {
                 return Ok(());
             }
             if self.text().as_deref() == Some(before.as_str()) && self.has_focus() && self.select(sa, sb) && self.selected_is(original, (sa, sb)) {
-                paste(with);
                 tried.push("paste".into());
-                if wait_for(400) {
+                if paste(with, || wait_for(1500)) {
                     return Ok(());
                 }
             }
@@ -756,8 +755,9 @@ fn splice(s: &str, start: usize, end: usize, with: &str) -> String {
     String::from_utf16_lossy(&out)
 }
 
-/// Types `text` with ⌘V, then puts the clipboard back as it was.
-fn paste(text: &str) {
+/// Types `text` with ⌘V, then puts the clipboard back as it was: only once the text `landed` (or never will), since a
+/// busy app reads the clipboard late and would paste what the person had copied before.
+fn paste(text: &str, landed: impl FnOnce() -> bool) -> bool {
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
     use objc2_foundation::NSString;
     let pb = NSPasteboard::generalPasteboard();
@@ -775,11 +775,12 @@ fn paste(text: &str) {
             CFRelease(e);
         }
     }
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    let ok = landed();
     pb.clearContents();
     if let Some(s) = saved {
         pb.setString_forType(&s, kind);
     }
+    ok
 }
 
 /// The mouse, in the same coordinates as element frames.

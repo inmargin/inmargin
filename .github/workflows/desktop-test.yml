@@ -47,7 +47,7 @@ jobs:
       - name: Backend
         run: |
           mkdir -p "$OUT"
-          brew install --quiet postgresql@17 redis
+          brew install --quiet postgresql@17 redis ffmpeg
           brew services start postgresql@17; brew services start redis
           export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
           until pg_isready -q; do sleep 1; done
@@ -92,7 +92,8 @@ jobs:
         run: |
           set -m   # or the recording ignores the interrupt that ends it
           screencapture -x "$OUT/before.png"
-          screencapture -v -x -V 1500 "$OUT/screen.mov" >/dev/null 2>&1 & REC=$!
+          ffmpeg -nostdin -f avfoundation -capture_cursor 1 -framerate 10 -i "Capture screen 0:none" \
+            -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$OUT/screen.mp4" >"$OUT/recording.log" 2>&1 & REC=$!
           set +e
           SHOTS="$OUT" bun scripts/e2e.ts $FIELDS 2>&1 | tee "$OUT/e2e.log"
           R=${PIPESTATUS[0]}
