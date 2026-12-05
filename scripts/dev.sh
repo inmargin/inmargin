@@ -14,14 +14,17 @@
 #
 # No service means all of them. Services: auth api worker mcp web site (the landing page; web: https, a self-signed certificate in apps/web/.cert).
 # `up` first starts Postgres and Redis (compose.yaml, ports 41720/41721) and applies pending migrations.
-# Env: .env, then .envrc.local (gitignored, optional: shell that exports more). LLM_PROVIDER=fake scripts/dev.sh restart api worker → offline answers.
-# DEV_HOST (in .env; default localhost) is the address other machines (the Mac) reach this one at; AUTH_URL/API_URL use it.
+# Env: .env.development (committed defaults), then .env, then .env.local (yours, gitignored); what the caller's shell
+# already has wins (direnv's keys, LLM_PROVIDER=fake scripts/dev.sh restart api worker → offline answers).
+# DEV_HOST (in .env.local; default localhost) is the address other machines (the Mac) reach this one at; AUTH_URL/API_URL use it.
 set -euo pipefail
 
 SESSION=inmargin-dev
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOGS=/tmp/inmargin-dev
-HOST=${DEV_HOST:-$(sed -n 's/^DEV_HOST=//p' "$ROOT/.env" 2>/dev/null)}
+# A value from the env files, the last one that sets it.
+from_files() { cat "$ROOT/.env.development" "$ROOT/.env" "$ROOT/.env.local" 2>/dev/null | sed -n "s/^$1=//p" | tail -1; }
+HOST=${DEV_HOST:-$(from_files DEV_HOST)}
 HOST=${HOST:-localhost}
 
 SERVICES=(auth api worker mcp web site)
@@ -52,8 +55,8 @@ for v in "${VARS[@]}"; do [ -n "${!v-}" ] && CALLER[$v]=${!v}; done
 load_env() {
   set -a
   # shellcheck disable=SC1091
-  [ -f "$ROOT/.env" ] && . "$ROOT/.env"
-  [ -f "$ROOT/.envrc.local" ] && . "$ROOT/.envrc.local"
+  local f
+  for f in .env.development .env .env.local; do [ -f "$ROOT/$f" ] && . "$ROOT/$f"; done
   AUTH_URL=${DEV_AUTH_URL:-http://$HOST:41710}
   API_URL=${DEV_API_URL:-http://$HOST:41711}
   MCP_URL=${DEV_MCP_URL:-http://$HOST:41714}

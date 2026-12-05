@@ -8,7 +8,7 @@
 import { createClient } from "@inmargin/sdk";
 import { signUp } from "./signup";
 
-// AUTH_URL / API_URL from .env (Bun loads it): the addresses the Mac reaches the backend at.
+// AUTH_URL / API_URL from .env.development / .env.local (Bun loads them): the addresses the Mac reaches the backend at.
 const AUTH = process.env.AUTH_URL ?? "http://localhost:41710";
 const API = process.env.API_URL ?? "http://localhost:41711";
 const APPDOOR = process.env.APP_DOOR ?? "http://127.0.0.1:41718";

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Windows test host (WIN=user@host in .env; OpenSSH with PowerShell as its shell): sync the desktop app, build
+# The Windows test host (WIN=user@host in .env.local; OpenSSH with PowerShell as its shell): sync the desktop app, build
 # it, run it on the signed-in desktop, tunnel its test door here.
 #   scripts/win.sh setup     once: Rust (MSVC) and the Visual Studio C++ build tools, from their official installers
 #   scripts/win.sh sync      copy apps/desktop to C:\inmargin\apps\desktop
@@ -18,9 +18,10 @@
 # the tests: they type through the app's door, which posts to one window.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-[ -z "${WIN:-}" ] && [ -f "$ROOT/.env" ] && WIN=$(sed -n 's/^WIN=//p' "$ROOT/.env")
-: "${WIN:?set WIN=user@host (the Windows test host) in .env}"
-HOST=${DEV_HOST:-$(sed -n 's/^DEV_HOST=//p' "$ROOT/.env" 2>/dev/null)}
+from_files() { cat "$ROOT/.env.development" "$ROOT/.env" "$ROOT/.env.local" 2>/dev/null | sed -n "s/^$1=//p" | tail -1; }
+[ -z "${WIN:-}" ] && WIN=$(from_files WIN)
+: "${WIN:?set WIN=user@host (the Windows test host) in .env.local}"
+HOST=${DEV_HOST:-$(from_files DEV_HOST)}
 DIR='C:\inmargin'
 PORT=41728
 LABPORT=41727

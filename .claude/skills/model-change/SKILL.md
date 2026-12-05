@@ -6,7 +6,7 @@ description: Change or evaluate the LLM that checks text (OpenRouter model list,
 # Changing the checking model or prompt
 
 The checker is `packages/checker` (any OpenAI-compatible API). Default model list: `packages/checker/src/llm.ts`
-(`MODELS`) and `.env.example` (`LLM_MODEL`); comma-separated, the next ones are OpenRouter fallbacks.
+(`MODELS`) and `.env.development` (`LLM_MODEL`); comma-separated, the next ones are OpenRouter fallbacks.
 
 ## Steps
 
@@ -14,7 +14,7 @@ The checker is `packages/checker` (any OpenAI-compatible API). Default model lis
    text that must stay `clean`, or words to `keep`). Keep cases realistic, chat shorthand included.
 2. Measure: `LLM_MODEL=<model> bun scripts/eval-check.ts` for each candidate (one model per run: the checker reads
    `LLM_MODEL` once). Compare score and ms per check. Run twice: models are not deterministic.
-3. Change the default in both `llm.ts` and `.env.example`, `bun run test`, then the hosted env (private ops notes).
+3. Change the default in both `llm.ts` and `.env.development`, `bun run test`, then the hosted env (private ops notes).
 
 ## Gotchas
 
