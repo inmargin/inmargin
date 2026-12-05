@@ -53,6 +53,17 @@ pub struct Field {
     pub id: u64,
 }
 
+/// The page a field is on, as a browser tells it (`Element::page`), asked before the field's value is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub enum Page {
+    /// Not in a web page: a native field, or the browser's own (its address bar).
+    NotWeb,
+    /// In a web page, at this address (the top page's, not a frame's).
+    Url(String),
+    /// In a web page whose address couldn't be had.
+    Unknown,
+}
+
 /// What is known of the focused element, once read.
 #[derive(Debug, Clone, Serialize)]
 pub struct Focus {
@@ -216,6 +227,7 @@ mod other {
             Focus { pid: f.pid, bundle: f.bundle.clone(), role: f.role.clone(), secure: false, text: None, selection: None, frame: f.frame, id: f.id }
         }
         pub fn text(&self) -> Option<String> { None }
+        pub fn page(&self) -> Page { Page::NotWeb }
         pub fn describe(&self) -> (Vec<String>, Vec<String>) { (Vec::new(), Vec::new()) }
         pub fn tree(&self, _depth: usize) -> serde_json::Value { serde_json::Value::Null }
         pub fn runs_info(&self) -> Vec<(usize, usize, Option<[f64; 4]>)> { Vec::new() }

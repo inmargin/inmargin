@@ -68,6 +68,17 @@ pub fn spawn(app: AppHandle, state: Shared) {
                 }
                 // Tests sign the app in as their own user: the person's session is kept aside, and /session/restore
                 // puts it back (scripts/e2e.ts does, at the end).
+                // The front app's focused element and the page it is on, as the capture policy would ask (whatever the
+                // settings say): how a browser's support for sites is checked (RK-35).
+                ("GET", "/page") => {
+                    let pid = ax::frontmost_pid().unwrap_or(0);
+                    let t = std::time::Instant::now();
+                    let found = ax::field(pid).map(|(f, el)| (f.role, el.page()));
+                    json(&serde_json::json!({
+                        "bundle": ax::bundle_of(pid), "browser": config::is_browser(&ax::bundle_of(pid)),
+                        "role": found.as_ref().map(|f| &f.0), "page": found.as_ref().map(|f| &f.1), "ms": t.elapsed().as_millis() as u64,
+                    }))
+                }
                 ("POST", "/session/restore") => {
                     let kept = SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
                     match kept {
