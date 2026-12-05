@@ -1,5 +1,6 @@
 //! The state of the text field being written in, without any OS: the issues the server found, kept on their words as
 //! the text changes; when a pause in typing calls for a check; and when the text was sent (the field emptied).
+pub mod site;
 pub mod text;
 
 use serde::{Deserialize, Serialize};

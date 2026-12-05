@@ -5,7 +5,7 @@
 //! windows. Offsets are UTF-16 code units of the text the TextPattern reads; providers count "characters" their own
 //! way (a `\r\n`, an emoji), so a position is found by moving and then checked against the text before it.
 #![allow(non_upper_case_globals)]
-use super::{Field, Focus, Rect, Secure};
+use super::{Field, Focus, Page, Rect, Secure};
 use std::cell::RefCell;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -1003,6 +1003,37 @@ impl Element {
 
     pub fn runs_info(&self) -> Vec<(usize, usize, Option<[f64; 4]>)> {
         Vec::new()
+    }
+
+    /// The page the element is on: the outermost document above it (a field in a frame belongs to the page around it)
+    /// and its value, which browsers make the page's address (Chromium's ValuePattern; Firefox's through MSAA).
+    /// Asks only the element's ancestors, never its value.
+    pub fn page(&self) -> Page {
+        let Some(a) = uia() else { return Page::Unknown };
+        let Ok(w) = (unsafe { a.ControlViewWalker() }) else { return Page::Unknown };
+        let Ok(root) = (unsafe { a.GetRootElement() }) else { return Page::Unknown };
+        let value = |e: &IUIAutomationElement| -> Option<String> {
+            let v = unsafe { e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }.ok().and_then(|p| unsafe { p.CurrentValue() }.ok());
+            let l = || unsafe { e.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId) }.ok().and_then(|p| unsafe { p.CurrentValue() }.ok());
+            [v, l()].into_iter().flatten().map(|b| b.to_string()).find(|u| u.contains("://"))
+        };
+        let mut cur = Some(self.el.clone());
+        let mut doc: Option<Option<String>> = None;
+        for _ in 0..80 {
+            let Some(e) = cur else { break };
+            if unsafe { a.CompareElements(&e, &root) }.map(|b| b.as_bool()).unwrap_or(false) {
+                break;
+            }
+            if unsafe { e.CurrentControlType() }.ok() == Some(UIA_DocumentControlTypeId) {
+                doc = Some(value(&e));
+            }
+            cur = unsafe { w.GetParentElement(&e) }.ok();
+        }
+        match doc {
+            None => Page::NotWeb,
+            Some(Some(u)) => Page::Url(u),
+            Some(None) => Page::Unknown,
+        }
     }
 
     /// The element's subtree, a few levels deep (diagnostics).

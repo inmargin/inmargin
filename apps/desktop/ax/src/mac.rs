@@ -1,6 +1,6 @@
 // Plain Core Foundation / Accessibility calls with their status codes. Every element read has a short messaging
 // timeout, so a hung app costs at most that, once.
-use crate::{Field, Focus, Rect, Secure};
+use crate::{Field, Focus, Page, Rect, Secure};
 use std::collections::HashSet;
 use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
@@ -89,6 +89,8 @@ unsafe extern "C" {
     fn CFEqual(a: Ref, b: Ref) -> u8;
     fn CFGetTypeID(cf: Ref) -> usize;
     fn CFStringGetTypeID() -> usize;
+    fn CFURLGetTypeID() -> usize;
+    fn CFURLGetString(url: Ref) -> Ref;
     fn CFDictionaryCreate(alloc: Ref, keys: *const Ref, values: *const Ref, n: isize, kcb: *const c_void, vcb: *const c_void) -> Ref;
     fn CFStringCreateWithBytes(alloc: Ref, bytes: *const u8, len: isize, encoding: u32, external: u8) -> Ref;
     fn CFStringGetLength(s: Ref) -> isize;
@@ -588,6 +590,29 @@ impl Element {
                 "frame": pos.zip(size).map(|(p, s)| [p.x, p.y, s.w, s.h]), "children": kids })
         }
         walk(&self.0, depth)
+    }
+
+    /// The page the element is on: the outermost web area above it (a field in a frame belongs to the page around
+    /// it) and its AXURL, else its window's AXDocument (Safari's). Asks only the element's ancestors, never its value.
+    pub fn page(&self) -> Page {
+        let mut cur = Some(self.0.clone());
+        let mut area = None;
+        for _ in 0..80 {
+            let Some(e) = cur else { break };
+            match e.attr("AXRole").and_then(|r| r.string()).as_deref() {
+                Some("AXWebArea") => area = Some(e.clone()),
+                Some("AXWindow") | Some("AXApplication") => break,
+                _ => {}
+            }
+            cur = e.attr("AXParent");
+        }
+        let Some(area) = area else { return Page::NotWeb };
+        let url = |v: Cf| {
+            if unsafe { CFGetTypeID(v.0) == CFURLGetTypeID() } { string(unsafe { CFURLGetString(v.0) }) } else { v.string() }
+        };
+        let found = area.attr("AXURL").and_then(url).filter(|u| u.contains("://"))
+            .or_else(|| self.0.attr("AXWindow").and_then(|w| w.attr("AXDocument")).and_then(url).filter(|u| u.contains("://")));
+        found.map(Page::Url).unwrap_or(Page::Unknown)
     }
 
     /// What the element answers to: its attributes, and its parameterized ones (diagnostics).

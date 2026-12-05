@@ -26,7 +26,7 @@
   .app i { border-radius: 6px; background: color-mix(in srgb, var(--muted) 18%, transparent); color: var(--muted); font: 600 11px/22px -apple-system, system-ui; text-align: center; }
   #apps { max-height: 218px; overflow-y: auto; } #apps button { box-shadow: none; background: none; width: 100%; border-radius: 0; text-align: left; font-weight: 400; font-size: 13px; }
   #apps button:hover, #apps button:focus-visible { background: var(--bg); }
-  #excluded:not(:empty) + .row { border-top: .5px solid var(--line); } #apps .note { margin: 8px 12px 12px; }
+  #excluded:not(:empty) + .row, #sites:not(:empty) + .row { border-top: .5px solid var(--line); } input#site { flex: 1; max-width: none; text-align: left; margin-right: 8px; } #apps .note { margin: 8px 12px 12px; }
   #picker { border-top: .5px solid var(--line); } input#find { width: 100%; max-width: none; text-align: left; }
   button { font: 500 12.5px/1 -apple-system, system-ui; border: 0; border-radius: 6px; padding: 7px 12px; color: var(--ink); background: var(--bg); box-shadow: inset 0 0 0 .5px var(--line); }
   button.go { background: var(--blue); color: #fff; box-shadow: none; }
@@ -89,6 +89,13 @@
 </div>
 <p class="note">Terminals and password managers are on the list to start.</p>
 
+<h2>Never read on these sites</h2>
+<div class="group">
+  <div id="sites"></div>
+  <form class="row" id="site-form"><input type="text" id="site" placeholder="docs.google.com" aria-label="A site" spellcheck="false" autocapitalize="off"><button id="add-site">Add</button></form>
+</div>
+<p class="note">A site covers its subdomains: google.com also covers docs.google.com. In Chrome, Safari, Firefox and Edge on a Mac; in Chrome on Windows.</p>
+
 <h2>Right now</h2>
 <div class="group">
   <div class="row"><span class="label">Watching</span><span class="state" id="watching"></span></div>
@@ -100,8 +107,18 @@
 <script src="common.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
-  let s = null, shown = null, others = [];
+  let s = null, shown = null, shownSites = null, others = [];
   const icon = (a) => (a.icon ? `<img src="${a.icon}" alt="">` : `<i aria-hidden="true">${esc(a.name[0]?.toUpperCase())}</i>`);
+  function showSites() {
+    $("sites").innerHTML = s.excluded_sites.map((site) => `<div class="row app"><span class="label">${esc(site)}</span>
+      <button data-site="${esc(site)}" aria-label="Remove ${esc(site)}">Remove</button></div>`).join("");
+  }
+  $("sites").onclick = (e) => { const b = e.target.closest("button"); if (b && e.detail < 2) change("include_site", { site: b.dataset.site }); };
+  $("site-form").onsubmit = (e) => {
+    e.preventDefault();
+    if (!$("site").value.trim()) return;
+    invoke("exclude_site", { site: $("site").value }).then(() => { $("site").value = ""; $("error").textContent = ""; refresh(); }).catch((e) => ($("error").textContent = e));
+  };
   async function showExcluded() {
     const apps = await invoke("excluded_apps");
     $("excluded").innerHTML = apps.map((a) => `<div class="row app">${icon(a)}<span class="label">${esc(a.name)}</span>
@@ -150,6 +167,7 @@
     }
     // Also when an app is paused from its panel.
     if (shown !== s.excluded.join()) { shown = s.excluded.join(); showExcluded(); }
+    if (shownSites !== s.excluded_sites.join()) { shownSites = s.excluded_sites.join(); showSites(); }
     $("paused").checked = s.paused;
     const watching = !s.trusted ? ["Needs Accessibility access", "bad"] : s.paused ? ["Paused", ""] : !s.signed_in ? ["Sign in to start", "bad"]
       : s.idle_reason ? [(s.idle_reason[0].toUpperCase() + s.idle_reason.slice(1)).replace(/ \(.*\)$/, ""), ""] : [s.focused ?? "—", "ok"];
