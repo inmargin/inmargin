@@ -23,11 +23,17 @@ const EXCLUDED: [(&str, &str); 18] = [
     ("pwsh.exe", "PowerShell"), ("conhost.exe", "Console Window Host"),
 ];
 
-/// Browsers whose pages were seen telling their address (the top page's, also from a field in a frame): on a Mac, the
-/// web area's AXURL; on Windows, the document's value. Only in these can a site be paused; in any other browser a
-/// site's pages are read with the app. Not checked yet, so not here: Arc and Brave anywhere, and Edge and Firefox on
-/// Windows (`GET /page` on the test door says what a browser gives).
-const BROWSERS: [&str; 5] = ["com.google.Chrome", "com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "chrome.exe"];
+/// Browsers: in these, a field's page is asked for (on a Mac, the web area's AXURL; on Windows, the document's value),
+/// and a site can be paused. Seen giving the top page's address, also from a field in a frame: Chrome, Safari, Firefox
+/// and Edge on a Mac, Chrome on Windows. The others are Chromium, WebKit or Gecko too, taken to answer the same; one
+/// that doesn't isn't read while any site is excluded (`GET /page` on the test door says what a browser gives).
+const BROWSERS: [&str; 26] = [
+    "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary", "org.chromium.Chromium",
+    "com.apple.Safari", "com.apple.SafariTechnologyPreview", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition",
+    "org.mozilla.nightly", "com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev",
+    "company.thebrowser.Browser", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "app.zen-browser.zen",
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "arc.exe", "vivaldi.exe", "opera.exe", "zen.exe",
+];
 
 pub fn is_browser(id: &str) -> bool {
     BROWSERS.contains(&id)

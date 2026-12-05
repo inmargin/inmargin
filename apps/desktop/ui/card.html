@@ -119,9 +119,9 @@
         ${v.status === "checked" ? `<div class="rewrite"><span class="kind">Versions</span>
           <div class="tabs" role="tablist">${TONES.map(([t, label]) => `<button role="tab" data-tone="${t}" class="${t === tone ? "on" : ""}">${label}</button>`).join("")}</div>
           <p class="version" id="version"></p><div class="actions"><button class="go" id="rw">Use this version</button></div></div>` : ""}
-        <div class="foot">${v.site ? `<button id="pause-site">Pause on ${esc(v.site)}</button>` : ""}<button id="pause">Pause in ${esc(v.app_name || "this app")}</button><button id="settings">Settings</button></div>`;
-      press(document.getElementById("pause"), () => invoke("exclude_app", { bundle: v.app, name: v.app_name }));
-      if (v.site) press(document.getElementById("pause-site"), () => invoke("exclude_site", { site: v.site }));
+        <div class="foot"><button id="pause">Pause ${v.site ? `on ${esc(v.site)}` : `in ${esc(v.app_name || "this app")}`}</button><button id="settings">Settings</button></div>`;
+      // In a browser, the site is what gets paused (the whole browser still can be, from Settings).
+      press(document.getElementById("pause"), () => (v.site ? invoke("exclude_site", { site: v.site }) : invoke("exclude_app", { bundle: v.app, name: v.app_name })));
       press(document.getElementById("settings"), () => invoke("open_settings"));
       press(document.getElementById("close"), () => invoke("close_card"));
       const all = document.getElementById("all");
