@@ -22,6 +22,11 @@ set -euo pipefail
 SESSION=inmargin-dev
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOGS=/tmp/inmargin-dev
+# Each run loads the folder's .envrc afresh (direnv exec), so a started or restarted service gets the current keys,
+# not whatever the shell or the tmux server had when it began. The values are then written into the window's command.
+if [ "${INMARGIN_DEV_ENV:-}" != 1 ] && command -v direnv >/dev/null && [ -f "$ROOT/.envrc" ]; then
+  INMARGIN_DEV_ENV=1 DIRENV_LOG_FORMAT= exec direnv exec "$ROOT" "$0" "$@"
+fi
 # A value from the env files, the last one that sets it.
 from_files() { cat "$ROOT/.env.development" "$ROOT/.env" "$ROOT/.env.local" 2>/dev/null | sed -n "s/^$1=//p" | tail -1; }
 HOST=${DEV_HOST:-$(from_files DEV_HOST)}
