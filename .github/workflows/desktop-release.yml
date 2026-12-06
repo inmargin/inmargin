@@ -6,6 +6,12 @@ name: Desktop release
 # Secrets: DEVELOPER_ID_P12 (base64) + DEVELOPER_ID_P12_PASSWORD, APPLE_ID + APPLE_APP_PASSWORD + APPLE_TEAM_ID
 # (notarization), TAURI_SIGNING_PRIVATE_KEY + _PASSWORD (the in-app updates: their packages and latest.json are
 # signed with it, and the apps check that signature against tauri.conf.json's public key).
+# An app must never reach people before the API it calls: when the commits of this push (since the last release, when
+# run by hand) change the server the app talks to (apps/api, apps/auth, the packages they use, the image), the release is
+# made as a draft, and published with latest.json (what installed apps update from) only once production's
+# https://api.inmargin.dev/healthz reports this commit or a later one (deploy.yml of this commit failing stops it at
+# once; 20 minutes at most). Otherwise it stays a draft and the run's summary says why: "Re-run failed jobs" once the
+# API is live publishes it. Pushes that don't touch the server release as before.
 on:
   workflow_dispatch:
   push:
@@ -18,6 +24,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: read # the deploy.yml run of this commit
 
 jobs:
   check:
@@ -25,8 +32,11 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       publish: ${{ steps.v.outputs.publish }}
+      api: ${{ steps.api.outputs.api }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - id: v
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,9 +44,32 @@ jobs:
           set -euo pipefail
           version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if gh release view "v$version" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          draft=$(gh release view "v$version" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null || echo none)
+          if [ "$draft" = true ]; then
+            # Left by a run whose API never went live: built again from this commit.
+            gh release delete "v$version" -R "$GITHUB_REPOSITORY" --yes; draft=none
+          fi
+          if [ "$draft" = false ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"; echo "v$version is already released"
           else echo "publish=true" >> "$GITHUB_OUTPUT"; echo "releasing v$version"; fi
+      # Does this release need the API of its own commit? The commits of this push; by hand, those since the last release.
+      - id: api
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base="$BEFORE"
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            tag=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+            base=$(git rev-parse -q --verify "${tag:-none}^{commit}" || git rev-parse HEAD~1)
+          fi
+          changed=$(git diff --name-only "$base" HEAD \
+            | grep -E '^(apps/(api|auth)/|packages/(contract|db|checker)/|Dockerfile$|package\.json$|bun\.lock$)' || true)
+          if [ -n "$changed" ]; then
+            echo "api=true" >> "$GITHUB_OUTPUT"
+            printf 'The server changed since %s, so the release waits for its deploy:\n%s\n' "${base::8}" "$changed"
+          else echo "api=false" >> "$GITHUB_OUTPUT"; echo "the server didn't change since ${base::8}"; fi
 
   release:
     needs: check
@@ -83,12 +116,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
+          # A draft until the API it needs is live (job manifest).
+          DRAFT: ${{ needs.check.outputs.api == 'true' && '--draft' || '' }}
         run: |
           # Also as InMargin.dmg: a fixed name, so releases/latest/download/InMargin.dmg is always the newest.
           cp "apps/desktop/target/release/dist/InMargin-$VERSION.dmg" apps/desktop/target/release/dist/InMargin.dmg
           D=apps/desktop/target/release/dist
           gh release create "v$VERSION" "$D/InMargin-$VERSION.dmg" "$D/InMargin.dmg" "$D/InMargin.app.tar.gz" "$D/InMargin.app.tar.gz.sig" \
-            --title "InMargin $VERSION" --generate-notes --target "$GITHUB_SHA"
+            --title "InMargin $VERSION" --generate-notes --target "$GITHUB_SHA" $DRAFT
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -144,6 +179,36 @@ jobs:
     needs: [check, release, windows]
     runs-on: ubuntu-latest
     steps:
+      # Production must run this commit (or a later one, which contains it) before any app takes this release.
+      - name: Wait for the API of this commit
+        if: needs.check.outputs.api == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEALTH: https://api.inmargin.dev/healthz
+        run: |
+          set -euo pipefail
+          want="${GITHUB_SHA::8}" # deploy.yml's image tag, which /healthz reports as version
+          stop() { printf '### Not published: v%s stays a draft\n%s\n\nOnce the API runs %s, "Re-run failed jobs" publishes it.\n' \
+            "${{ needs.check.outputs.version }}" "$1" "$want" >> "$GITHUB_STEP_SUMMARY"; echo "$1"; exit 1; }
+          deadline=$(( $(date +%s) + 20*60 ))
+          while :; do
+            got=$(curl -fsS -m 10 -H 'Cache-Control: no-cache' "$HEALTH" | jq -r '.version // empty' 2>/dev/null || true)
+            if [ "$got" = "$want" ]; then echo "production runs $want"; exit 0; fi
+            if [[ "$got" =~ ^[0-9a-f]{7,40}$ ]]; then
+              rel=$(gh api "repos/$GITHUB_REPOSITORY/compare/$want...$got" -q .status 2>/dev/null || true)
+              if [ "$rel" = ahead ]; then echo "production runs $got, which contains $want"; exit 0; fi
+            fi
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?head_sha=$GITHUB_SHA" \
+              -q '.workflow_runs[0] | if . then "\(.status):\(.conclusion) \(.html_url)" else "none" end' 2>/dev/null || echo "?")
+            echo "production: ${got:-?} (want $want); deploy of this commit: $run"
+            case "$run" in
+              # cancelled/skipped: a newer deploy took its place in the queue, and carries this commit.
+              completed:success* | completed:cancelled* | completed:skipped* | none* | queued* | in_progress* | waiting* | pending* | requested* | "?") ;;
+              completed:*) stop "The deploy of this commit failed: $run" ;;
+            esac
+            [ "$(date +%s)" -lt "$deadline" ] || stop "After 20 minutes production's API still runs ${got:-?}, not $want (deploy: $run)."
+            sleep 20
+          done
       - name: latest.json
         env:
           GH_TOKEN: ${{ github.token }}
@@ -160,3 +225,7 @@ jobs:
                "windows-x86_64": {signature: $win, url: $winurl}}}' > latest.json
           cat latest.json
           gh release upload "v$VERSION" -R "$GITHUB_REPOSITORY" latest.json --clobber
+          if [ "${{ needs.check.outputs.api }}" = true ]; then
+            gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest
+            echo "### Published v$VERSION: production's API runs this commit" >> "$GITHUB_STEP_SUMMARY"
+          fi

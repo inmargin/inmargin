@@ -7,6 +7,7 @@ import { Queue } from "bullmq";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import IORedis from "ioredis";
+import { healthz } from "./health";
 import { quota } from "./quota";
 import { authenticate, requireScopes, type Env } from "./auth";
 import { mountMemory } from "./memory";
@@ -27,7 +28,7 @@ const app = new OpenAPIHono<Env>({
 });
 
 app.use("*", cors({ origin: ORIGINS, allowHeaders: ["authorization", "content-type"], exposeHeaders: ["www-authenticate"], maxAge: 600 }));
-app.get("/healthz", (c) => c.text("ok"));
+app.get("/healthz", healthz);
 app.get("/v1/openapi.json", (c) => c.json(document(AUTH_URL, API_URL)));
 app.use("/v1/*", async (c, next) => (c.req.path === "/v1/openapi.json" ? next() : authenticate({ authUrl: AUTH_URL, audience: AUDIENCES })(c, next)));
 for (const r of Object.values(routes)) app.on(r.method.toUpperCase(), r.path.replace(/{(\w+)}/g, ":$1"), requireScopes(r["x-scopes"]));

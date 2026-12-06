@@ -65,7 +65,7 @@ jobs:
           UMAMI_WEBSITE_ID: ${{ vars.UMAMI_WEBSITE_ID }}
         run: |
           set -euo pipefail
-          docker build --build-arg UMAMI_WEBSITE_ID="$UMAMI_WEBSITE_ID" \
+          docker build --build-arg UMAMI_WEBSITE_ID="$UMAMI_WEBSITE_ID" --build-arg BUILD_SHA="$TAG" \
             -t "$REGISTRY/inmargin:$TAG" -t "$REGISTRY/inmargin:latest" .
 
       - name: Push
