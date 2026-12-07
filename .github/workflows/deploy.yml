@@ -46,6 +46,7 @@ jobs:
       # A whole InMargin from scratch, the smoke and the @critical web tests: a failure here deploys nothing. The others
       # run in bin/verify, before a change is called done.
       - uses: docker/setup-compose-action@v1
+      - uses: klosowsk/verify@v0.3.1
       - name: Verify
         run: bin/verify all --grep @critical
       - uses: actions/upload-artifact@v4
