@@ -103,4 +103,6 @@ x-verify:
   default: [smoke, e2e]
   devices:
     windows: { script: scripts/win.sh }
-    mac: { script: scripts/mac-test.sh }
+    mac:                            # verify device mac [up|exec|down]: a throwaway Mac with this checkout
+      setup: scripts/mac-test.sh up   # tools, the backend (fixed answers, no secrets) and the app
+      run: scripts/mac-test.sh e2e    # verify device mac [field…]: screenshots and a recording in .verify/
