@@ -52,7 +52,9 @@ few. A bug found by hand gets a test there first. Each test signs up its own per
 time; never loosen a check to make a test pass.
 
 **A change in `apps/desktop`** is tested on a throwaway Mac, from a copy of this checkout there: `scripts/mac-test.sh up` once,
-`scripts/mac-test.sh app` after each change (about half a minute), `scripts/mac-test.sh e2e [field…]` at the end. Without one,
+`scripts/mac-test.sh app` after each change (about half a minute), `scripts/mac-test.sh e2e [field…]` at the end. Where `verify` has a
+Mac (`verify doctor`): `verify device mac` does it all, or `verify device mac up`, then `verify device mac exec scripts/mac-test.sh app`
+after each change, and `verify device mac down`. Without one,
 `gh workflow run desktop-test.yml --ref <branch>` does it all on GitHub's (slow, and GitHub can be out of Macs).
 
 **To use it as a person would**: `bin/verify up` (it prints how to attach `playwright-cli` to the copy's browser), `bin/verify down`.
