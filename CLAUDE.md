@@ -46,9 +46,9 @@ Writing coach + language memory. See README.md.
 ## Loop
 
 **Done means `bin/verify` passes**: a whole InMargin from this checkout (needs only Docker), the smoke and the web e2e
-(`e2e/`, Playwright); screenshots, traces and logs in `.verify/`. A deploy waits for the smoke and the tests tagged
-`@critical` (what must never break: signing in, keeping what was written); the others only run here, so run them all. Keep `@critical`
-few. A bug found by hand gets a test there first. Each test signs up its own person (`user` in `e2e/fixtures.ts`); wait for what the page shows, never for a
+(`e2e/`, Playwright); screenshots, traces and logs in `.verify/`. Deploys don't wait on it: run it before calling a change
+done; the Verify workflow runs it on demand (`gh workflow run verify.yml --ref <branch>`). Tests tagged `@critical` are what must never
+break (signing in, keeping what was written): keep them few. A bug found by hand gets a test there first. Each test signs up its own person (`user` in `e2e/fixtures.ts`); wait for what the page shows, never for a
 time; never loosen a check to make a test pass.
 
 **A change in `apps/desktop`** is tested on a throwaway Mac, from a copy of this checkout there: `scripts/mac-test.sh up` once,
