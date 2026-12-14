@@ -23,6 +23,22 @@ const EXCLUDED: [(&str, &str); 18] = [
     ("pwsh.exe", "PowerShell"), ("conhost.exe", "Console Window Host"),
 ];
 
+/// Browsers: in these, a field's page is asked for (on a Mac, the web area's AXURL; on Windows, the document's value),
+/// and a site can be paused. Seen giving the top page's address, also from a field in a frame: Chrome, Safari, Firefox
+/// and Edge on a Mac, Chrome on Windows. The others are Chromium, WebKit or Gecko too, taken to answer the same; one
+/// that doesn't isn't read while any site is excluded (`GET /page` on the test door says what a browser gives).
+const BROWSERS: [&str; 26] = [
+    "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary", "org.chromium.Chromium",
+    "com.apple.Safari", "com.apple.SafariTechnologyPreview", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition",
+    "org.mozilla.nightly", "com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev",
+    "company.thebrowser.Browser", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "app.zen-browser.zen",
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "arc.exe", "vivaldi.exe", "opera.exe", "zen.exe",
+];
+
+pub fn is_browser(id: &str) -> bool {
+    BROWSERS.contains(&id)
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
@@ -45,6 +61,8 @@ pub struct Config {
     pub excluded: Vec<String>,
     /// Their names when they were excluded, for when the app can't be found to ask it.
     pub excluded_names: BTreeMap<String, String>,
+    /// Sites never read, in any browser, with their subdomains ("google.com"): hosts only.
+    pub excluded_sites: Vec<String>,
     pub paused: bool,
     /// Old: keep what is sent in the memory (false is `memory: "off"`).
     pub remember: bool,
@@ -151,6 +169,19 @@ impl Config {
         self.excluded_names.remove(id);
     }
 
+    /// Adds a site to the never-read list: what was typed or a page's host, as a host. None when it isn't one.
+    pub fn exclude_site(&mut self, typed: &str) -> Option<String> {
+        let site = inmargin_core::site::typed(typed)?;
+        if !self.excluded_sites.contains(&site) {
+            self.excluded_sites.push(site.clone());
+        }
+        Some(site)
+    }
+
+    pub fn include_site(&mut self, site: &str) {
+        self.excluded_sites.retain(|x| x != site);
+    }
+
     /// An excluded app's name when the app itself can't be asked: the one it had, else its id.
     pub fn excluded_name(&self, id: &str) -> String {
         let known = || EXCLUDED.iter().find(|(x, _)| *x == id).map(|(_, name)| name.to_string());
@@ -177,6 +208,7 @@ impl Default for Config {
             hint_language: "en".into(),
             excluded: EXCLUDED.iter().map(|(id, _)| id.to_string()).collect(),
             excluded_names: BTreeMap::new(),
+            excluded_sites: Vec::new(),
             paused: false,
             remember: true,
             memory: "all".into(),
