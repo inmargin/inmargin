@@ -334,6 +334,58 @@ if (FIELDS.includes("native")) {
   await onSettings(`for (const bundle of ["com.example.gone", "${LAB_APP}"]) await invoke("include_app", { bundle });`);
 }
 
+// ── Pausing on a site from a browser's panel (the lab's Chrome page is on 127.0.0.1), and in Settings.
+if (FIELDS.includes("chrome-textarea")) {
+  console.log("\n── pause on a site");
+  const SITE = "127.0.0.1";
+  const pressOn = (id: string) => door("/eval", { label: "card", js: `document.getElementById(${JSON.stringify(id)}).dispatchEvent(new PointerEvent("pointerdown", { button: 0 }))` });
+  const onSettings = (js: string) => door("/eval", { label: "settings", js: `(async () => { ${js} })()` });
+  const inChrome = async () => {
+    for (let tries = 0; tries < 4; tries++) {
+      await door("/front", { pid: chromePid });
+      await lab("/focus?f=chrome-textarea");
+      const s = await until(() => door("/state"), (s) => s.current?.bundle === CHROME || /site/.test(s.idle_reason ?? ""), 2500);
+      if (s.current?.bundle === CHROME || /site/.test(s.idle_reason ?? "")) return s;
+    }
+    return door("/state");
+  };
+  await door("/settings", { excluded_sites: [] });
+  await lab("/reset");
+  await inChrome();
+  await lab(`/type?f=chrome-textarea&text=${encodeURIComponent(`${BASE} site`)}`);
+  await until(() => door("/state"), (s) => s.current?.status === "checked", 20000);
+  await door("/panel", {});
+  let s = await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 5000);
+  await Bun.sleep(300);   // the page draws it
+  step("a browser's panel offers to pause the site", s.card_view?.site === SITE, s.card_view?.site ?? s.idle_reason);
+  if (SHOTS) await door("/screenshot", { path: `${SHOTS}/site-panel.png` });
+  await pressOn("pause");
+  s = await until(() => door("/state"), (s) => !!s.notice && !s.current, 5000);
+  step("Pause on the site: nothing is read there, and the card says how to undo it", s.notice?.site === SITE && /site is excluded/.test(s.idle_reason ?? ""), { notice: s.notice, idle: s.idle_reason });
+  if (SHOTS) await door("/screenshot", { path: `${SHOTS}/site-paused.png` });
+  await Bun.sleep(300);
+  await pressOn("undo");
+  s = await until(() => door("/state"), (s) => s.current?.bundle === CHROME && !s.notice, 5000);
+  step("Undo reads the site again", s.current?.bundle === CHROME && !s.notice, s.idle_reason);
+
+  // Added in Settings (an address, kept as its host), then removed there.
+  await door("/settings-window", {});
+  await Bun.sleep(1500);   // a window just made loads its page
+  await onSettings(`document.getElementById("site").value = "http://${SITE}:41717/page?x=1"; document.getElementById("site-form").requestSubmit();
+    while (!document.querySelector('#sites [data-site="${SITE}"]')) await new Promise((r) => setTimeout(r, 100));
+    document.querySelector('#sites [data-site="${SITE}"]').scrollIntoView({ block: "center" });`);
+  s = await inChrome();
+  s = await until(() => door("/state"), (s) => /site is excluded/.test(s.idle_reason ?? ""), 4000);
+  step("a site added in Settings isn't read", /site is excluded \(127\.0\.0\.1\)/.test(s.idle_reason ?? ""), s.idle_reason || s.current?.bundle);
+  if (SHOTS) await door("/screenshot", { path: `${SHOTS}/site-settings.png` });
+  await onSettings(`document.querySelector('#sites [data-site="${SITE}"]').dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));`);
+  s = await inChrome();
+  s = await until(() => door("/state"), (s) => s.current?.bundle === CHROME, 4000);
+  step("…and removed there, it is read again", s.current?.bundle === CHROME && (await door("/state")).idle_reason === "", s.idle_reason);
+  await door("/settings", { excluded_sites: [] });
+  await lab("/reset");
+}
+
 // ── A text longer than its field: what is drawn stays on the part that is seen.
 if (FIELDS.includes("native")) {
   console.log("\n── a text longer than its field");
