@@ -110,8 +110,9 @@
   let s = null, shown = null, shownSites = null, others = [];
   const icon = (a) => (a.icon ? `<img src="${a.icon}" alt="">` : `<i aria-hidden="true">${esc(a.name[0]?.toUpperCase())}</i>`);
   function showSites() {
-    $("sites").innerHTML = s.excluded_sites.map((site) => `<div class="row app"><span class="label">${esc(site)}</span>
-      <button data-site="${esc(site)}" aria-label="Remove ${esc(site)}">Remove</button></div>`).join("");
+    $("sites").innerHTML = s.excluded_sites.map((site, i) => { const name = s.excluded_site_names[i] ?? site;
+      return `<div class="row app"><span class="label">${esc(name)}</span>
+      <button data-site="${esc(site)}" aria-label="Remove ${esc(name)}">Remove</button></div>`; }).join("");
   }
   $("sites").onclick = (e) => { const b = e.target.closest("button"); if (b && e.detail < 2) change("include_site", { site: b.dataset.site }); };
   $("site-form").onsubmit = (e) => {

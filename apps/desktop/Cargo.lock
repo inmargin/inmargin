@@ -1920,6 +1920,7 @@ dependencies = [
 name = "inmargin-core"
 version = "0.3.3"
 dependencies = [
+ "idna",
  "serde",
  "serde_json",
 ]

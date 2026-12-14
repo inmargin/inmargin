@@ -112,6 +112,8 @@ pub struct Notice {
     app_name: String,
     /// A site was paused, not the app.
     site: Option<String>,
+    /// That site as people write it ("münchen.de").
+    site_name: Option<String>,
     #[serde(skip)]
     pid: i32,
     #[serde(skip)]
@@ -125,7 +127,8 @@ pub struct Notice {
 impl Notice {
     pub fn paused(app: &str, app_name: &str, site: Option<&str>, pid: i32, anchor: Rect) -> Notice {
         Notice {
-            mode: "paused", app: app.into(), app_name: app_name.into(), site: site.map(Into::into), pid, anchor,
+            mode: "paused", app: app.into(), app_name: app_name.into(), site: site.map(Into::into),
+            site_name: site.map(inmargin_core::site::shown), pid, anchor,
             rect: fit(CardMode::Panel, anchor, 120.0), until: Instant::now() + NOTICE_FOR,
         }
     }
@@ -203,6 +206,8 @@ pub struct CardView {
     pub app_name: String,
     /// The site the field is on, when it can be paused on its own.
     pub site: Option<String>,
+    /// That site as people write it ("münchen.de").
+    pub site_name: Option<String>,
     pub pinned: bool,
     /// The field's text (the panel builds versions of it).
     pub text: String,
@@ -808,7 +813,8 @@ pub fn card_view(s: &State) -> Option<CardView> {
     let position = (card.issue.and_then(|n| issues.iter().position(|(k, _)| *k == n)).map_or(0, |p| p + 1), issues.len());
     Some(CardView {
         mode: card.mode, issue, position, issues, rewrite: c.field.rewrite.clone(), status: c.field.status(), app: c.focus.bundle.clone(),
-        app_name: ax::name_of(c.focus.pid), site: c.site.clone(), pinned: card.pinned, text: c.field.text().to_string(), target: target(c),
+        app_name: ax::name_of(c.focus.pid), site: c.site.clone(),
+        site_name: c.site.as_deref().map(inmargin_core::site::shown), pinned: card.pinned, text: c.field.text().to_string(), target: target(c),
     })
 }
 

@@ -83,8 +83,9 @@
     if (!v) return;
     if (v.mode === "paused") {
       card.className = "card panel";
-      const where = v.site ? `on ${esc(v.site)}` : `in ${esc(v.app_name || "this app")}`;
-      const what = v.site ? `Nothing you write on ${esc(v.site)} is read, in any browser.` : "Nothing you write there is read.";
+      const site = v.site_name || v.site;
+      const where = v.site ? `on ${esc(site)}` : `in ${esc(v.app_name || "this app")}`;
+      const what = v.site ? `Nothing you write on ${esc(site)} is read, in any browser.` : "Nothing you write there is read.";
       card.innerHTML = `<div class="top"><h2>Paused ${where}</h2><button class="x" id="close" aria-label="Close">×</button></div>
         <p class="status">${what} To turn it back on later, remove it from the list in Settings.</p>
         <div class="actions paused"><button class="go" id="undo">Undo</button><button class="quiet" id="settings">Settings</button></div>`;
@@ -119,7 +120,7 @@
         ${v.status === "checked" ? `<div class="rewrite"><span class="kind">Versions</span>
           <div class="tabs" role="tablist">${TONES.map(([t, label]) => `<button role="tab" data-tone="${t}" class="${t === tone ? "on" : ""}">${label}</button>`).join("")}</div>
           <p class="version" id="version"></p><div class="actions"><button class="go" id="rw">Use this version</button></div></div>` : ""}
-        <div class="foot"><button id="pause">Pause ${v.site ? `on ${esc(v.site)}` : `in ${esc(v.app_name || "this app")}`}</button><button id="settings">Settings</button></div>`;
+        <div class="foot"><button id="pause">Pause ${v.site ? `on ${esc(v.site_name || v.site)}` : `in ${esc(v.app_name || "this app")}`}</button><button id="settings">Settings</button></div>`;
       // In a browser, the site is what gets paused (the whole browser still can be, from Settings).
       press(document.getElementById("pause"), () => (v.site ? invoke("exclude_site", { site: v.site }) : invoke("exclude_app", { bundle: v.app, name: v.app_name })));
       press(document.getElementById("settings"), () => invoke("open_settings"));

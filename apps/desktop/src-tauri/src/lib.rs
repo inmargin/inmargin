@@ -114,6 +114,8 @@ pub struct View {
     hint_language: String,
     excluded: Vec<String>,
     excluded_sites: Vec<String>,
+    /// The same, as people write them ("münchen.de"), to show.
+    excluded_site_names: Vec<String>,
     idle_reason: String,
     last_error: Option<String>,
     last_check: Option<(String, u64)>,
@@ -130,7 +132,7 @@ pub fn view(state: &Shared) -> View {
         version: env!("CARGO_PKG_VERSION").to_string(), update: update::available(),
         app: config::APP, name: config::NAME, dev: config::DEV, trusted: s.trusted, signed_in: c.refresh_token.is_some() || c.access_token.is_some(),
         email: c.email, paused: c.paused, remember: c.remember, memory, api_url: c.api_url, auth_url: c.auth_url,
-        native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded, excluded_sites: c.excluded_sites,
+        native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded, excluded_site_names: c.excluded_sites.iter().map(|s| inmargin_core::site::shown(s)).collect(), excluded_sites: c.excluded_sites,
         idle_reason: s.idle_reason.clone(), last_error: s.last_error.clone(), last_check: s.last_check.clone(),
         focused: s.current.as_ref().map(|c| ax::name_of(c.focus.pid)), sent: s.sent, pending: api::pending(),
     }
@@ -511,10 +513,13 @@ async fn other_apps() -> Result<Vec<AppRow>, String> {
     tauri::async_runtime::spawn_blocking(list).await.map_err(|e| e.to_string())
 }
 
+/// Async: on Windows a synchronous command runs on the main thread, and making a window from there never returns
+/// (the panel's Settings froze the app).
 #[tauri::command]
-fn open_settings(app: AppHandle, state: State<Shared>) {
+async fn open_settings(app: AppHandle, state: State<'_, Shared>) -> Result<(), String> {
     clear_card(&state);
     show_settings(&app);
+    Ok(())
 }
 
 fn anyhow_issue(len: usize, n: usize) -> Result<(), String> {
