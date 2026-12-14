@@ -368,6 +368,16 @@ if (FIELDS.includes("chrome-textarea")) {
   s = await until(() => door("/state"), (s) => s.current?.bundle === CHROME && !s.notice, 5000);
   step("Undo reads the site again", s.current?.bundle === CHROME && !s.notice, s.idle_reason);
 
+  // The panel's Settings opens them, and the app goes on answering (on Windows it froze: a window made on the main thread).
+  await door("/panel", {});
+  await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 5000);
+  await Bun.sleep(300);   // the page draws it
+  await pressOn("settings");
+  await Bun.sleep(1500);
+  const answers = await fetch(`${APPDOOR}/state`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).catch(() => null);
+  const settingsOpen = await fetch(`${APPDOOR}/eval`, { method: "POST", body: JSON.stringify({ label: "settings", js: "0" }), signal: AbortSignal.timeout(5000) }).then((r) => r.ok).catch(() => false);
+  step("the panel's Settings opens them, and the app goes on answering", !!answers && !answers.card && settingsOpen, { answers: !!answers, card: answers?.card, settingsOpen });
+
   // Added in Settings (an address, kept as its host), then removed there.
   await door("/settings-window", {});
   await Bun.sleep(1500);   // a window just made loads its page
