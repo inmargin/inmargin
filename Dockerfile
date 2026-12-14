@@ -54,5 +54,8 @@ COPY --from=web /app/apps/web/dist apps/web/dist
 COPY apps/site/serve.ts apps/site/
 COPY --from=web /app/apps/site/dist apps/site/dist
 ENV NODE_ENV=production
+# The commit this image is built from, reported by the API's GET /healthz as `version` (deploy.yml passes its image tag).
+ARG BUILD_SHA=dev
+ENV BUILD_SHA=$BUILD_SHA
 USER bun
 CMD ["bun", "apps/api/src/index.ts"]

@@ -5,8 +5,8 @@
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
     "dev": "scripts/dev.sh up",
-    "db:generate": "bun --filter @inmargin/db db:generate",
-    "db:migrate": "bun --filter @inmargin/db db:migrate && bun --filter @inmargin/auth db:migrate",
+    "db:generate": "bun --env-file=.env.development --env-file=.env --env-file=.env.local run --filter @inmargin/db db:generate",
+    "db:migrate": "bun --env-file=.env.development --env-file=.env --env-file=.env.local run --filter @inmargin/db db:migrate && bun --env-file=.env.development --env-file=.env --env-file=.env.local run --filter @inmargin/auth db:migrate",
     "openapi": "bun --filter @inmargin/contract openapi",
     "generate": "bun --filter @inmargin/sdk generate",
     "smoke": "bun scripts/smoke.ts",

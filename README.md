@@ -44,7 +44,7 @@ the SDK.
 ## Develop
 
 ```bash
-cp .env.example .env && bun install
+bun install                  # defaults in .env.development; your LLM_API_KEY and hosts in .env.local
 scripts/dev.sh up            # Postgres + Redis, migrations, auth/api/worker/mcp/web in tmux; logs in /tmp/inmargin-dev/
 scripts/dev.sh status        # what runs where;  scripts/dev.sh logs api [-f];  scripts/dev.sh errors
 bun scripts/smoke.ts         # the API end to end: OAuth sign-up, check, samples, worker, patterns, isolation
@@ -52,7 +52,7 @@ bun scripts/agents.ts        # the MCP server: its OAuth challenge, a self-regis
 LLM_PROVIDER=fake scripts/dev.sh restart api worker   # fixed answers, no model needed
 ```
 
-The Mac app, from a Mac (or through `scripts/mac.sh` from a dev box: `MAC` and `DEV_HOST` in `.env`):
+The Mac app, from a Mac (or through `scripts/mac.sh` from a dev box: `MAC` and `DEV_HOST` in `.env.local`):
 
 ```bash
 scripts/mac.sh build         # build, sign with a local dev certificate, install "InMargin Dev"
@@ -63,7 +63,7 @@ scripts/mac.sh e2e           # type in each lab field; check what is read, drawn
 Once per Mac: `apps/desktop/scripts/dev-build.sh --setup` (the signing certificate), then allow "InMargin Dev" in
 Accessibility and Local Network.
 
-Windows, through `scripts/win.sh` from a dev box (`WIN=user@host` in `.env`, OpenSSH on the PC, someone signed in at
+Windows, through `scripts/win.sh` from a dev box (`WIN=user@host` in `.env.local`, OpenSSH on the PC, someone signed in at
 its console): the same e2e runs against the Windows lab (an Edit, a RichEdit, the same Chrome page).
 
 ```bash

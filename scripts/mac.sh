@@ -9,10 +9,11 @@
 #   scripts/mac.sh e2e       tunnel + bun scripts/e2e.ts (backend must be up: scripts/dev.sh up)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-[ -z "${MAC:-}" ] && [ -f "$ROOT/.env" ] && MAC=$(sed -n 's/^MAC=//p' "$ROOT/.env")
-: "${MAC:?set MAC=user@host (the Mac test host) in .env}"
-HOST=${DEV_HOST:-$(sed -n 's/^DEV_HOST=//p' "$ROOT/.env" 2>/dev/null)}
-: "${HOST:?set DEV_HOST in .env: the address the Mac reaches this machine at}"
+from_files() { cat "$ROOT/.env.development" "$ROOT/.env" "$ROOT/.env.local" 2>/dev/null | sed -n "s/^$1=//p" | tail -1; }
+[ -z "${MAC:-}" ] && MAC=$(from_files MAC)
+: "${MAC:?set MAC=user@host (the Mac test host) in .env.local}"
+HOST=${DEV_HOST:-$(from_files DEV_HOST)}
+: "${HOST:?set DEV_HOST in .env.local: the address the Mac reaches this machine at}"
 
 sync() { rsync -az --delete --exclude target --exclude node_modules --exclude gen "$ROOT/apps/desktop/" "$MAC:inmargin/apps/desktop/"; }
 tunnel() {

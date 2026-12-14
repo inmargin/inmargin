@@ -5,7 +5,7 @@ description: Build, run and end-to-end test the InMargin desktop app on the Mac 
 
 # Desktop e2e (Mac + Windows)
 
-Hosts come from `.env` (gitignored): `MAC=user@host`, `WIN=user@host`, `DEV_HOST=` (the address the test hosts reach
+Hosts come from `.env.local` (gitignored): `MAC=user@host`, `WIN=user@host`, `DEV_HOST=` (the address the test hosts reach
 this machine at). Machine notes live in `CLAUDE.local.md`.
 
 ## Loop

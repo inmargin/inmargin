@@ -1,7 +1,7 @@
 CLAUDE.local.md
 .env
 .env.*
-!.env.example
+!.env.development
 .envrc.local
 node_modules/
 target/

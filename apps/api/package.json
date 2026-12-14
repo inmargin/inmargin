@@ -5,7 +5,7 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "test": "bun test",
-    "dev": "bun --watch src/index.ts",
+    "dev": "bun --env-file=../../.env.development --env-file=../../.env --env-file=../../.env.local --watch src/index.ts",
     "start": "bun src/index.ts",
     "typecheck": "tsc --noEmit"
   },
