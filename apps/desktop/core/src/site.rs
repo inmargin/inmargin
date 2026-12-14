@@ -52,6 +52,15 @@ mod tests {
         assert_eq!(typed(""), None);
     }
 
+    // Browsers give an accented host as punycode (Chrome's AXURL / UIA value, Safari's NSURL): a site typed as people
+    // write it ("München.de") must still match the page it names.
+    #[test]
+    fn an_accented_site_matches_its_page() {
+        let page = of("https://www.xn--mnchen-3ya.de/stadt").unwrap();
+        let sites = vec![typed("München.DE").unwrap()];
+        assert_eq!(excluded(&page, &sites), Some(sites[0].as_str()));
+    }
+
     #[test]
     fn subdomains_fall_under_their_site() {
         let sites = vec!["google.com".to_string(), "chat.openai.com".to_string()];
