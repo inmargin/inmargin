@@ -51,7 +51,7 @@ if (FIELDS.some((f) => f.startsWith("chrome-"))) {
 }
 const tokens = await signUp(AUTH, API);
 await door("/session", { ...tokens, api_url: API, auth_url: AUTH });
-await door("/settings", { paused: false, remember: true });
+await door("/settings", { paused: false, remember: true, excluded_sites: [] });   // a site left excluded would hide the lab's Chrome page
 const im = createClient({ baseUrl: API, token: tokens.access_token });
 step("the app is signed in", (await until(() => door("/state"), (s) => s.signed_in)).signed_in);
 
