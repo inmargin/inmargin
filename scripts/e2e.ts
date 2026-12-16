@@ -543,6 +543,68 @@ if (FIELDS.includes("native")) {
   await lab("/reset");
 }
 
+// ── Both in one browser field: a term in the dictionary, then the site paused and read again (the term stays left alone).
+for (const field of FIELDS.filter((f) => f === "chrome-textarea" || f === "chrome-editable")) {
+  console.log(`\n── dictionary and a paused site: ${field}`);
+  const SITE = "127.0.0.1";
+  const press = (selector: string) => door("/eval", { label: "card", js: `document.querySelector('${selector}').dispatchEvent(new PointerEvent("pointerdown", { button: 0 }))` });
+  const open = (s: any): string[] => (s.current?.issues ?? []).filter((i: any) => i.action === "none").map((i: any) => i.original);
+  const terms = async () => (await im.dictionary.list()).items.map((t) => t.term);
+  const shot = async (name: string) => { if (SHOTS) { await Bun.sleep(500); await door("/screenshot", { path: `${SHOTS}/both-${field}-${name}.png` }); } };
+  const panel = async () => {
+    await door("/panel", {});
+    const s = await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 5000);
+    await Bun.sleep(500);   // the page draws it
+    return s;
+  };
+  await door("/settings", { excluded_sites: [] });
+  for (const t of (await im.dictionary.list()).items) await im.dictionary.delete(t.id);
+  await until(() => door("/state"), (s) => s.dictionary?.length === 0, 75000);
+  await lab("/reset");
+  for (let tries = 0, active = ""; tries < 4 && active !== field; tries++) {
+    await door("/front", { pid: chromePid });
+    await lab(`/focus?f=${field}`);
+    active = await until(() => lab(`/active?f=${field}`), (a) => a === field, 2500);
+  }
+  const text = `The hompp will depend of the plan ${RUN} ${field.slice(7)}`;
+  await lab(`/type?f=${field}&text=${encodeURIComponent(text)}`);
+  let s = await until(() => door("/state"), (s) => s.current?.text === text && s.current.status === "checked", 20000);
+  step("a name and a mistake are marked", ["hompp", "depend of"].every((w) => open(s).includes(w)), open(s));
+  s = await panel();
+  const n = s.current.issues.findIndex((i: any) => i.original === "hompp");
+  step("one panel offers the dictionary and the pause", s.card_view?.terms?.[n] === "hompp" && s.card_view?.site === SITE, { terms: s.card_view?.terms, site: s.card_view?.site });
+  await shot("1-panel");
+  await press(`[data-n="${n}"][data-a="dictionary"]`);
+  s = await until(() => door("/state"), (s) => s.current?.status === "checked" && !open(s).includes("hompp"), 20000);
+  step("added, the term isn't marked; the mistake is", s.current?.status === "checked" && !open(s).includes("hompp") && open(s).includes("depend of"), open(s));
+  await shot("2-added");
+
+  if (!(await door("/state")).windows.card) await panel();
+  await press("#pause");
+  s = await until(() => door("/state"), (s) => !!s.notice && !s.current, 5000);
+  step("paused, the field isn't read", !s.current && /site is excluded/.test(s.idle_reason ?? "") && !s.paint.visible, { idle: s.idle_reason, marks: s.paint.marks.length });
+  await shot("3-paused");
+  const kept = (await im.samples.list({ limit: 200 })).items.length;
+  const more = " and teh hompp";   // written while paused: nothing may see it until the site is read again
+  await lab(`/type?f=${field}&text=${encodeURIComponent(more)}`);
+  await Bun.sleep(3000);
+  s = await door("/state");
+  step("…nor what is written meanwhile", !s.current && /site is excluded/.test(s.idle_reason ?? "") && !JSON.stringify(s).includes("teh hompp"), s.idle_reason);
+  step("…and nothing is kept", (await im.samples.list({ limit: 200 })).items.length === kept);
+  step("the dictionary keeps the term", (await terms()).join() === "hompp", await terms());
+
+  step("the card still offers Undo", !!s.notice, s.notice);
+  await press("#undo");
+  s = await until(() => door("/state"), (s) => s.current?.status === "checked" && s.current.text.includes("teh"), 20000);
+  step("Undo reads the field again, as it is now", s.current?.bundle === CHROME && s.current.text.includes("depend of") && s.current.text.includes("teh hompp"), s.current?.text ?? s.idle_reason);
+  step("the term still isn't marked, the mistakes are", !open(s).includes("hompp") && ["depend of", "teh"].every((w) => open(s).includes(w)), open(s));
+  await panel();
+  await shot("4-undone");
+  await door("/panel", {});
+  for (const t of (await im.dictionary.list()).items) await im.dictionary.delete(t.id);
+  await lab("/reset");
+}
+
 const patterns = await im.patterns.list({});
 step("\npatterns build up across fields", patterns.items.some((p) => p.count >= FIELDS.length), patterns.items.map((p) => `${p.key} ×${p.count}`));
 await door("/session/restore", {});   // the person's own sign-in back
