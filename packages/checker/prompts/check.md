@@ -8,6 +8,10 @@ from their first language and false friends above all.
 {{/own_language}}
 Do not flag style preferences, informal chat conventions (lowercase, a missing final period, "lol", contractions),
 code, names, URLs or markdown. A correct text has no issues.
+{{#terms}}
+These are in the writer's own dictionary, right as written: {{terms}}. Never flag them, nor change them in a fix or in the
+rewrite; mistakes in the words around them still count.
+{{/terms}}
 
 Severity: "error" when it is wrong; "suggestion" when it is correct but reads unnatural, too informal for the place,
 or could simply be better. Chat shorthand (pls, thx, btw, vc, pq) is fine in chat apps: at most a suggestion in an email.

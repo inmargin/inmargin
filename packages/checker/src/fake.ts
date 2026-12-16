@@ -10,6 +10,8 @@ const RULES: Found[] = [
   { original: "informations", fix: "information", category: "grammar", severity: "error", hint: "Can this noun be counted?", explanation: "\"Information\" is uncountable: it has no plural." },
   { original: "teh", fix: "the", category: "spelling", severity: "error", hint: "Look at the letters.", explanation: "Typo." },
   { original: "tomorow", fix: "tomorrow", category: "spelling", severity: "error", hint: "Look at the letters.", explanation: "Typo." },
+  // A name the model doesn't know, flagged whatever the dictionary says: leaving it alone is the checker's job.
+  { original: "hompp", fix: "homepage", category: "spelling", severity: "error", hint: "Look at the letters.", explanation: "\"Hompp\" isn't a word." },
   { original: "fazem dois anos", fix: "faz dois anos", category: "grammar", severity: "error", hint: "Esse verbo concorda com o quê?", explanation: "Com sentido de tempo decorrido, \"fazer\" é impessoal: faz dois anos." },
   { original: "actually", fix: "currently", category: "false_friend", severity: "suggestion", hint: "Does this word mean what \"atualmente\" means?", explanation: "\"Actually\" means \"na verdade\"; \"atualmente\" is \"currently\"." },
 ];
@@ -17,16 +19,18 @@ const RULES: Found[] = [
 /** A guess good enough for tests: Portuguese by a few common words, else English. */
 const fakeLanguage = (t: string) => (/\b(que|não|você|vocês|para|fazem|amanhã|está)\b/i.test(t) ? "pt" : "en");
 
-export function fakeCheck(text: string): { issues: Found[]; rewrite: string | null; language: string } {
+export function fakeCheck(text: string, terms: string[] = []): { issues: Found[]; rewrite: string | null; language: string } {
   text = plain(text);
   const lower = text.toLowerCase();
   const issues = RULES.filter((r) => lower.includes(r.original.toLowerCase()));
   let rewrite: string | null = null;
-  if (issues.length) {
+  // The rewrite does as told about the dictionary's terms.
+  const rewritten = issues.filter((i) => !terms.some((t) => t.toLowerCase() === i.original));
+  if (rewritten.length) {
     rewrite = text;
-    for (const i of issues) rewrite = rewrite.replace(new RegExp(i.original.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), i.fix);
+    for (const i of rewritten) rewrite = rewrite.replace(new RegExp(i.original.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), i.fix);
   }
   return { issues, rewrite, language: fakeLanguage(text) };
 }
 
-export const fakeRewrite = (text: string, tone: string) => `${fakeCheck(text).rewrite ?? text}${tone === "formal" ? " Kind regards." : ""}`;
+export const fakeRewrite = (text: string, tone: string, terms: string[] = []) => `${fakeCheck(text, terms).rewrite ?? text}${tone === "formal" ? " Kind regards." : ""}`;

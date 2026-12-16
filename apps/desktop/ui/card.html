@@ -33,6 +33,7 @@
   button.quiet { background: none; box-shadow: none; color: var(--muted); padding: 6px 4px; }
   .actions > button:first-child + button.quiet { margin-left: auto; }
   .actions { flex-wrap: nowrap; } .actions button { white-space: nowrap; }
+  button.dict { display: block; max-width: 100%; padding: 6px 0 0; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
   button:hover { filter: brightness(1.06); } button:active { filter: brightness(.92); }
   button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
   .x { background: none; box-shadow: none; color: var(--muted); font-size: 16px; padding: 0 2px; line-height: 1; }
@@ -75,6 +76,12 @@
   const k = (k, on) => (on ? `<kbd>${keys(k)}</kbd>` : "");
   // The main button shows its shortcut; the quiet ones keep theirs in a tooltip (room for one line of buttons).
   const tip = (k, on) => (on ? ` title="${keys(k)}"` : "");
+  // For an issue that can be a name or a term (`terms`, by issue): which words it adds.
+  const dict = (n, term) => (term ? `<button class="quiet dict" data-n="${n}" data-a="dictionary" title="Never marked again, in any app">Add “${esc(term)}” to dictionary</button>` : "");
+  const addTerm = (b) => {
+    b.disabled = true;
+    invoke("card_action", { n: Number(b.dataset.n), action: "dictionary" }).catch((e) => { b.disabled = false; b.textContent = "Couldn't add it. Try again"; b.title = e; });
+  };
   const body = (n, i, on) => i.action === "revealed"
     ? `<div class="answer">${diff(i.original, i.fix)}</div><p class="why">${esc(i.explanation)}</p>
        <div class="actions"><button class="go" data-n="${n}" data-a="accept">Apply fix${k("⌃⌥↩", on)}</button><button class="quiet" data-n="${n}" data-a="report" title="This suggestion is wrong: drop it, and help InMargin get better">Wrong?</button><button class="quiet" data-n="${n}" data-a="dismiss"${tip("⌃⌥⌫", on)}>Ignore</button></div>`
@@ -97,7 +104,7 @@
       card.className = `card ${group(i.category, i.severity)}`;
       const [at, of] = v.position;
       const nav = of > 1 ? `<span class="nav"><button id="prev" aria-label="Previous (${keys("⌃⌥←")})">‹</button>${at} of ${of}<button id="next" aria-label="Next (${keys("⌃⌥→")})">›</button></span>` : "";
-      card.innerHTML = `<div class="top"><span class="kind">${kind(i)}</span>${nav}</div><p class="note">${esc(i.hint)}</p>${body(n, i, true)}`;
+      card.innerHTML = `<div class="top"><span class="kind">${kind(i)}</span>${nav}</div><p class="note">${esc(i.hint)}</p>${body(n, i, true)}${dict(n, v.terms[n])}`;
       if (of > 1) {
         press(document.getElementById("prev"), () => invoke("card_nav", { dir: -1 }));
         press(document.getElementById("next"), () => invoke("card_nav", { dir: 1 }));
@@ -113,7 +120,7 @@
         ${count ? `<div class="groups">${Object.entries(groups).map(([g, n]) => `<span class="${g}"><i></i>${n} ${GROUP_NAME[g]}</span>`).join("")}</div>
           <div class="actions all"><button class="go" id="all">Fix all ${count}</button></div>` : ""}
         ${status ? `<p class="status">${status}</p>` : ""}
-        ${count ? `<div class="list">${v.issues.map(([n, i]) => `<div class="item ${group(i.category, i.severity)}"><span class="kind">${kind(i)}</span><p class="note">${esc(i.hint)}</p>${body(n, i, false)}</div>`).join("")}</div>` : ""}
+        ${count ? `<div class="list">${v.issues.map(([n, i]) => `<div class="item ${group(i.category, i.severity)}"><span class="kind">${kind(i)}</span><p class="note">${esc(i.hint)}</p>${body(n, i, false)}${dict(n, v.terms[n])}</div>`).join("")}</div>` : ""}
         ${v.status === "checked" ? `<div class="rewrite"><span class="kind">Versions</span>
           <div class="tabs" role="tablist">${TONES.map(([t, label]) => `<button role="tab" data-tone="${t}" class="${t === tone ? "on" : ""}">${label}</button>`).join("")}</div>
           <p class="version" id="version"></p><div class="actions"><button class="go" id="rw">Use this version</button></div></div>` : ""}
@@ -126,16 +133,17 @@
       if (document.getElementById("version")) {
         card.querySelectorAll("[data-tone]").forEach((b) => press(b, () => { tone = b.dataset.tone; render(view); }));
         showVersion(v);
-        press(document.getElementById("rw"), () => { const t = versions.get(tone); if (t) invoke("use_version", { text: t, target: v.target }).catch((e) => console.warn(e)); });
+        press(document.getElementById("rw"), () => { const t = versionOf(v, tone); if (t) invoke("use_version", { text: t, target: v.target }).catch((e) => console.warn(e)); });
       }
     }
-    card.querySelectorAll("button[data-a]").forEach((b) => press(b, () => act(Number(b.dataset.n), b.dataset.a)));
+    card.querySelectorAll("button[data-a]").forEach((b) => press(b, () => (b.dataset.a === "dictionary" ? addTerm(b) : act(Number(b.dataset.n), b.dataset.a))));
     requestAnimationFrame(() => invoke("card_height", { h: Math.ceil(card.getBoundingClientRect().height) }));
   }
   // Versions of the whole text: the fixes alone (here), the natural one (came with the check), and tones (asked for).
   const TONES = [["fixes", "Fixed"], ["natural", "Natural"], ["formal", "Formal"], ["concise", "Shorter"], ["casual", "Casual"]];
-  // Versions are for one sign-in, field and text (`target`): another one empties them, and an answer for an earlier
-  // one is dropped (the Rust side refuses to write it anyway).
+  // The first two follow the issues as they are now (one ignored isn't fixed); the tones are kept once written.
+  // They are for one sign-in, field, text and dictionary (`target`): another one empties them, and an answer for an
+  // earlier one is dropped (the Rust side refuses to write it anyway).
   let tone = "fixes", view = null, versionsOf = "";
   const versions = new Map();
   function justFixes(v) {
@@ -146,12 +154,11 @@
     }
     return t;
   }
+  const versionOf = (v, tone) => (tone === "fixes" ? justFixes(v) : tone === "natural" ? v.rewrite ?? justFixes(v) : versions.get(tone));
   function showVersion(v) {
     if (versionsOf !== v.target) { versions.clear(); versionsOf = v.target; }
-    if (!versions.has("fixes")) versions.set("fixes", justFixes(v));
-    if (!versions.has("natural")) versions.set("natural", v.rewrite ?? versions.get("fixes"));
     const el = document.getElementById("version"), use = document.getElementById("rw");
-    const t = versions.get(tone);
+    const t = versionOf(v, tone);
     if (t !== undefined) { el.className = "version"; el.textContent = t; use.disabled = false; return; }
     el.className = "version loading"; el.textContent = "Writing it…"; use.disabled = true;
     const asked = tone;

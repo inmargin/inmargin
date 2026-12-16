@@ -12,6 +12,9 @@ Writing coach + language memory. See README.md.
   carry `language`, and every memory route filters by it. Hints come in the text's language when it is the writer's own.
 - **Own IdP from day one** (`apps/auth`), and the api only verifies tokens. Every row has a `workspace_id`.
 - **The LLM is the main checker** (any OpenAI-compatible API; default a fast cheap model, reasoning off). LanguageTool as an instant typo pass is an idea, not built. Hints come before answers and never contain the fix.
+- **The dictionary** (names and terms never marked) is held in code, on what the checker answers: the model is told only of
+  the terms in the text at hand (`packages/checker/src/dictionary.ts`). `apps/desktop/core/src/dictionary.rs` has the same
+  rules for the system's spell checker, from a copy synced every minute: change both.
 - **Store everything sent, plus explicit issues and user actions.** Never read `AXSecureTextField`, and honor the
   app exclusion list and pause.
 - **Offsets are UTF-16 code units** everywhere (the Accessibility API's and JavaScript's). Match quotes ignoring

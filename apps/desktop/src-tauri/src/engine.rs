@@ -2,7 +2,7 @@
 // field's issues on their words (inmargin_core::Field), asks the server for a check after a pause in typing, finds
 // where each issue is on screen, and tells the windows what to draw. A field that empties after holding text was
 // sent: it goes to the memory.
-use crate::{api, config};
+use crate::{api, config, dictionary};
 use inmargin_ax::{self as ax, Element, Focus, Rect};
 use inmargin_core::{Field, Issue, Status};
 use serde::Serialize;
@@ -154,6 +154,10 @@ pub struct State {
     pub idle_reason: String,
     /// The sign-in everything held here belongs to (the field, the card, the checks seen).
     pub origin: Option<config::Origin>,
+    /// The writer's dictionary (this sign-in's), and how many times it changed: a check asked under another one is
+    /// dropped.
+    dictionary: Vec<dictionary::Term>,
+    dictionary_version: u64,
     /// What was last painted, to emit only changes.
     painted: String,
     carded: String,
@@ -190,6 +194,8 @@ pub struct CardView {
     /// Which of the open issues it is, 1-based, and how many there are.
     pub position: (usize, usize),
     pub issues: Vec<(usize, Issue)>,
+    /// What "Add to dictionary" adds, for the issues that can be a name or a term.
+    pub terms: std::collections::BTreeMap<usize, String>,
     pub rewrite: Option<String>,
     pub status: Status,
     pub app: String,
@@ -197,16 +203,16 @@ pub struct CardView {
     pub pinned: bool,
     /// The field's text (the panel builds versions of it).
     pub text: String,
-    /// What a version is for: this sign-in, this field, this text (`target`). A version asked for another is dropped.
+    /// What a version is for: this sign-in, this field, this text, this dictionary (`target`). A version asked for another is dropped.
     pub target: String,
 }
 
-/// The sign-in, the field and its text, as one key: a version of the text (asked of the server, which takes a while) is
+/// The sign-in, the field, its text and the dictionary it was read with, as one key: a version of the text (asked of the server, which takes a while) is
 /// offered and written only while it is still this.
 pub fn target(c: &Current) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    c.field.text().hash(&mut h);
+    (c.field.text(), c.field.dictionary_changes).hash(&mut h);
     format!("{}:{:x}:{:x}", c.origin.session, c.focus.id, h.finish())
 }
 
@@ -488,6 +494,8 @@ impl State {
             self.recent.clear();
             self.last_check = None;
             self.last_error = None;
+            self.dictionary = now.map(dictionary::load).unwrap_or_default();
+            self.dictionary_version += 1;
         }
         self.origin = now.cloned();
         !same
@@ -498,16 +506,55 @@ impl State {
         self.origin.as_ref().is_some_and(|o| o.same_sign_in(origin))
     }
 
-    /// A check's answer: kept (cache, the field's issues) only if it belongs to the current sign-in and field.
-    fn checked(&mut self, id: u64, origin: &config::Origin, t: &str, r: Result<api::CheckResult, String>, typos: Vec<Issue>) -> bool {
+    pub fn dictionary(&self) -> &[dictionary::Term] {
+        &self.dictionary
+    }
+
+    pub fn dictionary_version(&self) -> u64 {
+        self.dictionary_version
+    }
+
+    fn terms(&self) -> Vec<String> {
+        self.dictionary.iter().map(|t| t.term.clone()).collect()
+    }
+
+    /// The dictionary of `origin` is now this one: what was found under the old one goes, and the field is checked
+    /// again. False when another sign-in is current. The same terms change nothing.
+    pub fn set_dictionary(&mut self, origin: &config::Origin, terms: Vec<dictionary::Term>) -> bool {
         if !self.takes(origin) {
+            return false;
+        }
+        let same = terms.len() == self.dictionary.len() && terms.iter().all(|t| self.dictionary.contains(t));
+        if !same {
+            self.dictionary = terms;
+            self.dictionary_version += 1;
+            self.cache.clear();
+            let terms = self.terms();
+            if let Some(c) = self.current.as_mut() {
+                c.field.dictionary(&terms);
+                c.rects.clear();
+            }
+            // Its issue's place in the list may be another's now.
+            if self.card.as_ref().is_some_and(|k| k.mode == CardMode::Issue) {
+                self.card = None;
+            }
+        }
+        true
+    }
+
+    /// A check's answer: kept (cache, the field's issues) only if it belongs to the current sign-in, field and
+    /// dictionary (`version`: the one it was asked under).
+    fn checked(&mut self, id: u64, origin: &config::Origin, version: u64, t: &str, r: Result<api::CheckResult, String>, typos: Vec<Issue>) -> bool {
+        if !self.takes(origin) || version != self.dictionary_version {
             return false;
         }
         match r {
             Ok(mut r) => {
                 self.last_check = Some((r.model.clone(), r.took_ms));
                 self.last_error = None;
-                for typo in typos {
+                // The server held the model to the dictionary; the system's spell checker knows nothing of it.
+                let terms = self.terms();
+                for typo in typos.into_iter().filter(|i| !inmargin_core::dictionary::alters(t, i, &terms)) {
                     if !r.issues.iter().any(|i| typo.start < i.end && typo.end > i.start) {
                         r.issues.push(typo);
                     }
@@ -580,6 +627,7 @@ impl State {
 fn follow(app: AppHandle, state: Shared) {
     let own = std::process::id() as i32;
     let mut last_flush = Instant::now() - Duration::from_secs(60);
+    let mut last_sync: Option<Instant> = None;
     let mut shown_paused: Option<bool> = None;
     // The last text read and its language: the language is detected again only when the text changes.
     let mut seen: (u64, String, Option<String>) = (0, String::new(), None);
@@ -603,7 +651,9 @@ fn follow(app: AppHandle, state: Shared) {
         let applying = {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (s.trusted, s.signed_in, s.paused) = (trusted, signed_in, cfg.paused);
-            s.switch(origin.as_ref());
+            if s.switch(origin.as_ref()) {
+                last_sync = None;
+            }
             s.applying
         };
         if !why.is_empty() {
@@ -632,6 +682,10 @@ fn follow(app: AppHandle, state: Shared) {
         };
         let Some(origin) = origin else { continue };
         let now = Instant::now();
+        if last_sync.map_or(true, |at| at.elapsed() > dictionary::SYNC_EVERY) {
+            last_sync = Some(now);
+            tauri::async_runtime::spawn(dictionary::sync(state.clone(), origin.clone()));
+        }
         let text = f.text.clone().unwrap_or_default();
         if seen.0 != f.id || seen.1 != text {
             seen = (f.id, text.clone(), language_of(&text));
@@ -653,13 +707,14 @@ fn follow(app: AppHandle, state: Shared) {
             let due = c.field.due(now);
             // Already checked lately (the same words, here or in another field): the answer again, no call.
             let cached = due.as_ref().and_then(|t| s.cache.get(t).filter(|(at, _, _)| at.elapsed() < CACHE_FOR).map(|(_, i, r)| (i.clone(), r.clone())));
+            let version = s.dictionary_version;
             let c = s.current.as_mut().unwrap();
             let due = match (due, cached) {
                 (Some(t), Some((issues, rewrite))) => {
                     c.field.checked(&t, issues, rewrite);
                     None
                 }
-                (due, _) => due.map(|t| (t, c.language.clone(), c.focus.bundle.clone(), c.origin.clone())),
+                (due, _) => due.map(|t| (t, c.language.clone(), c.focus.bundle.clone(), c.origin.clone(), version)),
             };
             (sent, due)
         };
@@ -675,8 +730,8 @@ fn follow(app: AppHandle, state: Shared) {
             last_flush = Instant::now();
             tauri::async_runtime::spawn(async { api::flush().await; });
         }
-        if let Some((t, detected, bundle, from)) = due {
-            check(&app, &state, id, from, t, detected, bundle);
+        if let Some((t, detected, bundle, from, version)) = due {
+            check(&app, &state, id, from, version, t, detected, bundle);
         }
         // Where the open issues are now (the text may have scrolled).
         locate_issues(&state, id);
@@ -687,14 +742,14 @@ fn follow(app: AppHandle, state: Shared) {
 
 /// Asks the server to check field `id`'s text `t`, in the background, as the sign-in the field was read under (never
 /// another: then it isn't asked). The answer is kept only for that field under that sign-in.
-fn check(app: &AppHandle, state: &Shared, id: u64, origin: config::Origin, t: String, detected: Option<String>, bundle: String) {
+fn check(app: &AppHandle, state: &Shared, id: u64, origin: config::Origin, version: u64, t: String, detected: Option<String>, bundle: String) {
     let (st, app2) = (state.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
         let r = api::check(&origin, &t, &bundle, detected.as_deref()).await;
         // The spell checker's typos the model didn't already cover, in the text's language.
         let lang = r.as_ref().map(|r| r.language.clone()).unwrap_or_default();
         let typos = if r.is_ok() && lang.len() == 2 { spelling(&app2, &t, &lang) } else { Vec::new() };
-        let kept = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).checked(id, &origin, &t, r.map_err(|e| e.to_string()), typos);
+        let kept = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).checked(id, &origin, version, &t, r.map_err(|e| e.to_string()), typos);
         if kept {
             // Placed now, so the underlines and the badge's count appear together.
             locate_issues(&st, id);
@@ -763,8 +818,9 @@ pub fn card_view(s: &State) -> Option<CardView> {
         return None;
     }
     let position = (card.issue.and_then(|n| issues.iter().position(|(k, _)| *k == n)).map_or(0, |p| p + 1), issues.len());
+    let terms = issues.iter().filter_map(|(n, i)| Some((*n, inmargin_core::dictionary::term_of(i)?))).collect();
     Some(CardView {
-        mode: card.mode, issue, position, issues, rewrite: c.field.rewrite.clone(), status: c.field.status(), app: c.focus.bundle.clone(),
+        mode: card.mode, issue, position, issues, terms, rewrite: c.field.rewrite.clone(), status: c.field.status(), app: c.focus.bundle.clone(),
         app_name: ax::name_of(c.focus.pid), pinned: card.pinned, text: c.field.text().to_string(), target: target(c),
     })
 }
@@ -1105,7 +1161,7 @@ mod tests {
         let (ana, bia) = (origin("s1", "ana"), origin("s2", "bia"));
         let mut s = State::default();
         assert!(s.switch(Some(&ana)));
-        assert!(s.checked(7, &ana, "hello there", answer(), Vec::new()));
+        assert!(s.checked(7, &ana, s.dictionary_version, "hello there", answer(), Vec::new()));
         s.recent.push((1, Instant::now()));
         assert!(!s.switch(Some(&ana)), "the same sign-in, nothing changes");
         assert_eq!(s.cache.len(), 1);
@@ -1118,12 +1174,42 @@ mod tests {
         let (ana, bia) = (origin("s1", "ana"), origin("s2", "bia"));
         let mut s = State::default();
         s.switch(Some(&bia));
-        assert!(!s.checked(7, &ana, "hello there", answer(), Vec::new()));
-        assert!(!s.checked(7, &ana, "hello there", Err("x".into()), Vec::new()));
+        assert!(!s.checked(7, &ana, s.dictionary_version, "hello there", answer(), Vec::new()));
+        assert!(!s.checked(7, &ana, s.dictionary_version, "hello there", Err("x".into()), Vec::new()));
         assert!(s.cache.is_empty() && s.last_check.is_none() && s.last_error.is_none());
         // Ana signed in again is another sign-in too: her old session's answer stays out.
         s.switch(Some(&origin("s3", "ana")));
-        assert!(!s.checked(7, &ana, "hello there", answer(), Vec::new()));
+        assert!(!s.checked(7, &ana, s.dictionary_version, "hello there", answer(), Vec::new()));
+    }
+
+    #[test]
+    fn the_spell_checker_respects_the_dictionary() {
+        let ana = origin("s1", "ana");
+        let mut s = State::default();
+        s.switch(Some(&ana));
+        let text = "the fechoo is redy";
+        let typo = |word: &str, fix: &str| {
+            let start = text.find(word).unwrap();
+            Issue { start, end: start + word.len(), original: word.into(), fix: fix.into(), category: "spelling".into(), severity: "error".into(),
+                hint: "h".into(), explanation: "e".into(), action: inmargin_core::Action::None }
+        };
+        let typos = || vec![typo("fechoo", "echo"), typo("redy", "ready")];
+        let found = |s: &State| s.cache[text].1.iter().map(|i| i.original.clone()).collect::<Vec<_>>();
+        let before = s.dictionary_version;
+        assert!(s.checked(7, &ana, before, text, answer(), typos()));
+        assert_eq!(found(&s), ["fechoo", "redy"]);
+        let term = dictionary::Term { id: "1".into(), term: "Fechoo".into() };
+        assert!(s.set_dictionary(&ana, vec![term.clone()]));
+        assert!(s.cache.is_empty(), "what was found under the old one");
+        assert!(!s.checked(7, &ana, before, text, answer(), typos()), "asked under the old one");
+        let now = s.dictionary_version;
+        assert!(s.checked(7, &ana, now, text, answer(), typos()));
+        assert_eq!(found(&s), ["redy"]);
+        assert!(s.set_dictionary(&ana, vec![term]) && s.dictionary_version == now, "the same terms change nothing");
+        assert!(!s.set_dictionary(&origin("s2", "bia"), Vec::new()), "another sign-in's");
+        s.set_dictionary(&ana, Vec::new());
+        assert!(s.checked(7, &ana, s.dictionary_version, text, answer(), typos()));
+        assert_eq!(found(&s), ["fechoo", "redy"], "removed, marked again");
     }
 
     fn sent(text: &str) -> inmargin_core::Sent {

@@ -39,8 +39,8 @@ const LABELS = new Set(["error", "suggestion", "grammar", "preposition", "articl
 const WIDE = new Set(["tone", "clarity"]);
 
 /** Places each issue in the text; drops those whose quote isn't there, that change nothing, that are too wide for
- * their kind, or that overlap one before. */
-export function locate(text: string, found: Found[]): IssueT[] {
+ * their kind, that `keep` refuses (it may change the fix), or that overlap one before. */
+export function locate(text: string, found: Found[], keep: (i: IssueT) => IssueT | null = (i) => i): IssueT[] {
   const out: IssueT[] = [];
   for (const f of found) {
     const original = f.original.trim();
@@ -51,9 +51,10 @@ export function locate(text: string, found: Found[]): IssueT[] {
     const start = nth(text, original, f.occurrence ?? 1);
     if (start < 0) continue;
     const end = start + original.length;
-    if (out.some((o) => start < o.end && end > o.start)) continue;
     const { occurrence: _, ...rest } = f;
-    out.push({ ...rest, original: text.slice(start, end), start, end });
+    const kept = keep({ ...rest, original: text.slice(start, end), start, end });
+    if (!kept || out.some((o) => start < o.end && end > o.start)) continue;
+    out.push(kept);
   }
   return out.sort((a, b) => a.start - b.start);
 }
