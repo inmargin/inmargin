@@ -1,0 +1,33 @@
+{
+  "name": "inmargin-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "InMargin from the terminal: check and rewrite a text, and see how you write",
+  "bin": {
+    "inmargin": "dist/inmargin.js"
+  },
+  "scripts": {
+    "build": "bun build src/main.ts --target node --outfile dist/inmargin.js",
+    "dev": "bun src/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inmargin/inmargin.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://inmargin.dev",
+  "devDependencies": {
+    "@inmargin/sdk": "workspace:*"
+  }
+}

@@ -632,6 +632,50 @@ fn floating(app: &AppHandle, label: &str, page: &str, w: f64, h: f64) -> tauri::
         .build()
 }
 
+/// The card that offers a newer version, at the corner where the system shows its notifications (top right on a Mac,
+/// bottom right on Windows). Like the hint card, it never takes the keyboard.
+pub fn show_update_card(app: &AppHandle) {
+    const W: f64 = 340.0;
+    const H: f64 = 66.0;
+    const GAP: f64 = 12.0;
+    if app.get_webview_window("update").is_some() {
+        return;
+    }
+    let Ok(w) = floating(app, "update", "update.html", W, H) else { return };
+    #[cfg(target_os = "macos")]
+    popover(&w);
+    engine::non_activating(&w);
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let (sf, area) = (m.scale_factor(), m.work_area());
+        let (pos, size) = (area.position.to_logical::<f64>(sf), area.size.to_logical::<f64>(sf));
+        let y = if cfg!(windows) { pos.y + size.height - H - GAP } else { pos.y + GAP };
+        engine::place(&w, ax::Rect { x: pos.x + size.width - W - GAP, y, w: W, h: H });
+    }
+    engine::reveal(&w);
+}
+
+/// "Not now": the card asks again tomorrow; the menu and Settings still have it.
+#[tauri::command]
+fn later_update(app: AppHandle) {
+    update::later();
+    if let Some(w) = app.get_webview_window("update") {
+        let _ = w.close();
+    }
+}
+
+/// The system's popover material, corners and shadow.
+#[cfg(target_os = "macos")]
+fn popover(w: &tauri::WebviewWindow) {
+    let _ = w.set_effects(tauri::utils::config::WindowEffectsConfig {
+        effects: vec![tauri::window::Effect::Popover],
+        state: Some(tauri::window::EffectState::Active),
+        radius: Some(12.0),
+        color: None,
+        ..Default::default()
+    });
+    let _ = w.set_shadow(true);
+}
+
 /// The first run's welcome: what InMargin does, sign in, Accessibility, languages, the web app.
 pub fn show_welcome(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("welcome") {
@@ -721,26 +765,16 @@ pub fn run() {
             let h = app.handle().clone();
             let overlay = floating(&h, "overlay", "overlay.html", 400.0, 100.0)?;
             overlay.set_ignore_cursor_events(true)?;
-            // The hint card: the system's popover material, corners and shadow.
             let card = floating(&h, "card", "card.html", 340.0, 160.0)?;
             #[cfg(target_os = "macos")]
-            {
-                let _ = card.set_effects(tauri::utils::config::WindowEffectsConfig {
-                    effects: vec![tauri::window::Effect::Popover],
-                    state: Some(tauri::window::EffectState::Active),
-                    radius: Some(12.0),
-                    color: None,
-                    ..Default::default()
-                });
-                let _ = card.set_shadow(true);
-            }
+            popover(&card);
             let badge = floating(&h, "badge", "badge.html", 34.0, 22.0)?;
             engine::non_activating(&badge);
             engine::non_activating(&card);
 
             let account = MenuItem::with_id(app, "account", "Not signed in", false, None::<&str>)?;
             let _ = ACCOUNT_ITEM.set(account.clone());
-            let web = MenuItem::with_id(app, "web", "Open the web app", true, None::<&str>)?;
+            let web = MenuItem::with_id(app, "web", "Open in browser", true, None::<&str>)?;
             let open = MenuItem::with_id(app, "open", "Settings…", true, None::<&str>)?;
             let welcome = MenuItem::with_id(app, "welcome", "Welcome tour", true, None::<&str>)?;
             let upd = MenuItem::with_id(app, "update", "Check for updates", !config::DEV, None::<&str>)?;
@@ -815,7 +849,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, sign_in, sign_out, request_permission, card_action, apply_rewrite, badge_click, close_card,
-            card_height, open_portal, card_nav, exclude_app, include_app, exclude_site, include_site, excluded_apps, other_apps, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update
+            card_height, open_portal, card_nav, exclude_app, include_app, exclude_site, include_site, excluded_apps, other_apps, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update, later_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running InMargin");

@@ -102,6 +102,16 @@
         "@inmargin/contract": "workspace:*",
       },
     },
+    "packages/cli": {
+      "name": "inmargin-cli",
+      "version": "0.1.0",
+      "bin": {
+        "inmargin": "dist/inmargin.js",
+      },
+      "devDependencies": {
+        "@inmargin/sdk": "workspace:*",
+      },
+    },
     "packages/contract": {
       "name": "@inmargin/contract",
       "version": "0.0.0",
@@ -604,6 +614,8 @@
     "index-to-position": ["index-to-position@1.2.0", "", {}, "sha512-Yg7+ztRkqslMAS2iFaU+Oa4KTSidr63OsFGlOrJoW981kIYO3CGCS3wA95P1mUi/IVSJkn0D479KTJpVpvFNuw=="],
 
     "inherits": ["inherits@2.0.4", "", {}, "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ=="],
+
+    "inmargin-cli": ["inmargin-cli@workspace:packages/cli"],
 
     "ioredis": ["ioredis@6.0.0", "", { "dependencies": { "@ioredis/commands": "2.0.0", "cluster-key-slot": "1.1.1", "debug": "4.4.3", "denque": "2.1.0", "redis-errors": "1.2.0", "standard-as-callback": "2.1.0" } }, "sha512-f+Dtubxfpf6KYFq7WVXJoOLn0bk4TJrMrN9SzeE+jrWrCWj7XX3fA6vkryafhADX+GMymRxgDJDOI33COkJc0w=="],
 

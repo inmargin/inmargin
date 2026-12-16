@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; --ink: #1f2a44; --muted: #6b7385; --line: rgba(31,42,68,.12); --blue: #3b6fe0; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #eef0f5; --muted: #b7bdc9; --line: rgba(255,255,255,.14); --blue: #6f95ff; } }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font: 13px/1.35 -apple-system, system-ui, sans-serif; color: var(--ink);
+    -webkit-user-select: none; cursor: default; }
+  body { display: flex; align-items: center; gap: 10px; padding: 0 8px 0 17px; box-sizing: border-box; position: relative; }
+  /* Windows: an opaque card of its own, as the hint card's. */
+  html.win { --surface: #fbfbfc; }
+  @media (prefers-color-scheme: dark) { html.win { --surface: #26282e; } }
+  html.win body { background: var(--surface); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); }
+  html.win body, html.win button { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  /* The margin rule, as on the hint card. */
+  body::before { content: ""; position: absolute; left: 7px; top: 12px; bottom: 12px; width: 3px; border-radius: 2px; background: var(--blue); }
+  div { flex: 1; min-width: 0; }
+  b { display: block; font-weight: 600; }
+  span { display: block; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { font: 500 12.5px/1 -apple-system, system-ui, sans-serif; border: 0; border-radius: 6px; padding: 7px 12px; background: var(--blue); color: #fff; }
+  button:hover { filter: brightness(1.06); } button:active { filter: brightness(.92); } button:disabled { opacity: .6; }
+  button.x { background: none; color: var(--muted); font-size: 16px; padding: 4px 6px; margin-left: -4px; }
+</style></head>
+<body>
+<div><b id="title">A new version is ready</b><span id="note">InMargin restarts by itself</span></div>
+<button id="go">Update</button><button class="x" id="x" title="Not now" aria-label="Not now">×</button>
+<script src="common.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  invoke("get_state").then((s) => { if (s.update) $("title").textContent = `InMargin ${s.update} is ready`; });
+  press($("x"), () => invoke("later_update"));
+  press($("go"), async () => {
+    if ($("go").disabled) return;
+    $("go").disabled = true; $("go").textContent = "Updating…";
+    try { await invoke("install_update"); } catch (e) {
+      $("note").textContent = $("note").title = String(e);
+      $("go").disabled = false; $("go").textContent = "Try again";
+    }
+  });
+</script></body></html>

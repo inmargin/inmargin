@@ -1,0 +1,47 @@
+name: CLI release
+# The CLI (packages/cli), as a package npm installs from its address, with no npm account involved:
+#   npm i -g https://github.com/inmargin/inmargin/releases/download/cli/inmargin-cli.tgz
+# A push to main that changes its package.json (a new version) builds it and replaces the file of the release "cli",
+# which is never marked latest: releases/latest is the desktop app's, and installed apps read it to update.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['packages/cli/package.json']
+
+concurrency:
+  group: cli-release
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.11
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - name: Build and try it
+        working-directory: packages/cli
+        run: |
+          set -euo pipefail
+          bun run build
+          mv "$(npm pack --silent)" "$RUNNER_TEMP/inmargin-cli.tgz"
+          npm i -g "$RUNNER_TEMP/inmargin-cli.tgz"
+          inmargin --help | head -1
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version packages/cli/package.json)
+          notes="inmargin-cli $version ($GITHUB_SHA). Install or update: npm i -g https://github.com/$GITHUB_REPOSITORY/releases/download/cli/inmargin-cli.tgz"
+          gh release view cli >/dev/null 2>&1 || gh release create cli --title "InMargin CLI" --notes "$notes" --latest=false --target "$GITHUB_SHA"
+          gh release upload cli "$RUNNER_TEMP/inmargin-cli.tgz" --clobber
+          gh release edit cli --title "InMargin CLI $version" --notes "$notes" --latest=false

@@ -2,7 +2,7 @@
 // id a next call needs printed next to what it names. A tool is offered only when the token has its scope.
 import { CATEGORIES, TONES } from "@inmargin/contract";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { InmarginError, type Client, type Issue, type Pattern, type Sample } from "@inmargin/sdk";
+import { InmarginError, issueText, marked, type Client, type Pattern, type Sample } from "@inmargin/sdk";
 import { z } from "zod";
 
 const INSTRUCTIONS = `InMargin is the user's writing assistant. It checks text as a fluent writer of its language would (grammar, word choice, prepositions, tone, clarity, and the mistakes of someone writing in a language other than their own), and it remembers what the user wrote and sent from their Mac: every sample with the issues found in it and what they did with each (revealed the answer, applied the fix, ignored it). The same mistake across samples is a pattern, e.g. "depend of → depend on, 7 times".
@@ -35,22 +35,10 @@ const answer = async (f: () => Promise<string>) => {
   }
 };
 
-const ACTION: Record<string, string> = { none: "", revealed: ", answer shown", accepted: ", fix applied", dismissed: ", ignored" };
-const issueLine = (i: Issue & { action?: string }) =>
-  `"${i.original}" → "${i.fix}" (${i.category.replace("_", " ")}, ${i.severity}${ACTION[i.action ?? "none"] ?? ""}): ${i.explanation || i.hint}`;
-/** The text with each issue marked in place: "It will [depend of → depend on] the review." */
-export const marked = (s: string, issues: { start: number; end: number; original: string; fix: string }[]) => {
-  let out = s;
-  for (const i of [...issues].sort((a, b) => b.start - a.start)) {
-    if (i.start < 0 || i.end > out.length || i.start > i.end) continue;
-    out = `${out.slice(0, i.start)}[${out.slice(i.start, i.end)} → ${i.fix}]${out.slice(i.end)}`;
-  }
-  return out;
-};
 const sampleText = (s: Sample) => [
   `sample_id=${s.id}  ${s.captured_at}  ${s.language ?? "?"}${s.app ? `  in ${s.app}` : ""}${s.source === "typing" ? "" : `  (${s.source})`}`,
   `  ${marked(s.text, s.issues)}`,
-  ...(s.checked ? s.issues.map((i) => `  - ${issueLine(i)}`) : ["  (not checked yet)"]),
+  ...(s.checked ? s.issues.map((i) => `  - ${issueText(i)}`) : ["  (not checked yet)"]),
 ].join("\n");
 const patternLine = (p: Pattern) =>
   `- ${p.count}× "${p.original}" → "${p.fix}" (${p.category.replace("_", " ")}, ${p.language ?? "?"}; answer asked ${p.revealed}×; last ${p.last_seen})  key=${p.key}${p.examples[0] ? `\n  e.g. ${p.examples[0]}` : ""}`;
@@ -73,7 +61,7 @@ export function tools(api: Client, scopes: Set<string>) {
       const r = await api.check({ text: t, language: l, native_language });
       return [
         `language: ${r.language}; ${r.issues.length ? `${r.issues.length} issue${r.issues.length > 1 ? "s" : ""}` : "no issues"}`,
-        ...(r.issues.length ? [`marked: ${marked(t, r.issues)}`, ...r.issues.map((i) => `- ${issueLine(i)}`)] : []),
+        ...(r.issues.length ? [`marked: ${marked(t, r.issues)}`, ...r.issues.map((i) => `- ${issueText(i)}`)] : []),
         r.rewrite && r.rewrite !== t ? `smoother: ${r.rewrite}` : "",
       ].filter(Boolean).join("\n");
     }));
@@ -136,7 +124,7 @@ export function tools(api: Client, scopes: Set<string>) {
       annotations: read,
     }, (q) => answer(async () => {
       const r = await api.issues.list(q);
-      const lines = r.items.map((i) => `- ${i.captured_at} ${issueLine(i)}\n  in: ${i.sentence}  sample_id=${i.sample_id}`);
+      const lines = r.items.map((i) => `- ${i.captured_at} ${issueText(i)}\n  in: ${i.sentence}  sample_id=${i.sample_id}`);
       return [lines.length ? lines.join("\n") : "No mistakes found.", more(r.next)].filter(Boolean).join("\n");
     }));
 
