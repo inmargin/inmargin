@@ -1,4 +1,5 @@
-import { expect, test } from "../fixtures";
+import { randomUUID } from "node:crypto";
+import { expect, PASSWORD, signUp, test } from "../fixtures";
 
 test("a term in the dictionary isn't marked, until it is removed", async ({ page, user }) => {
   const notes = page.locator(".entry").first().locator(".note");
@@ -30,4 +31,39 @@ test("the dictionary keeps a term once, and after a reload", async ({ page, user
   }
   await page.reload();
   await expect(page.locator(".dictionary li span")).toHaveText(["Ana", "Credit Desk"]);
+});
+
+test("a double click on Remove removes the term, with no error", async ({ page, user }) => {
+  await page.getByRole("link", { name: "Dictionary" }).click();
+  await page.getByLabel("A name or a term").fill("Hompp");
+  await page.getByRole("button", { name: "Add" }).click();
+  const deletes: number[] = [];
+  page.on("response", (r) => { if (r.request().method() === "DELETE") deletes.push(r.status()); });
+  await page.getByRole("button", { name: "Remove Hompp" }).dblclick();
+  await expect(page.getByText("Nothing here yet")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(deletes.length).toBeGreaterThan(0);
+  await expect(page.locator(".error")).toHaveCount(0);
+});
+
+test("a person's dictionary isn't another's, and is there after signing in again", async ({ page, user }) => {
+  const add = async (term: string) => {
+    await page.getByRole("link", { name: "Dictionary" }).click();
+    await page.getByLabel("A name or a term").fill(term);
+    await page.getByRole("button", { name: "Add" }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: term })).toBeVisible();
+  };
+  await add("Hompp");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await signUp(page, `e2e+${randomUUID()}@inmargin.dev`);
+  await page.getByRole("link", { name: "Dictionary" }).click();
+  await expect(page.getByText("Nothing here yet")).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel("Email").fill(user.email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("link", { name: "Dictionary" }).click();
+  await expect(page.locator(".dictionary li span")).toHaveText(["Hompp"]);
 });

@@ -10,7 +10,7 @@ export type User = {
   sent: (text: string, more?: Record<string, unknown>) => Promise<void>;
 };
 
-async function signUp(page: Page, email: string) {
+export async function signUp(page: Page, email: string) {
   await page.goto("/");
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("link", { name: /create|sign up/i }).click();

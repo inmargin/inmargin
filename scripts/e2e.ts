@@ -443,6 +443,27 @@ if (FIELDS.includes("native")) {
   for (const t of (await im.dictionary.list()).items) await im.dictionary.delete(t.id);
   s = await until(() => door("/state"), (s) => ["hompp", "fechoo"].every((w) => open(s).includes(w)), 75000);
   step("removed, they are marked again", ["hompp", "fechoo"].every((w) => open(s).includes(w)), open(s));
+  // Added from the open panel: the versions it already shows had the term changed, and "Use this version" writes them.
+  const press = (selector: string) => door("/eval", { label: "card", js: `document.querySelector('${selector}').dispatchEvent(new PointerEvent("pointerdown", { button: 0 }))` });
+  for (const tone of ["fixes", "natural", "formal"]) {
+    for (const t of (await im.dictionary.list()).items) await im.dictionary.delete(t.id);
+    await until(() => door("/state"), (s) => s.dictionary?.length === 0, 75000);
+    s = await write(`The hompp is teh best ${RUN} ${tone}`);
+    const n = s.current.issues.findIndex((i: any) => i.original === "hompp");
+    await door("/panel", {});
+    await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 4000);
+    await Bun.sleep(500);
+    await press(`[data-tone="${tone}"]`);
+    await Bun.sleep(1500);   // the version is written
+    await press(`[data-n="${n}"][data-a="dictionary"]`);
+    await until(() => door("/state"), (s) => s.current?.status === "checked" && !open(s).includes("hompp"), 20000);
+    await Bun.sleep(1500);
+    await shot(`version-${tone}`);
+    await press("#rw");
+    const now = await until(() => lab("/text?f=native"), (t: string) => !t.includes("teh"), 5000);
+    step(`added from the panel, the term stays in “${tone}”`, now.includes("The hompp is the best"), now);
+    if ((await door("/state")).windows.card) await door("/panel", {});
+  }
   await lab("/reset");
 }
 
