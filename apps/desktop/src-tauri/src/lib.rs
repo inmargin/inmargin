@@ -739,7 +739,7 @@ pub fn run() {
 
             let account = MenuItem::with_id(app, "account", "Not signed in", false, None::<&str>)?;
             let _ = ACCOUNT_ITEM.set(account.clone());
-            let web = MenuItem::with_id(app, "web", "Open the web app", true, None::<&str>)?;
+            let web = MenuItem::with_id(app, "web", "Open in browser", true, None::<&str>)?;
             let open = MenuItem::with_id(app, "open", "Settings…", true, None::<&str>)?;
             let welcome = MenuItem::with_id(app, "welcome", "Welcome tour", true, None::<&str>)?;
             let upd = MenuItem::with_id(app, "update", "Check for updates", !config::DEV, None::<&str>)?;
