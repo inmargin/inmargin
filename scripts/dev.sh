@@ -28,7 +28,7 @@ if [ "${INMARGIN_DEV_ENV:-}" != 1 ] && command -v direnv >/dev/null && [ -f "$RO
   INMARGIN_DEV_ENV=1 DIRENV_LOG_FORMAT= exec direnv exec "$ROOT" "$0" "$@"
 fi
 # A value from the env files, the last one that sets it.
-from_files() { cat "$ROOT/.env.development" "$ROOT/.env" "$ROOT/.env.local" 2>/dev/null | sed -n "s/^$1=//p" | tail -1; }
+from_files() { { cat "$ROOT/.env.development" "$ROOT/.env" "$ROOT/.env.local" 2>/dev/null || true; } | sed -n "s/^$1=//p" | tail -1; }
 HOST=${DEV_HOST:-$(from_files DEV_HOST)}
 HOST=${HOST:-localhost}
 
