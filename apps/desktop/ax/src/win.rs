@@ -1112,6 +1112,18 @@ impl Element {
         unsafe { a.CompareElements(&f, &self.el) }.is_ok_and(|b| b.as_bool()) && frontmost_pid() == Some(self.pid)
     }
 
+    fn selected_is(&self, original: &str) -> bool {
+        self.selected_text().is_some_and(|t| crate::loose(&t) == crate::loose(original))
+    }
+
+    /// Waits (briefly) for the app to show `original` selected; whoever writes still looks by itself.
+    fn wait_selected(&self, original: &str) {
+        let until = Instant::now() + Duration::from_millis(500);
+        while !self.selected_is(original) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
         let expected = splice(&before, start, end, with);
         let wait_for = |ms: u64| {
@@ -1130,10 +1142,12 @@ impl Element {
         });
         tried.push(format!("select:{selected}"));
         if selected {
+            // Chromium says yes to a selection and shows it a moment later (about 20 ms): until then it is the old one.
+            self.wait_selected(original);
             crate::write_delay();
             // The last look before writing: the same text, and the words still selected. Anything else (typed, moved
             // meanwhile) stops here, without trying another way.
-            if !self.text().is_some_and(|t| Self::same(&t, &before)) || !self.selected_text().is_some_and(|t| crate::loose(&t) == crate::loose(original)) {
+            if !self.text().is_some_and(|t| Self::same(&t, &before)) || !self.selected_is(original) {
                 return Err("the field changed before the fix was written".into());
             }
             if let Some(h) = self.native_edit() {
