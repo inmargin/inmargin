@@ -16,6 +16,7 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 
 // The Mac's menu bar takes a template (black, tinted by the system); Windows' tray shows the icon as it is.
@@ -106,6 +107,7 @@ pub struct View {
     signed_in: bool,
     email: Option<String>,
     paused: bool,
+    launch_at_login: bool,
     remember: bool,
     memory: String,
     api_url: String,
@@ -131,7 +133,7 @@ pub fn view(state: &Shared) -> View {
     View {
         version: env!("CARGO_PKG_VERSION").to_string(), update: update::available(),
         app: config::APP, name: config::NAME, dev: config::DEV, trusted: s.trusted, signed_in: c.refresh_token.is_some() || c.access_token.is_some(),
-        email: c.email, paused: c.paused, remember: c.remember, memory, api_url: c.api_url, auth_url: c.auth_url,
+        email: c.email, paused: c.paused, launch_at_login: c.launch_at_login, remember: c.remember, memory, api_url: c.api_url, auth_url: c.auth_url,
         native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded, excluded_site_names: c.excluded_sites.iter().map(|s| inmargin_core::site::shown(s)).collect(), excluded_sites: c.excluded_sites,
         idle_reason: s.idle_reason.clone(), last_error: s.last_error.clone(), last_check: s.last_check.clone(),
         focused: s.current.as_ref().map(|c| ax::name_of(c.focus.pid)), sent: s.sent, pending: api::pending(),
@@ -152,6 +154,7 @@ pub struct Settings {
     excluded: Option<Vec<String>>,
     excluded_sites: Option<Vec<String>>,
     paused: Option<bool>,
+    launch_at_login: Option<bool>,
     remember: Option<bool>,
     memory: Option<String>,
     target_language: Option<String>,
@@ -173,6 +176,7 @@ fn apply(c: &mut config::Config, s: Settings) {
         for site in v { c.exclude_site(&site); }
     }
     if let Some(v) = s.paused { c.paused = v; }
+    if let Some(v) = s.launch_at_login { c.launch_at_login = v; }
     if let Some(v) = s.remember { c.remember = v; }
     if let Some(v) = s.memory.filter(|m| ["all", "mistakes", "off"].contains(&m.as_str())) {
         c.remember = v != "off";
@@ -186,8 +190,19 @@ fn apply(c: &mut config::Config, s: Settings) {
 }
 
 #[tauri::command]
-fn save_settings(settings: Settings) -> Result<(), String> {
-    save(settings)
+fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
+    let login = settings.launch_at_login;
+    save(settings)?;
+    login.map_or(Ok(()), |on| open_at_login(&app, on))
+}
+
+/// The system's login item, as the setting says.
+fn open_at_login(app: &AppHandle, on: bool) -> Result<(), String> {
+    let a = app.autolaunch();
+    if a.is_enabled().unwrap_or(false) == on {
+        return Ok(());
+    }
+    if on { a.enable() } else { a.disable() }.map_err(|e| format!("couldn't change the login item: {e}"))
 }
 
 #[tauri::command]
@@ -740,6 +755,7 @@ pub fn run() {
     let state: Shared = Default::default();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -813,6 +829,10 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+            // Next to the release's, the same icon: a dev build says so beside it.
+            if config::DEV && let Some(t) = app.tray_by_id("main") {
+                let _ = t.set_title(Some("DEV"));
+            }
 
             {
                 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Modifiers, Shortcut};
@@ -832,6 +852,9 @@ pub fn run() {
                 c.clone()
             })
             .unwrap_or_else(|_| config::load());
+            if let Err(e) = open_at_login(&h, c.launch_at_login) {
+                eprintln!("{e}");
+            }
             if c.refresh_token.is_some() && c.account.is_none() {
                 tauri::async_runtime::spawn(async { let _ = oauth::learn_account().await; });
             }

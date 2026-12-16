@@ -74,6 +74,8 @@ pub struct Config {
     pub sees_return: bool,
     /// The welcome (first run) was gone through, or set aside.
     pub onboarded: bool,
+    /// Opens when the person signs in to the computer (not a dev build, unless asked).
+    pub launch_at_login: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -215,6 +217,7 @@ impl Default for Config {
             target_language: "en".into(),
             sees_return: false,
             onboarded: false,
+            launch_at_login: !DEV,
         }
     }
 }
