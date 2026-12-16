@@ -353,7 +353,8 @@ if (FIELDS.includes("chrome-textarea")) {
   await lab("/reset");
   await inChrome();
   await lab(`/type?f=chrome-textarea&text=${encodeURIComponent(`${BASE} site`)}`);
-  await until(() => door("/state"), (s) => s.current?.status === "checked", 20000);
+  // This text, not the field's last one: that one is still "checked" for a moment, and the panel closes as it goes.
+  await until(() => door("/state"), (s) => same(s.current?.text, `${BASE} site`) && s.current.status === "checked", 20000);
   await door("/panel", {});
   let s = await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 5000);
   await Bun.sleep(300);   // the page draws it
@@ -540,6 +541,44 @@ if (FIELDS.includes("native")) {
   await press("#rw");
   const ignored = await until(() => lab("/text?f=native"), (t: string) => !t.includes("teh"), 5000);
   step("an ignored issue stays as written in “Fixed”", ignored.includes("depend of the plan"), ignored);
+  await lab("/reset");
+}
+
+// ── Fixes one after another in a browser field: Chromium shows a new selection a moment after taking it, and a fix
+// written by a single quick look failed about half the time on Windows. One try can't tell; six can.
+for (const field of FIELDS.filter((f) => f === "chrome-textarea" || f === "chrome-editable")) {
+  console.log(`\n── fixes in a row: ${field}`);
+  const results: string[] = [];
+  const written = async (k: number | string) => {
+    await lab("/reset");
+    for (let tries = 0, active = ""; tries < 4 && active !== field; tries++) {
+      await door("/front", { pid: chromePid });
+      await lab(`/focus?f=${field}`);
+      active = await until(() => lab(`/active?f=${field}`), (a) => a === field, 2500);
+    }
+    const text = `It will depend of the plan ${RUN} ${field.slice(7)} ${k}`;
+    await lab(`/type?f=${field}&text=${encodeURIComponent(text)}`);
+    const s = await until(() => door("/state"), (s) => s.current?.text === text && s.current.status === "checked", 20000);
+    return { text, n: (s.current?.issues ?? []).findIndex((i: any) => i.original === "depend of") };
+  };
+  for (let k = 1; k <= 6; k++) {
+    const { text, n } = await written(k);
+    const r = await door("/action", { n, action: "accept" });
+    const want = text.replace("depend of", "depend on");
+    const now = await until(() => lab(`/text?f=${field}`), (t) => t === want, 3000);
+    results.push(now === want ? "ok" : r.error ?? now);
+  }
+  step("every fix is written", results.every((r) => r === "ok"), results);
+  // Typed over while the fix waits to be written: waiting for the selection must not turn into writing anyway.
+  const { n } = await written("mid");
+  await door("/write-delay", { ms: 3000 });
+  const applying = door("/action", { n, action: "accept" });
+  await Bun.sleep(1500);
+  await lab(`/type?f=${field}&text=${encodeURIComponent(" typed meanwhile")}`);
+  const r = await applying;
+  await door("/write-delay", { ms: 0 });
+  const now = await lab(`/text?f=${field}`);
+  step("…but not over what was typed meanwhile", n >= 0 && !!r.error && /typed meanwhile/.test(now) && !/depend on/.test(now), r.error ?? now);
   await lab("/reset");
 }
 
