@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Agents } from "./Agents";
 import { api } from "./api";
 import { completeSignIn, signedIn, signIn, signOut } from "./auth";
+import { Dictionary } from "./Dictionary";
 import { languageName } from "./kinds";
 import { Mistakes, Pattern } from "./Mistakes";
 import { Overview } from "./Overview";
@@ -30,6 +31,7 @@ const PAGES = [
   { path: "/", name: "Overview" },
   { path: "/writing", name: "Writing" },
   { path: "/mistakes", name: "Mistakes" },
+  { path: "/dictionary", name: "Dictionary" },
   { path: "/agents", name: "Agents" },
 ];
 
@@ -55,6 +57,7 @@ function App() {
   if (section === "/writing") page = <Writing lang={lang} q={params.get("q") ?? ""} to={to} />;
   else if (pattern) page = <Pattern patternKey={decodeURIComponent(pattern)} lang={lang} to={to} />;
   else if (section === "/mistakes") page = <Mistakes lang={lang} to={to} />;
+  else if (section === "/dictionary") page = <Dictionary />;
   else if (section === "/agents") page = <Agents />;
   else page = <Overview lang={lang} to={to} />;
 
@@ -70,7 +73,7 @@ function App() {
         <button className="quiet signout" onClick={() => signOut()}>Sign out</button>
       </nav>
       <main>
-        {section !== "/agents" && languages.length > 1 && (
+        {section !== "/agents" && section !== "/dictionary" && languages.length > 1 && (
           <div className="langs" role="group" aria-label="Language">
             {[undefined, ...languages].map((l) => (
               <a key={l ?? "all"} className={l === lang ? "on" : ""} {...link(to(path + (params.get("q") ? `?q=${encodeURIComponent(params.get("q")!)}` : ""), l ?? ""))}>{l ? languageName(l) : "All languages"}</a>

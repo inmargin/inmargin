@@ -1,6 +1,7 @@
 // Checking and rewriting a text with a language model, shared by the api (on request) and the worker (samples sent
 // without issues). Nothing here stores anything.
 import { CATEGORIES } from "@inmargin/contract";
+import { keepTerms, sparing, termsIn } from "./dictionary";
 import { fakeCheck, fakeRewrite } from "./fake";
 import * as llm from "./llm";
 import { locate, type Found, type IssueT } from "./locate";
@@ -8,11 +9,14 @@ import { prompt, render } from "./prompts";
 
 export { LlmError, enabled, MODEL } from "./llm";
 export const FAKE_LABEL = llm.FAKE ? "fake" : llm.MODEL;
+export { cleanTerm, termKey } from "./dictionary";
 export { core, locate, patternKey, sentenceAt, words, type IssueT } from "./locate";
 export { prompt, render, forgetPrompts } from "./prompts";
 export { baseLanguage, issueRecords, pointsAt, type IssueIn } from "./records";
 
-export type CheckInput = { text: string; app?: string | null; language?: string | null; native_language?: string | null; hint_language?: string | null };
+export type CheckInput = { text: string; app?: string | null; language?: string | null; native_language?: string | null; hint_language?: string | null;
+  /** The writer's dictionary, whole: only the terms in the text are used. */
+  dictionary?: string[] };
 export type CheckOutput = { language: string; issues: IssueT[]; rewrite: string | null; model: string; took_ms: number };
 
 const ISSUE_SCHEMA = {
@@ -70,6 +74,9 @@ function hintFirst(i: IssueT): IssueT {
   return gives ? { ...i, hint: NUDGE[i.category] ?? NUDGE.other! } : i;
 }
 
+/** The dictionary's terms in this text, as the prompts quote them; undefined when there are none. */
+const quoted = (text: string, dictionary: string[] = []) => termsIn(text, dictionary).map((t) => `"${t}"`).join(", ") || undefined;
+
 /** The check's instructions, from prompts/check.md. */
 export const system = (i: CheckInput) => {
   const own = !!base(i.language) && base(i.language) === base(i.native_language);
@@ -77,21 +84,25 @@ export const system = (i: CheckInput) => {
     app: i.app, language: i.language, native_language: i.native_language ?? "another language", own_language: own,
     // In the writer's own language, hints in it too; else as they asked (English by default).
     hint_language: own ? `the text's language` : (i.hint_language ?? "English"),
+    terms: quoted(i.text, i.dictionary),
   });
 };
 
 export async function check(i: CheckInput): Promise<CheckOutput> {
   const t0 = performance.now();
+  const terms = termsIn(i.text, i.dictionary ?? []);
   const { issues, rewrite, language } = llm.FAKE
-    ? fakeCheck(i.text)
+    ? fakeCheck(i.text, terms)
     // Someone is waiting for the underlines: past 9 s, the fallback model instead.
     : await llm.ask<{ issues: Found[]; rewrite: string | null; language: string }>(system(i), i.text, CHECK_SCHEMA, 9_000);
-  const placed = locate(i.text, issues.filter((x) => (CATEGORIES as readonly string[]).includes(x.category))).map(hintFirst);
+  const placed = locate(i.text, issues.filter((x) => (CATEGORIES as readonly string[]).includes(x.category)), (x) => sparing(i.text, x, terms)).map(hintFirst);
+  // A smoother version that lost a term isn't offered: the fixes alone are.
+  const smooth = rewrite ? keepTerms(rewrite, i.text, terms) : null;
   return {
     // The device's detection when it had one (it saw the whole text), else the model's.
     language: base(i.language) ?? base(language) ?? "und",
     issues: placed,
-    rewrite: rewrite && rewrite.trim() !== i.text.trim() ? rewrite : null,
+    rewrite: smooth && !smooth.lost.length && smooth.text.trim() !== i.text.trim() ? smooth.text : null,
     model: llm.FAKE ? "fake" : llm.MODEL,
     took_ms: Math.round(performance.now() - t0),
   };
@@ -102,12 +113,16 @@ const REWRITE_SCHEMA = {
   schema: { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } },
 };
 
-export async function rewrite(i: { text: string; tone: string; native_language?: string | null }) {
+export type RewriteInput = { text: string; tone: string; native_language?: string | null; dictionary?: string[] };
+
+/** The rewrite's instructions, from prompts/rewrite.md. */
+export const rewriteSystem = (i: RewriteInput) => render(prompt("rewrite"), { tone: i.tone, terms: quoted(i.text, i.dictionary) });
+
+export async function rewrite(i: RewriteInput) {
   const t0 = performance.now();
+  const terms = termsIn(i.text, i.dictionary ?? []);
   const text = llm.FAKE
-    ? fakeRewrite(i.text, i.tone)
-    : (await llm.ask<{ text: string }>(
-        render(prompt("rewrite"), { tone: i.tone }),
-        i.text, REWRITE_SCHEMA)).text;
-  return { text, model: llm.FAKE ? "fake" : llm.MODEL, took_ms: Math.round(performance.now() - t0) };
+    ? fakeRewrite(i.text, i.tone, terms)
+    : (await llm.ask<{ text: string }>(rewriteSystem(i), i.text, REWRITE_SCHEMA)).text;
+  return { text: keepTerms(text, i.text, terms).text, model: llm.FAKE ? "fake" : llm.MODEL, took_ms: Math.round(performance.now() - t0) };
 }

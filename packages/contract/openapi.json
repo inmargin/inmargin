@@ -31,6 +31,58 @@
       }
     },
     "schemas": {
+      "Term": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "term": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "term",
+          "created_at"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ]
+      },
+      "AddTerm": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "[\\p{L}\\p{N}]/u",
+            "description": "A word, or a few. Found in a text whatever its capitals",
+            "example": "Hompp"
+          }
+        },
+        "required": [
+          "term"
+        ]
+      },
       "CheckResult": {
         "type": "object",
         "properties": {
@@ -140,21 +192,6 @@
           "other"
         ],
         "description": "What kind of mistake it is"
-      },
-      "Error": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "error",
-          "message"
-        ]
       },
       "CheckRequest": {
         "type": "object",
@@ -718,6 +755,129 @@
     "parameters": {}
   },
   "paths": {
+    "/v1/dictionary": {
+      "post": {
+        "operationId": "addDictionary",
+        "tags": [
+          "writing"
+        ],
+        "summary": "Add a term to the dictionary",
+        "description": "Idempotent: a term already there, whatever its capitals, is answered as it is.",
+        "security": [
+          {
+            "oauth2": [
+              "memory:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:write"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddTerm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The term",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Term"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listDictionary",
+        "tags": [
+          "writing"
+        ],
+        "summary": "The writer's dictionary, in alphabetical order",
+        "description": "Names and terms no check flags and no rewrite changes, in any language.",
+        "security": [
+          {
+            "oauth2": [
+              "memory:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every term",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Term"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/check": {
       "post": {
         "operationId": "check",
@@ -1051,6 +1211,72 @@
           },
           "403": {
             "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dictionary/{id}": {
+      "delete": {
+        "operationId": "deleteDictionary",
+        "tags": [
+          "writing"
+        ],
+        "summary": "Remove a term from the dictionary",
+        "description": "It is checked again from then on.",
+        "security": [
+          {
+            "oauth2": [
+              "memory:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:write"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
             "content": {
               "application/json": {
                 "schema": {

@@ -4,6 +4,7 @@
 mod api;
 mod config;
 mod debug;
+mod dictionary;
 mod engine;
 mod oauth;
 mod update;
@@ -243,7 +244,7 @@ fn request_permission(app: AppHandle) {
     let _ = app;
 }
 
-/// What the writer did on the card: reveal the fix, apply it, or dismiss the issue.
+/// What the writer did on the card: reveal the fix, apply it, dismiss the issue, or add its words to the dictionary.
 pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<(), String> {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // Working through the issues with a pinned card (a click, the shortcuts): after one, on to the next.
@@ -276,6 +277,13 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
             c.field.dismiss(n);
             s.card = None;
             drop(s);
+            refocus_current(state);
+        }
+        "dictionary" => {
+            let term = inmargin_core::dictionary::term_of(&c.field.issues()[n]).ok_or("not a name or a term")?;
+            let origin = c.origin.clone();
+            drop(s);
+            tauri::async_runtime::block_on(dictionary::add(state, &origin, &term)).map_err(|e| e.to_string())?;
             refocus_current(state);
         }
         "accept" => {
@@ -623,6 +631,11 @@ fn open_portal(app: AppHandle) {
     open_web(&app);
 }
 
+#[tauri::command]
+fn open_dictionary(app: AppHandle) {
+    let _ = app.opener().open_url(format!("{}/dictionary", config::load().web_url()), None::<&str>);
+}
+
 /// The web app, in the browser: what was sent, the mistakes that come back, agents.
 pub fn open_web(app: &AppHandle) {
     let _ = app.opener().open_url(config::load().web_url(), None::<&str>);
@@ -872,7 +885,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, sign_in, sign_out, request_permission, card_action, apply_rewrite, badge_click, close_card,
-            card_height, open_portal, card_nav, exclude_app, include_app, exclude_site, include_site, excluded_apps, other_apps, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update, later_update
+            card_height, open_portal, open_dictionary, card_nav, exclude_app, include_app, exclude_site, include_site, excluded_apps, other_apps, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update, later_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running InMargin");

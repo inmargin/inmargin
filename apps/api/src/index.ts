@@ -2,11 +2,12 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as checker from "@inmargin/checker";
 import { document, routes } from "@inmargin/contract";
-import { connect } from "@inmargin/db";
+import { connect, dictionaryOf } from "@inmargin/db";
 import { Queue } from "bullmq";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import IORedis from "ioredis";
+import { mountDictionary } from "./dictionary";
 import { healthz } from "./health";
 import { quota } from "./quota";
 import { authenticate, requireScopes, type Env } from "./auth";
@@ -49,7 +50,7 @@ app.use("/v1/rewrite", quota(redis));
 app.openapi(routes.check, async (c) => {
   if (!checker.enabled) return c.json({ error: "unavailable", message: "no language model is configured" }, 503);
   try {
-    return c.json(await checker.check(c.req.valid("json")), 200);
+    return c.json(await checker.check({ ...c.req.valid("json"), dictionary: await dictionaryOf(db, c.get("actor").workspace) }), 200);
   } catch (e) {
     return unavailable(e) as never;
   }
@@ -58,12 +59,13 @@ app.openapi(routes.check, async (c) => {
 app.openapi(routes.rewrite, async (c) => {
   if (!checker.enabled) return c.json({ error: "unavailable", message: "no language model is configured" }, 503);
   try {
-    return c.json(await checker.rewrite(c.req.valid("json")), 200);
+    return c.json(await checker.rewrite({ ...c.req.valid("json"), dictionary: await dictionaryOf(db, c.get("actor").workspace) }), 200);
   } catch (e) {
     return unavailable(e) as never;
   }
 });
 
+mountDictionary(app, db);
 mountMemory(app, db, queue, redis);
 
 app.onError((e, c) => (e instanceof HTTPException ? e.getResponse() : (console.error(e), c.json({ error: "server_error", message: "unexpected error" }, 500))));
