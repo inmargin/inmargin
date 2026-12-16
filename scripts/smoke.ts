@@ -104,6 +104,29 @@ step("stats by language", byLang.by_language.some((l) => l.language === "pt" && 
 const enPatterns = await im.patterns.list({ language: "en" });
 step("patterns by language", enPatterns.items.every((p) => p.language === "en") && enPatterns.items.length > 0);
 
+// 3c. the dictionary: a term is left alone by the check, the rewrite and the worker, until it is removed. A person of its own:
+// five checks, a day's worth where the api has the tests' limit
+const dict = createClient({ baseUrl: API, token: await signUp(`smoke-dict+${Date.now()}@inmargin.dev`) });
+const named = "The hompp will depend of the review.";
+const flagged = async () => (await dict.check({ text: named, language: "en" })).issues.map((i) => i.original);
+const before = await flagged();
+const term = await dict.dictionary.add({ term: " Hompp " });
+const twice = await dict.dictionary.add({ term: "hompp" });
+step("a term is in the dictionary once", term.term === "Hompp" && twice.id === term.id && (await dict.dictionary.list()).items.length === 1);
+if (before.includes("hompp")) step("a term isn't flagged, the words around it are", (await flagged()).join() === "depend of", before);
+const formal = await dict.rewrite({ text: named, tone: "formal" });
+step("a rewrite keeps it", /hompp/.test(formal.text), formal.text);
+let background = await dict.samples.create({ id: crypto.randomUUID(), text: named, language: "en", source: "typing", captured_at: new Date().toISOString(), issues: null });
+for (let i = 0; i < 100 && !background.checked; i++) { await Bun.sleep(250); background = await dict.samples.get(background.id); }
+step("nor does the worker flag it", background.checked && !background.issues.some((i) => i.original === "hompp"), background.issues.map((i) => i.original));
+await dict.samples.delete(background.id);
+const blank = await dict.dictionary.add({ term: " … " }).catch((e: InmarginError) => e);
+step("a term needs a letter or a digit", blank instanceof InmarginError && blank.status === 400);
+const notTheirs = await im.dictionary.delete(term.id).catch((e: InmarginError) => e);
+step("another user's dictionary is theirs", (await im.dictionary.list()).items.length === 0 && notTheirs instanceof InmarginError && notTheirs.status === 404);
+await dict.dictionary.delete(term.id);
+step("removed, it is checked again", (await dict.dictionary.list()).items.length === 0 && (await flagged()).join() === before.join());
+
 // 4. isolation and auth
 const other = createClient({ baseUrl: API, token: await signUp(`smoke2+${Date.now()}@inmargin.dev`) });
 step("another user sees nothing", (await other.samples.list()).items.length === 0 && (await other.patterns.list()).items.length === 0);

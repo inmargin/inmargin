@@ -2,7 +2,7 @@
 // (outbox.jsonl) until the server has them, so being offline loses nothing. Each one carries its origin (servers,
 // sign-in, account) and goes out only with a session of that origin: switching account, workspace or server never
 // sends one person's text to another. Lines without an origin (written before 0.3.2) are kept and never sent.
-use crate::{config, oauth};
+use crate::{config, dictionary::Term, oauth};
 use inmargin_core::{Issue, Sent};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -24,7 +24,11 @@ async fn post<T: Serialize, R: for<'de> Deserialize<'de>>(origin: &config::Origi
 
 async fn post_as<T: Serialize, R: for<'de> Deserialize<'de>>(s: &oauth::Session, path: &str, body: &T, timeout: Duration) -> anyhow::Result<R> {
     anyhow::ensure!(!s.api_url.is_empty(), "no server set");
-    let res = oauth::http().post(format!("{}{path}", s.api_url)).bearer_auth(&s.token).json(body).timeout(timeout).send().await?;
+    answer(oauth::http().post(format!("{}{path}", s.api_url)).bearer_auth(&s.token).json(body).timeout(timeout)).await
+}
+
+async fn answer<R: for<'de> Deserialize<'de>>(req: reqwest::RequestBuilder) -> anyhow::Result<R> {
+    let res = req.send().await?;
     if !res.status().is_success() {
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
@@ -65,6 +69,21 @@ pub async fn feedback(origin: &config::Origin, text: &str, issue: &Issue, kind: 
     let body = without_nulls(serde_json::json!({ "text": text, "issue": issue, "kind": kind, "language": language, "app": app, "model": model }));
     let _: serde_json::Value = post(origin, "/v1/feedback", &body, Duration::from_secs(15)).await?;
     Ok(())
+}
+
+/// The writer's dictionary, every term.
+pub async fn dictionary(origin: &config::Origin) -> anyhow::Result<Vec<Term>> {
+    #[derive(Deserialize)]
+    struct Terms {
+        items: Vec<Term>,
+    }
+    let s = oauth::session_for(origin).await?;
+    let r: Terms = answer(oauth::http().get(format!("{}/v1/dictionary", s.api_url)).bearer_auth(&s.token).timeout(Duration::from_secs(15))).await?;
+    Ok(r.items)
+}
+
+pub async fn add_term(origin: &config::Origin, term: &str) -> anyhow::Result<Term> {
+    post(origin, "/v1/dictionary", &serde_json::json!({ "term": term }), Duration::from_secs(15)).await
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -134,10 +153,10 @@ fn restrict(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Replaces the outbox in one step: the new one is written beside it, in a file of its own (a new name, created only
+/// Replaces the outbox (or another file of ours) in one step: the new one is written beside it, in a file of its own (a new name, created only
 /// if nothing is there, private from the start), flushed to disk, then renamed over it. A failure on the way leaves
 /// the old one as it was.
-fn replace(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+pub fn replace(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension(format!("jsonl.{}.tmp", uuid::Uuid::new_v4()));
     let written = (|| {

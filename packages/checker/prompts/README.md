@@ -17,4 +17,5 @@ Templates: `{{name}}` is a value; `{{#name}}…{{/name}}` is kept when it has on
 | `own_language` | check | Set when the text is in the writer's first language |
 | `hint_language` | check | The language of hints and explanations |
 | `app` | check | Where it is being written (a bundle id or a site) |
+| `terms` | check, rewrite | The terms of the writer's dictionary that are in this text, quoted |
 | `tone` | rewrite | neutral, formal, casual, concise or friendly |

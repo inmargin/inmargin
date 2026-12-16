@@ -126,6 +126,14 @@ export const Stats = z.object({
   by_language: z.array(z.object({ language: z.string().nullable(), samples: z.number().int(), words: z.number().int(), issues: z.number().int() })),
 }).openapi("Stats");
 
+/** A name or a term the writer says is right: the checks leave it alone, in every app. */
+export const AddTerm = z.object({
+  term: z.string().trim().min(1).max(100).regex(/[\p{L}\p{N}]/u, "a term has a letter or a digit")
+    .openapi({ description: "A word, or a few. Found in a text whatever its capitals", example: "Hompp" }),
+}).openapi("AddTerm");
+
+export const Term = z.object({ id: z.string().uuid(), term: z.string(), created_at: datetime() }).openapi("Term");
+
 /** The writer says a suggestion is wrong: the signal to find where the checker goes wrong (kept, never shown back). */
 export const CreateFeedback = z.object({
   text: z.string().min(1).max(10_000).openapi({ description: "The text that was checked" }),

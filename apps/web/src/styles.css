@@ -85,9 +85,9 @@ ins { color: var(--green); text-decoration: none; font-weight: 600; }
 .langtable td { padding: 9px 32px 9px 0; border-top: 1px solid var(--line); }
 
 /* Writing: the page and its margin notes. */
-.search input { width: 100%; max-width: 440px; font: 15px var(--sans); color: var(--ink); background: var(--field); border: 0; border-radius: 8px;
+.search input, .dictionary input { width: 100%; max-width: 440px; font: 15px var(--sans); color: var(--ink); background: var(--field); border: 0; border-radius: 8px;
   padding: 10px 13px; box-shadow: inset 0 0 0 1px var(--line); }
-.search input:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--blue); }
+.search input:focus, .dictionary input:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--blue); }
 .writing section { margin-top: 0; }
 .day { margin: 0; padding: 30px 0 12px; }
 .entry { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px 44px; padding: 18px 0 22px; border-top: 1px solid var(--line); }
@@ -123,6 +123,12 @@ mark.hovered { background: color-mix(in srgb, var(--c) 15%, transparent); }
 .occurrences li { padding: 16px 0; border-top: 1px solid var(--line); }
 .occurrences mark { --c: var(--red); }
 .occurrences .text { font-size: 17px; }
+
+/* Dictionary. */
+.dictionary form { display: flex; gap: 8px; max-width: 520px; margin: 28px 0 20px; }
+.dictionary ul { list-style: none; padding: 0; margin: 0; max-width: 520px; }
+.dictionary li { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 9px 0; border-top: 1px solid var(--line); }
+.dictionary li span { font: 18px/1.35 var(--serif); overflow-wrap: anywhere; }
 
 /* Agents. */
 .agents section { margin-top: 32px; max-width: 720px; }

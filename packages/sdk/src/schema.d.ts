@@ -4,6 +4,30 @@
  */
 
 export interface paths {
+    "/v1/dictionary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The writer's dictionary, in alphabetical order
+         * @description Names and terms no check flags and no rewrite changes, in any language.
+         */
+        get: operations["listDictionary"];
+        put?: never;
+        /**
+         * Add a term to the dictionary
+         * @description Idempotent: a term already there, whatever its capitals, is answered as it is.
+         */
+        post: operations["addDictionary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/check": {
         parameters: {
             query?: never;
@@ -60,6 +84,26 @@ export interface paths {
          */
         post: operations["createSample"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dictionary/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a term from the dictionary
+         * @description It is checked again from then on.
+         */
+        delete: operations["deleteDictionary"];
         options?: never;
         head?: never;
         patch?: never;
@@ -175,6 +219,24 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Term: {
+            /** Format: uuid */
+            id: string;
+            term: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        Error: {
+            error: string;
+            message: string;
+        };
+        AddTerm: {
+            /**
+             * @description A word, or a few. Found in a text whatever its capitals
+             * @example Hompp
+             */
+            term: string;
+        };
         CheckResult: {
             /**
              * @description The text's language (ISO 639-1)
@@ -221,10 +283,6 @@ export interface components {
          * @enum {string}
          */
         Category: "grammar" | "preposition" | "article" | "verb_tense" | "word_choice" | "collocation" | "word_order" | "false_friend" | "spelling" | "punctuation" | "tone" | "clarity" | "other";
-        Error: {
-            error: string;
-            message: string;
-        };
         CheckRequest: {
             text: string;
             /**
@@ -402,6 +460,88 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listDictionary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every term */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Term"][];
+                    };
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    addDictionary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddTerm"];
+            };
+        };
+        responses: {
+            /** @description The term */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Term"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     check: {
         parameters: {
             query?: never;
@@ -591,6 +731,53 @@ export interface operations {
             };
             /** @description Token lacks a required scope */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteDictionary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

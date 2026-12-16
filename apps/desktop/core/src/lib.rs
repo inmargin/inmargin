@@ -1,5 +1,6 @@
 //! The state of the text field being written in, without any OS: the issues the server found, kept on their words as
 //! the text changes; when a pause in typing calls for a check; and when the text was sent (the field emptied).
+pub mod dictionary;
 pub mod text;
 
 use serde::{Deserialize, Serialize};
@@ -323,6 +324,17 @@ impl Field {
         }
     }
 
+    /// The dictionary is now `terms`: open issues that would change one go (they were no mistakes), and the text is
+    /// checked again as it is, a check under way for the old dictionary forgotten.
+    pub fn dictionary(&mut self, terms: &[String]) {
+        let text = &self.text;
+        self.issues.retain(|i| !i.open() || !dictionary::alters(text, i, terms));
+        self.in_flight = None;
+        self.checked = None;
+        self.rewrite = None;
+        self.failed = false;
+    }
+
     /// The writer chose a version of the whole text and it is in the field now.
     pub fn adopt(&mut self, text: &str, now: Instant) {
         self.update(text, now);
@@ -408,6 +420,27 @@ mod tests {
     }
 
     const D: Duration = Duration::from_millis(1000);
+
+    #[test]
+    fn a_new_dictionary_drops_its_terms_and_checks_again() {
+        let t0 = Instant::now();
+        let text = "The hompp will depend of it";
+        let mut f = Field::new(text, t0, D);
+        assert!(f.due(t0 + D).is_some());
+        f.checked(text, vec![issue(text, "hompp", "homepage"), issue(text, "depend of", "depend on")], Some("x".into()));
+        f.reveal(1);
+        f.dictionary(&["Hompp".into()]);
+        assert_eq!(f.open_issues().map(|(_, i)| i.original.as_str()).collect::<Vec<_>>(), ["depend of"]);
+        assert!(f.rewrite.is_none());
+        assert_eq!(f.due(t0 + D).as_deref(), Some(text), "checked again with no typing");
+        f.checked(text, vec![issue(text, "depend of", "depend on")], None);
+        assert_eq!(f.issues()[0].action, Action::Revealed);
+        // Removed: marked again.
+        f.dictionary(&[]);
+        assert!(f.due(t0 + D).is_some());
+        f.checked(text, vec![issue(text, "hompp", "homepage")], None);
+        assert_eq!(f.open_issues().count(), 1);
+    }
 
     #[test]
     fn checks_after_a_pause_only() {

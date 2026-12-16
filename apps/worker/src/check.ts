@@ -3,7 +3,7 @@
 // version (workspace, id, revision), and both the read and the write are conditioned on it: an answer for an old
 // version writes nothing.
 import * as checker from "@inmargin/checker";
-import { sampleIssues, samples, type Db } from "@inmargin/db";
+import { dictionaryOf, sampleIssues, samples, type Db } from "@inmargin/db";
 import { and, eq, isNull } from "drizzle-orm";
 
 export type Job = { sample: string; workspace?: string; revision?: string; budget?: boolean };
@@ -18,7 +18,7 @@ export async function checkSample(db: Db, job: Job, check: Check, native?: strin
   if (!s) return { skipped: "gone" };
   if (s.checkedAt) return { skipped: "checked" };
   if (!checker.enabled) return { skipped: "no model" };   // kept unchecked; a later run with a model can pick it up
-  const r = await check({ text: s.text, app: s.app, language: s.language ?? undefined, native_language: native });
+  const r = await check({ text: s.text, app: s.app, language: s.language ?? undefined, native_language: native, dictionary: await dictionaryOf(db, s.workspaceId) });
   const rows = checker.issueRecords({ workspaceId: s.workspaceId, id: s.id, text: s.text, capturedAt: s.capturedAt, language: r.language }, r.issues);
   const wrote = await db.transaction(async (tx) => {
     // Marks this version checked, if it is still there and unchecked; the row stays locked until the commit.

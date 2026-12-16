@@ -57,6 +57,7 @@
   <div class="row"><span class="label" id="signed">Not signed in<span class="sub" id="signed-sub"></span></span><button id="sign">Sign in</button></div>
   <div class="row" id="update-row" hidden><span class="label">A new version is ready<span class="sub" id="update-sub"></span></span><button class="go" id="update">Update and restart</button></div>
   <div class="row" id="web-row" hidden><span class="label">Your writing memory<span class="sub">What you sent, the mistakes that come back, agents.</span></span><button id="web">Open the web app</button></div>
+  <div class="row" id="dictionary-row" hidden><span class="label">Your dictionary<span class="sub">Names and terms that are never marked.</span></span><button id="dictionary">See and remove</button></div>
   <details><summary>Server</summary>
     <div class="row"><label for="api_url">API</label><input type="text" id="api_url" placeholder="https://api.example.com" spellcheck="false"></div>
     <div class="row"><label for="auth_url">Sign-in</label><input type="text" id="auth_url" placeholder="https://auth.example.com" spellcheck="false"></div>
@@ -139,7 +140,7 @@
     $("signed-sub").textContent = s.signed_in ? (s.email ?? "") : "Sign in to get hints and keep your writing memory.";
     $("sign").textContent = s.signed_in ? "Sign out" : "Sign in";
     $("sign").className = s.signed_in ? "" : "go";
-    $("web-row").hidden = !s.signed_in;
+    $("web-row").hidden = $("dictionary-row").hidden = !s.signed_in;
     $("update-row").hidden = !s.update;
     $("update-sub").textContent = s.update ? `InMargin ${s.update} (you have ${s.version})` : "";
     if (first) {
@@ -167,6 +168,7 @@
   for (const id of ["api_url", "auth_url", "native_language", "hint_language", "paused", "memory"]) $(id).addEventListener("change", save);
   $("grant").onclick = () => invoke("request_permission");
   $("web").onclick = () => invoke("open_portal");
+  $("dictionary").onclick = () => invoke("open_dictionary");
   $("update").onclick = async () => {
     $("update").textContent = "Installing…"; $("update").disabled = true;
     try { await invoke("install_update"); } catch (e) { $("error").textContent = e; $("update").textContent = "Update and restart"; $("update").disabled = false; }

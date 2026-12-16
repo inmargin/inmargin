@@ -403,6 +403,49 @@ if (FIELDS.includes("native")) {
   step("the same message twice is remembered once", (await count()) === n0 + 1);
 }
 
+// ── The dictionary: a term added from the card is left alone by the model, the system's spell checker, and the versions.
+if (FIELDS.includes("native")) {
+  console.log("\n── dictionary");
+  const write = async (text: string) => {
+    await lab("/reset");
+    await focusLab();
+    await lab(`/type?f=native&text=${encodeURIComponent(text)}`);
+    return until(() => door("/state"), (s) => s.current?.text === text && s.current.status === "checked" && s.paint.marks.length === s.paint.open, 20000);
+  };
+  const open = (s: any): string[] => (s.current?.issues ?? []).filter((i: any) => i.action === "none").map((i: any) => i.original);
+  const shot = async (name: string) => { if (SHOTS) { await Bun.sleep(500); await door("/screenshot", { path: `${SHOTS}/dictionary-${name}.png` }); } };
+  // "hompp" is flagged by the model (fake.ts), "fechoo" only by the system's spell checker.
+  const text = `The hompp and the fechoo will depend of the plan ${RUN}`;
+  let s = await write(text);
+  step("two names and a mistake are marked", ["hompp", "fechoo", "depend of"].every((w) => open(s).includes(w)), open(s));
+  for (const name of ["hompp", "fechoo"]) {
+    const n = s.current.issues.findIndex((i: any) => i.original === name);
+    await door("/hover", { n });
+    s = await until(() => door("/state"), (s) => s.card_view?.issue?.[0] === n && !!s.windows.card, 4000);
+    step(`the card offers to add “${name}”`, s.card_view?.terms?.[n] === name, s.card_view?.terms);
+    await shot(`card-${name}`);
+    await door("/eval", { label: "card", js: `document.querySelector('[data-a="dictionary"]').dispatchEvent(new PointerEvent("pointerdown", { button: 0 }))` });
+    s = await until(() => door("/state"), (s) => s.current?.status === "checked" && !open(s).includes(name), 20000);
+    step(`added, “${name}” isn't marked any more`, s.current?.status === "checked" && !open(s).includes(name), open(s));
+  }
+  step("the mistake beside them still is", open(s).join() === "depend of", open(s));
+  step("“Natural” keeps them", s.current?.rewrite === text.replace("depend of", "depend on"), s.current?.rewrite);
+  const formal = await door("/version", { tone: "formal" });
+  step("…and so does a tone", formal.text?.includes("hompp and the fechoo"), formal);
+  await door("/panel", {});
+  await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 4000);
+  step("no term is offered for “depend of”", Object.keys((await door("/state")).card_view?.terms ?? { x: 1 }).length === 0);
+  await shot("panel");
+  await door("/panel", {});
+  s = await write(`Ask the hompp about fechoo tomorrow ${RUN}`);
+  step("nor are they in another text", open(s).length === 0 && s.current?.status === "checked", open(s));
+  // Removed in the web app: the next sync (a minute) brings them back, with no typing.
+  for (const t of (await im.dictionary.list()).items) await im.dictionary.delete(t.id);
+  s = await until(() => door("/state"), (s) => ["hompp", "fechoo"].every((w) => open(s).includes(w)), 75000);
+  step("removed, they are marked again", ["hompp", "fechoo"].every((w) => open(s).includes(w)), open(s));
+  await lab("/reset");
+}
+
 const patterns = await im.patterns.list({});
 step("\npatterns build up across fields", patterns.items.some((p) => p.count >= FIELDS.length), patterns.items.map((p) => `${p.key} ×${p.count}`));
 await door("/session/restore", {});   // the person's own sign-in back
