@@ -11,6 +11,7 @@ COPY package.json bun.lock tsconfig.base.json ./
 COPY packages/contract/package.json packages/contract/
 COPY packages/db/package.json packages/db/
 COPY packages/sdk/package.json packages/sdk/
+COPY packages/cli/package.json packages/cli/
 COPY packages/checker/package.json packages/checker/
 COPY apps/auth/package.json apps/auth/
 COPY apps/api/package.json apps/api/
@@ -36,6 +37,7 @@ COPY package.json bun.lock tsconfig.base.json ./
 COPY packages/contract/package.json packages/contract/
 COPY packages/db/package.json packages/db/
 COPY packages/sdk/package.json packages/sdk/
+COPY packages/cli/package.json packages/cli/
 COPY packages/checker/package.json packages/checker/
 COPY apps/auth/package.json apps/auth/
 COPY apps/api/package.json apps/api/

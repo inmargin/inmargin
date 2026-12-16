@@ -36,6 +36,8 @@ apps/mcp          MCP server (streamable HTTP, OAuth protected resource): check,
 packages/contract zod routes → openapi.json → packages/sdk (generated TypeScript client)
 packages/checker  the language model call, shared by api and worker (any OpenAI-compatible API)
 packages/db       Drizzle schema + migrations
+packages/cli      the `inmargin` command: check, rewrite and the memory from a terminal (a client of packages/sdk)
+skills            agent skills: how to use the CLI
 ```
 
 Studying is another app, built on
@@ -82,6 +84,10 @@ Any MCP client reaches InMargin at `${MCP_URL}/mcp` and signs in through OAuth o
 `claude mcp add --transport http inmargin https://your-host/mcp`). Tools: `check_text`, `rewrite_text`,
 `writing_profile` (totals per language and the most frequent mistakes), `list_patterns`, `list_mistakes`,
 `search_writing`, `get_sample`. A tool shows up only when the token has its scope (`check`, `memory:read`).
+
+From a terminal, the `inmargin` CLI ([`packages/cli`](packages/cli)) checks, rewrites and reads the same memory. Install or update
+it with `npm i -g https://github.com/inmargin/inmargin/releases/download/cli/inmargin-cli.tgz` (Node 22+), then `inmargin login`.
+[`skills/inmargin`](skills/inmargin) teaches a coding agent to use it: `npx skills add inmargin/inmargin`.
 
 ## Make it yours
 

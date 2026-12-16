@@ -63,9 +63,9 @@ Sign up with any email. The web app only shows what was sent from other apps: on
 `captured_at`, `language`, or `issues: []` for a text already checked). `life()` sends 90 days of writing
 and says what the screens should count; reload to see it. The checker is fixed answers (`packages/checker/src/fake.ts`), 5 a day per person.
 
-`scripts/dev.sh up|status|logs <svc>|errors`, `bun scripts/smoke.ts`, `bun scripts/agents.ts` (MCP), `bun run typecheck`, `bun run test`,
+`scripts/dev.sh up|status|logs <svc>|errors`, `bun scripts/smoke.ts`, `bun scripts/agents.ts` (MCP and the CLI), `bun run typecheck`, `bun run test`,
 `cargo test -p inmargin-core` (apps/desktop), `scripts/mac.sh build|lab|e2e`, `scripts/win.sh build|run|lab|e2e`,
-`bun scripts/eval-check.ts` (the model). After changing a route:
+`bun scripts/eval-check.ts` (the model). A change in `packages/cli` ships when its version goes up in `package.json` (cli-release.yml); it is not on npm, where `@inmargin` is another company's. After changing a route:
 `bun run generate` (openapi.json + SDK).
 
 Machine-specific notes (hosts, paths, deploy) live in `CLAUDE.local.md`, which is gitignored.

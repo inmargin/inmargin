@@ -1,7 +1,11 @@
 // End-to-end check of the agent surface: the MCP server (its OAuth challenge, a client registering itself, then the
-// tools over the user's memory), and that a token for the API alone is refused there.
+// tools over the user's memory), that a token for the API alone is refused there, and the CLI (its sign-in, its session,
+// its commands).
 //   bun scripts/agents.ts           (auth, api, worker and mcp running; LLM_PROVIDER=fake gives fixed answers)
 import { createClient } from "@inmargin/sdk";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const AUTH = process.env.AUTH_URL ?? "http://localhost:41710";
 const API = process.env.API_URL ?? "http://localhost:41711";
@@ -108,6 +112,56 @@ const readOnly = await token(ana, "openid memory:read", meta.resource);
 x = await rpc("tools/list", {}, readOnly);
 const ro = (x.body?.result?.tools ?? []).map((t: { name: string }) => t.name);
 step("mcp: without the check scope, no check tools", ro.includes("writing_profile") && !ro.includes("check_text"), ro);
+
+// 5. the CLI, as people install it (built, run by Node): the browser goes through consent and ends on its port
+const CLI = join(import.meta.dir, "../packages/cli");
+await Bun.$`bun run build`.cwd(CLI).quiet();
+const home = mkdtempSync(join(tmpdir(), "inmargin-cli-"));
+const spawn = (args: string[], stdin?: string) => Bun.spawn(["node", join(CLI, "dist/inmargin.js"), ...args], {
+  env: { ...process.env, XDG_CONFIG_HOME: home, INMARGIN_URL: API, INMARGIN_TOKEN: "" }, stdout: "pipe", stderr: "pipe", stdin: stdin === undefined ? "ignore" : new Blob([stdin]) });
+const cli = async (args: string[], stdin?: string) => {
+  const p = spawn(args, stdin);
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { out, err, code };
+};
+let c = await cli(["stats"]);
+step("cli: not signed in is exit 3, with what to run", c.code === 3 && c.err.includes("inmargin login"), c);
+const login = spawn(["login"]);
+let printed = "";
+const errs = login.stderr.pipeThrough(new TextDecoderStream()).getReader();
+while (!/authorize\S+\s/.test(printed)) { const { value, done } = await errs.read(); if (done) break; printed += value; }
+const landed = await ana(printed.match(/https?:\/\/\S+\/oauth2\/authorize\S+/)?.[0] ?? "");
+step("cli login: the browser is sent back to this computer", landed.hostname === "127.0.0.1" && !!landed.searchParams.get("code"), landed.href);
+const forged = new URL(landed); forged.searchParams.set("state", "another");
+step("cli login: an answer that isn't to this sign-in is ignored", (await fetch(forged)).status === 404);
+await fetch(landed);
+step("cli login finishes", (await login.exited) === 0);
+c = await cli(["whoami", "--json"]);
+step("cli whoami: only what it needs (it can't write to the memory)", c.code === 0 && JSON.parse(c.out).scopes.includes("memory:read") && !JSON.parse(c.out).scopes.includes("memory:write"), c);
+c = await cli(["check"], "It will depend of the review.\n");
+step("cli check: a text from stdin, marked, with its fix", c.code === 0 && c.out.includes("[depend of → depend on]"), c);
+c = await cli(["rewrite", "It will depend of the review.", "--tone", "formal"]);
+step("cli rewrite", c.code === 0 && c.out.trim().length > 10, c);
+c = await cli(["stats", "--from", "7d"]);
+step("cli stats", c.code === 0 && c.out.includes("3 texts") && c.out.includes("pt: 1 text,"), c);
+c = await cli(["patterns"]);
+step("cli patterns: the repeated ones, with their key", c.code === 0 && c.out.includes("2×") && c.out.includes("key: depend of→depend on") && !c.out.includes("Fazem"), c);
+c = await cli(["mistakes", "depend of→depend on"]);
+step("cli mistakes of a pattern", c.code === 0 && c.out.match(/ in: /g)?.length === 2 && c.out.includes("answer shown"), c);
+c = await cli(["search", "release"]);
+step("cli search", c.code === 0 && c.out.includes("The release will [depend of → depend on] the review") && !c.out.includes("Everything"), c);
+c = await cli(["search", "--category"]);
+step("cli: wrong usage is exit 2", c.code === 2 && (await cli(["nope"])).code === 2 && (await cli(["stats", "--from", "soon"])).code === 2, c);
+// an access token past its time: several commands at once refresh it once, and all of them go on
+const file = join(home, "inmargin/credentials.json");
+const stored = JSON.parse(readFileSync(file, "utf8"));
+stored.servers[API].tokens.expires_at = 0;
+writeFileSync(file, JSON.stringify(stored));
+const together = await Promise.all(Array.from({ length: 5 }, () => cli(["whoami"])));
+step("cli: an expired session is refreshed once by commands run together", together.every((r) => r.code === 0), together);
+step("cli: and it still works after", (await cli(["whoami"])).code === 0);
+c = await cli(["logout"]);
+step("cli logout", c.code === 0 && (await cli(["whoami"])).code === 3, c);
 
 console.log("\nagents ok");
 process.exit(0);

@@ -1,4 +1,4 @@
-// How an agent reaches the same memory: the MCP server (for Claude, ChatGPT, editors).
+// How an agent reaches the same memory: the MCP server (for Claude, ChatGPT, editors), or the CLI in a terminal.
 import { useState } from "react";
 
 const MCP = `${__MCP_URL__}/mcp`;
@@ -25,6 +25,13 @@ export function Agents() {
         <h2>Any MCP client</h2>
         <p className="muted small">Add a remote (streamable HTTP) server with this address. It signs in through OAuth on its own.</p>
         <Copy text={MCP} />
+      </section>
+      <section>
+        <h2>Terminal</h2>
+        <p className="muted small">The <code>inmargin</code> command (Node 22+), and the skill that teaches a coding agent to use it.</p>
+        <Copy text="npm i -g https://github.com/inmargin/inmargin/releases/download/cli/inmargin-cli.tgz" />
+        <Copy text="inmargin login" />
+        <Copy text="npx skills add inmargin/inmargin" />
       </section>
       <section>
         <h2>Tools</h2>

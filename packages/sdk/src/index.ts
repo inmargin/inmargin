@@ -14,6 +14,7 @@ export type Sample = Schemas["Sample"];
 export type Pattern = Schemas["Pattern"];
 export type CheckResult = Schemas["CheckResult"];
 export { InmarginError } from "./call";
+export { issueText, marked } from "./text";
 
 export type Options = {
   baseUrl: string;
