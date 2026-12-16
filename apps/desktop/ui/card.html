@@ -133,7 +133,7 @@
       if (document.getElementById("version")) {
         card.querySelectorAll("[data-tone]").forEach((b) => press(b, () => { tone = b.dataset.tone; render(view); }));
         showVersion(v);
-        press(document.getElementById("rw"), () => { const t = versions.get(tone); if (t) invoke("use_version", { text: t, target: v.target }).catch((e) => console.warn(e)); });
+        press(document.getElementById("rw"), () => { const t = versionOf(v, tone); if (t) invoke("use_version", { text: t, target: v.target }).catch((e) => console.warn(e)); });
       }
     }
     card.querySelectorAll("button[data-a]").forEach((b) => press(b, () => (b.dataset.a === "dictionary" ? addTerm(b) : act(Number(b.dataset.n), b.dataset.a))));
@@ -141,8 +141,9 @@
   }
   // Versions of the whole text: the fixes alone (here), the natural one (came with the check), and tones (asked for).
   const TONES = [["fixes", "Fixed"], ["natural", "Natural"], ["formal", "Formal"], ["concise", "Shorter"], ["casual", "Casual"]];
-  // Versions are for one sign-in, field and text (`target`): another one empties them, and an answer for an earlier
-  // one is dropped (the Rust side refuses to write it anyway).
+  // The first two follow the issues as they are now (one ignored isn't fixed); the tones are kept once written.
+  // They are for one sign-in, field, text and dictionary (`target`): another one empties them, and an answer for an
+  // earlier one is dropped (the Rust side refuses to write it anyway).
   let tone = "fixes", view = null, versionsOf = "";
   const versions = new Map();
   function justFixes(v) {
@@ -153,12 +154,11 @@
     }
     return t;
   }
+  const versionOf = (v, tone) => (tone === "fixes" ? justFixes(v) : tone === "natural" ? v.rewrite ?? justFixes(v) : versions.get(tone));
   function showVersion(v) {
     if (versionsOf !== v.target) { versions.clear(); versionsOf = v.target; }
-    if (!versions.has("fixes")) versions.set("fixes", justFixes(v));
-    if (!versions.has("natural")) versions.set("natural", v.rewrite ?? versions.get("fixes"));
     const el = document.getElementById("version"), use = document.getElementById("rw");
-    const t = versions.get(tone);
+    const t = versionOf(v, tone);
     if (t !== undefined) { el.className = "version"; el.textContent = t; use.disabled = false; return; }
     el.className = "version loading"; el.textContent = "Writing it…"; use.disabled = true;
     const asked = tone;

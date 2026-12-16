@@ -46,6 +46,40 @@ test("a double click on Remove removes the term, with no error", async ({ page, 
   await expect(page.locator(".error")).toHaveCount(0);
 });
 
+test("a double click on Remove removes one term, not the next one too", async ({ page, user }) => {
+  await page.getByRole("link", { name: "Dictionary" }).click();
+  for (const term of ["Ana", "Bia"]) {
+    await page.getByLabel("A name or a term").fill(term);
+    await page.getByRole("button", { name: "Add" }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: term })).toBeVisible();
+  }
+  const { x, y, width, height } = (await page.getByRole("button", { name: "Remove Ana" }).boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(page.locator(".dictionary li span")).toHaveText(["Bia"]);
+  // The second click of the two, once Bia's row is under the mouse.
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await expect(page.locator(".dictionary li span")).toHaveText(["Bia"]);
+});
+
+test("a term removed somewhere else meanwhile goes with no error", async ({ page, user }) => {
+  await page.getByRole("link", { name: "Dictionary" }).click();
+  await page.getByLabel("A name or a term").fill("Hompp");
+  await page.getByRole("button", { name: "Add" }).click();
+  const remove = page.getByRole("button", { name: "Remove Hompp" });
+  await expect(remove).toBeVisible();
+  await page.evaluate(async () => {
+    const headers = { authorization: `Bearer ${JSON.parse(localStorage.getItem("inmargin.tokens")!).access}` }, url = "http://localhost:41711/v1/dictionary";
+    const { items } = await (await fetch(url, { headers })).json();
+    await fetch(`${url}/${items[0].id}`, { method: "DELETE", headers });
+  });
+  await remove.click();
+  await expect(page.getByText("Nothing here yet")).toBeVisible();
+  await expect(page.locator(".error")).toHaveCount(0);
+});
+
 test("a person's dictionary isn't another's, and is there after signing in again", async ({ page, user }) => {
   const add = async (term: string) => {
     await page.getByRole("link", { name: "Dictionary" }).click();

@@ -1,5 +1,5 @@
 // The writer's dictionary: names and terms the checks leave alone, in every app and language.
-import type { Schemas } from "@inmargin/sdk";
+import { InmarginError, type Schemas } from "@inmargin/sdk";
 import { useEffect, useState } from "react";
 import { api } from "./api";
 
@@ -24,7 +24,8 @@ export function Dictionary() {
   };
   const remove = (t: Term) => {
     setError(null);
-    api.dictionary.delete(t.id).then(() => setItems((old) => old?.filter((x) => x.id !== t.id) ?? null), fail);
+    // Already gone (removed elsewhere meanwhile) is removed.
+    api.dictionary.delete(t.id).catch((e) => { if (!(e instanceof InmarginError && e.status === 404)) throw e; }).then(() => setItems((old) => old?.filter((x) => x.id !== t.id) ?? null), fail);
   };
 
   return (
@@ -38,7 +39,8 @@ export function Dictionary() {
       {error && <p className="error">{error}</p>}
       {!items ? !error && <p className="muted loading">Loading…</p>
         : !items.length ? <p className="muted">Nothing here yet. You can also add a word from the card InMargin opens on it.</p>
-        : <ul>{items.map((t) => <li key={t.id}><span>{t.term}</span><button className="quiet" aria-label={`Remove ${t.term}`} onClick={() => remove(t)}>Remove</button></li>)}</ul>}
+        // Not a double click's second one: the list has moved, it would remove the next term.
+        : <ul>{items.map((t) => <li key={t.id}><span>{t.term}</span><button className="quiet" aria-label={`Remove ${t.term}`} onClick={(e) => { if (e.detail < 2) remove(t); }}>Remove</button></li>)}</ul>}
     </article>
   );
 }

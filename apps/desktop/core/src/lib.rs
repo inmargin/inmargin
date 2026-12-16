@@ -125,6 +125,8 @@ pub struct Field {
     adopted: Option<String>,
     /// Written in another language than the one being learned: not checked, not remembered.
     pub foreign: bool,
+    /// How many times the dictionary changed under this text: a version written before isn't for it any more.
+    pub dictionary_changes: u32,
     debounce: Duration,
 }
 
@@ -135,7 +137,7 @@ impl Field {
     pub fn new(text: &str, now: Instant, debounce: Duration) -> Field {
         Field {
             text: text.to_string(), issues: Vec::new(), settled: Vec::new(), touched: Vec::new(), checked: None, in_flight: None,
-            last_edit: now, failed: false, rewrite: None, adopted: None, foreign: false, debounce,
+            last_edit: now, failed: false, rewrite: None, adopted: None, foreign: false, dictionary_changes: 0, debounce,
         }
     }
 
@@ -333,6 +335,7 @@ impl Field {
         self.checked = None;
         self.rewrite = None;
         self.failed = false;
+        self.dictionary_changes += 1;
     }
 
     /// The writer chose a version of the whole text and it is in the field now.

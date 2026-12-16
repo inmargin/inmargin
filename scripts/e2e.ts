@@ -464,6 +464,20 @@ if (FIELDS.includes("native")) {
     step(`added from the panel, the term stays in “${tone}”`, now.includes("The hompp is the best"), now);
     if ((await door("/state")).windows.card) await door("/panel", {});
   }
+  // An ignored issue isn't fixed in "Fixed" either, though the version was already shown.
+  s = await write(`It will depend of teh plan ${RUN}`);
+  await door("/panel", {});
+  await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 4000);
+  await Bun.sleep(500);
+  await press('[data-tone="fixes"]');
+  const dep = s.current.issues.findIndex((i: any) => i.original === "depend of");
+  await press(`[data-n="${dep}"][data-a="dismiss"]`);
+  await until(() => door("/state"), (s) => !open(s).includes("depend of"), 5000);
+  if (!(await door("/state")).card) await door("/panel", {});
+  await Bun.sleep(1000);
+  await press("#rw");
+  const ignored = await until(() => lab("/text?f=native"), (t: string) => !t.includes("teh"), 5000);
+  step("an ignored issue stays as written in “Fixed”", ignored.includes("depend of the plan"), ignored);
   await lab("/reset");
 }
 

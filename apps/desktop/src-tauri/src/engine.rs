@@ -203,16 +203,16 @@ pub struct CardView {
     pub pinned: bool,
     /// The field's text (the panel builds versions of it).
     pub text: String,
-    /// What a version is for: this sign-in, this field, this text (`target`). A version asked for another is dropped.
+    /// What a version is for: this sign-in, this field, this text, this dictionary (`target`). A version asked for another is dropped.
     pub target: String,
 }
 
-/// The sign-in, the field and its text, as one key: a version of the text (asked of the server, which takes a while) is
+/// The sign-in, the field, its text and the dictionary it was read with, as one key: a version of the text (asked of the server, which takes a while) is
 /// offered and written only while it is still this.
 pub fn target(c: &Current) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    c.field.text().hash(&mut h);
+    (c.field.text(), c.field.dictionary_changes).hash(&mut h);
     format!("{}:{:x}:{:x}", c.origin.session, c.focus.id, h.finish())
 }
 
