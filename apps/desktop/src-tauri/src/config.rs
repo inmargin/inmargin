@@ -23,6 +23,32 @@ const EXCLUDED: [(&str, &str); 18] = [
     ("pwsh.exe", "PowerShell"), ("conhost.exe", "Console Window Host"),
 ];
 
+/// Also never read to start with (since `defaults` 1): text and code editors, where what is typed is code or notes,
+/// not writing to be corrected. Any of them can be let back in from the settings.
+const EDITORS: [(&str, &str); 53] = [
+    ("com.microsoft.VSCode", "Visual Studio Code"), ("com.microsoft.VSCodeInsiders", "Visual Studio Code - Insiders"),
+    ("com.vscodium", "VSCodium"), ("com.todesktop.230313mzl4w4u92", "Cursor"), ("com.exafunction.windsurf", "Windsurf"),
+    ("dev.zed.Zed", "Zed"), ("dev.zed.Zed-Preview", "Zed Preview"), ("com.apple.dt.Xcode", "Xcode"),
+    ("com.sublimetext.4", "Sublime Text"), ("com.sublimetext.3", "Sublime Text 3"), ("com.apple.TextEdit", "TextEdit"),
+    ("com.barebones.bbedit", "BBEdit"), ("com.coteditor.CotEditor", "CotEditor"), ("com.panic.Nova", "Nova"),
+    ("com.macromates.TextMate", "TextMate"), ("org.vim.MacVim", "MacVim"), ("org.gnu.Emacs", "Emacs"),
+    ("com.jetbrains.intellij", "IntelliJ IDEA"), ("com.jetbrains.intellij.ce", "IntelliJ IDEA CE"),
+    ("com.jetbrains.pycharm", "PyCharm"), ("com.jetbrains.pycharm.ce", "PyCharm CE"), ("com.jetbrains.WebStorm", "WebStorm"),
+    ("com.jetbrains.goland", "GoLand"), ("com.jetbrains.rider", "Rider"), ("com.jetbrains.CLion", "CLion"),
+    ("com.jetbrains.PhpStorm", "PhpStorm"), ("com.jetbrains.rubymine", "RubyMine"), ("com.jetbrains.datagrip", "DataGrip"),
+    ("com.jetbrains.rustrover", "RustRover"), ("com.google.android.studio", "Android Studio"),
+    ("code.exe", "Visual Studio Code"), ("code - insiders.exe", "Visual Studio Code - Insiders"), ("vscodium.exe", "VSCodium"),
+    ("cursor.exe", "Cursor"), ("windsurf.exe", "Windsurf"), ("zed.exe", "Zed"), ("devenv.exe", "Visual Studio"),
+    ("sublime_text.exe", "Sublime Text"), ("notepad.exe", "Notepad"), ("notepad++.exe", "Notepad++"), ("gvim.exe", "Vim"),
+    ("idea64.exe", "IntelliJ IDEA"), ("pycharm64.exe", "PyCharm"), ("webstorm64.exe", "WebStorm"), ("goland64.exe", "GoLand"),
+    ("rider64.exe", "Rider"), ("clion64.exe", "CLion"), ("phpstorm64.exe", "PhpStorm"), ("rubymine64.exe", "RubyMine"),
+    ("datagrip64.exe", "DataGrip"), ("rustrover64.exe", "RustRover"), ("studio64.exe", "Android Studio"),
+    ("emacs.exe", "Emacs"),
+];
+
+/// Which of the lists above a settings file has been given: 0 before the editors, 1 with them.
+const DEFAULTS: u32 = 1;
+
 /// Browsers: in these, a field's page is asked for (on a Mac, the web area's AXURL; on Windows, the document's value),
 /// and a site can be paused. Seen giving the top page's address, also from a field in a frame: Chrome, Safari, Firefox
 /// and Edge on a Mac, Chrome on Windows. The others are Chromium, WebKit or Gecko too, taken to answer the same; one
@@ -61,6 +87,9 @@ pub struct Config {
     pub excluded: Vec<String>,
     /// Their names when they were excluded, for when the app can't be found to ask it.
     pub excluded_names: BTreeMap<String, String>,
+    /// The default exclusions this file has been given (`DEFAULTS`); missing in one from before the editors.
+    #[serde(default)]
+    pub defaults: u32,
     /// Sites never read, in any browser, with their subdomains ("google.com"): hosts only.
     pub excluded_sites: Vec<String>,
     pub paused: bool,
@@ -186,8 +215,23 @@ impl Config {
 
     /// An excluded app's name when the app itself can't be asked: the one it had, else its id.
     pub fn excluded_name(&self, id: &str) -> String {
-        let known = || EXCLUDED.iter().find(|(x, _)| *x == id).map(|(_, name)| name.to_string());
+        let known = || EXCLUDED.iter().chain(&EDITORS).find(|(x, _)| *x == id).map(|(_, name)| name.to_string());
         self.excluded_names.get(id).cloned().or_else(known).unwrap_or_else(|| id.into())
+    }
+
+    /// Brings settings saved by an older version up to today's defaults. The editors are excluded only for someone who
+    /// never changed the app list (it is still exactly the first defaults); a list someone made is left as it is.
+    pub fn upgrade(&mut self) {
+        if self.defaults < 1 {
+            let mut had: Vec<&str> = self.excluded.iter().map(String::as_str).collect();
+            let mut first: Vec<&str> = EXCLUDED.iter().map(|(id, _)| *id).collect();
+            had.sort_unstable();
+            first.sort_unstable();
+            if had == first {
+                self.excluded.extend(EDITORS.iter().map(|(id, _)| id.to_string()));
+            }
+        }
+        self.defaults = DEFAULTS;
     }
 
     pub fn memory(&self) -> &str {
@@ -208,8 +252,9 @@ impl Default for Config {
             account: None,
             native_language: "pt-BR".into(),
             hint_language: "en".into(),
-            excluded: EXCLUDED.iter().map(|(id, _)| id.to_string()).collect(),
+            excluded: EXCLUDED.iter().chain(&EDITORS).map(|(id, _)| id.to_string()).collect(),
             excluded_names: BTreeMap::new(),
+            defaults: DEFAULTS,
             excluded_sites: Vec::new(),
             paused: false,
             remember: true,
@@ -231,7 +276,9 @@ fn path() -> PathBuf {
 }
 
 pub fn load() -> Config {
-    std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let mut c: Config = std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    c.upgrade();
+    c
 }
 
 /// One writer at a time: a change is read, made and saved under this lock, so two changes (a token refresh and a
@@ -298,6 +345,30 @@ mod tests {
         assert_eq!(c.excluded_name("slack.exe"), "Slack");
         c.include("slack.exe");
         assert_eq!(c.excluded, ["com.apple.Terminal", "com.gone.app"]);
+    }
+
+    #[test]
+    fn editors_are_excluded_unless_the_list_was_changed() {
+        assert!(Config::default().excluded.iter().any(|x| x == "com.microsoft.VSCode"), "a new install");
+        assert_eq!(Config::default().excluded_name("code.exe"), "Visual Studio Code");
+
+        // Saved by 0.3.5, never touched (in another order): gets the editors, once.
+        let first: Vec<&str> = EXCLUDED.iter().rev().map(|(id, _)| *id).collect();
+        let mut c: Config = serde_json::from_value(serde_json::json!({ "excluded": first })).unwrap();
+        assert_eq!(c.defaults, 0);
+        c.upgrade();
+        assert_eq!((c.excluded.len(), c.defaults), (EXCLUDED.len() + EDITORS.len(), DEFAULTS));
+        c.include("com.microsoft.VSCode");
+        c.upgrade();
+        assert!(!c.excluded.iter().any(|x| x == "com.microsoft.VSCode"), "let back in, stays in");
+
+        // Someone who changed the list keeps it.
+        for list in [serde_json::json!(["com.apple.Terminal"]), serde_json::json!([]), serde_json::json!(["com.apple.Terminal", "slack.exe"])] {
+            let mut c: Config = serde_json::from_value(serde_json::json!({ "excluded": list.clone() })).unwrap();
+            c.upgrade();
+            assert_eq!(serde_json::json!(c.excluded), list);
+            assert_eq!(c.defaults, DEFAULTS);
+        }
     }
 
     #[test]
