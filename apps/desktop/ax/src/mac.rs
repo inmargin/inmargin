@@ -1,7 +1,7 @@
 // Plain Core Foundation / Accessibility calls with their status codes. Every element read has a short messaging
 // timeout, so a hung app costs at most that, once.
-use crate::{Field, Focus, Rect, Secure};
-use std::collections::HashSet;
+use crate::{Field, Focus, Page, Rect, Secure};
+use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
 
@@ -89,6 +89,8 @@ unsafe extern "C" {
     fn CFEqual(a: Ref, b: Ref) -> u8;
     fn CFGetTypeID(cf: Ref) -> usize;
     fn CFStringGetTypeID() -> usize;
+    fn CFURLGetTypeID() -> usize;
+    fn CFURLGetString(url: Ref) -> Ref;
     fn CFDictionaryCreate(alloc: Ref, keys: *const Ref, values: *const Ref, n: isize, kcb: *const c_void, vcb: *const c_void) -> Ref;
     fn CFStringCreateWithBytes(alloc: Ref, bytes: *const u8, len: isize, encoding: u32, external: u8) -> Ref;
     fn CFStringGetLength(s: Ref) -> isize;
@@ -226,13 +228,22 @@ pub fn prompt_trust() {
 }
 
 /// Apps whose tree was already switched on (Electron, Chrome build theirs only when asked).
-static AWAKE: Mutex<Option<HashSet<i32>>> = Mutex::new(None);
+/// And when: an app asked while it was still starting (Chrome opened while InMargin runs) ignores it, so one that has no
+/// focused element is asked again, every few seconds.
+static AWAKE: Mutex<Option<HashMap<i32, std::time::Instant>>> = Mutex::new(None);
+const WAKE_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Electron apps (Slack, VS Code…) and Chromium browsers expose their text only to assistive apps that say so.
-fn wake(app: &Cf, pid: i32) {
+/// `again`: the app showed no focused element, ask it once more (not more often than every `WAKE_AGAIN`).
+fn wake(app: &Cf, pid: i32, again: bool) {
     let mut g = AWAKE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let set = g.get_or_insert_with(HashSet::new);
-    if set.insert(pid) {
+    let map = g.get_or_insert_with(HashMap::new);
+    let due = match map.get(&pid) {
+        None => true,
+        Some(at) => again && at.elapsed() >= WAKE_AGAIN,
+    };
+    if due {
+        map.insert(pid, std::time::Instant::now());
         unsafe {
             app.set("AXManualAccessibility", kCFBooleanTrue);
             app.set("AXEnhancedUserInterface", kCFBooleanTrue);
@@ -281,8 +292,11 @@ pub fn frontmost_pid() -> Option<i32> {
 pub fn field(pid: i32) -> Option<(Field, Element)> {
     let app = Cf::owned(unsafe { AXUIElementCreateApplication(pid) })?;
     unsafe { AXUIElementSetMessagingTimeout(app.0, 0.25) };
-    wake(&app, pid);
-    let el = app.attr("AXFocusedUIElement")?;
+    wake(&app, pid, false);
+    let Some(el) = app.attr("AXFocusedUIElement") else {
+        wake(&app, pid, true);
+        return None;
+    };
     unsafe { AXUIElementSetMessagingTimeout(el.0, 0.25) };
     // No subrole is normal (most fields); a failed question is not: then it may be a password field.
     let role = el.attr_checked("AXRole");
@@ -588,6 +602,29 @@ impl Element {
                 "frame": pos.zip(size).map(|(p, s)| [p.x, p.y, s.w, s.h]), "children": kids })
         }
         walk(&self.0, depth)
+    }
+
+    /// The page the element is on: the outermost web area above it (a field in a frame belongs to the page around
+    /// it) and its AXURL, else its window's AXDocument (Safari's). Asks only the element's ancestors, never its value.
+    pub fn page(&self) -> Page {
+        let mut cur = Some(self.0.clone());
+        let mut area = None;
+        for _ in 0..80 {
+            let Some(e) = cur else { break };
+            match e.attr("AXRole").and_then(|r| r.string()).as_deref() {
+                Some("AXWebArea") => area = Some(e.clone()),
+                Some("AXWindow") | Some("AXApplication") => break,
+                _ => {}
+            }
+            cur = e.attr("AXParent");
+        }
+        let Some(area) = area else { return Page::NotWeb };
+        let url = |v: Cf| {
+            if unsafe { CFGetTypeID(v.0) == CFURLGetTypeID() } { string(unsafe { CFURLGetString(v.0) }) } else { v.string() }
+        };
+        let found = area.attr("AXURL").and_then(url).filter(|u| u.contains("://"))
+            .or_else(|| self.0.attr("AXWindow").and_then(|w| w.attr("AXDocument")).and_then(url).filter(|u| u.contains("://")));
+        found.map(Page::Url).unwrap_or(Page::Unknown)
     }
 
     /// What the element answers to: its attributes, and its parameterized ones (diagnostics).

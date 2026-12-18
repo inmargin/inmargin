@@ -5,7 +5,7 @@
 //! windows. Offsets are UTF-16 code units of the text the TextPattern reads; providers count "characters" their own
 //! way (a `\r\n`, an emoji), so a position is found by moving and then checked against the text before it.
 #![allow(non_upper_case_globals)]
-use super::{Field, Focus, Rect, Secure};
+use super::{Field, Focus, Page, Rect, Secure};
 use std::cell::RefCell;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -1005,6 +1005,37 @@ impl Element {
         Vec::new()
     }
 
+    /// The page the element is on: the outermost document above it (a field in a frame belongs to the page around it)
+    /// and its value, which browsers make the page's address (Chromium's ValuePattern; Firefox's through MSAA).
+    /// Asks only the element's ancestors, never its value.
+    pub fn page(&self) -> Page {
+        let Some(a) = uia() else { return Page::Unknown };
+        let Ok(w) = (unsafe { a.ControlViewWalker() }) else { return Page::Unknown };
+        let Ok(root) = (unsafe { a.GetRootElement() }) else { return Page::Unknown };
+        let value = |e: &IUIAutomationElement| -> Option<String> {
+            let v = unsafe { e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }.ok().and_then(|p| unsafe { p.CurrentValue() }.ok());
+            let l = || unsafe { e.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId) }.ok().and_then(|p| unsafe { p.CurrentValue() }.ok());
+            [v, l()].into_iter().flatten().map(|b| b.to_string()).find(|u| u.contains("://"))
+        };
+        let mut cur = Some(self.el.clone());
+        let mut doc: Option<Option<String>> = None;
+        for _ in 0..80 {
+            let Some(e) = cur else { break };
+            if unsafe { a.CompareElements(&e, &root) }.map(|b| b.as_bool()).unwrap_or(false) {
+                break;
+            }
+            if unsafe { e.CurrentControlType() }.ok() == Some(UIA_DocumentControlTypeId) {
+                doc = Some(value(&e));
+            }
+            cur = unsafe { w.GetParentElement(&e) }.ok();
+        }
+        match doc {
+            None => Page::NotWeb,
+            Some(Some(u)) => Page::Url(u),
+            Some(None) => Page::Unknown,
+        }
+    }
+
     /// The element's subtree, a few levels deep (diagnostics).
     pub fn tree(&self, depth: usize) -> serde_json::Value {
         fn walk(w: &IUIAutomationTreeWalker, el: &IUIAutomationElement, depth: usize) -> serde_json::Value {
@@ -1081,6 +1112,18 @@ impl Element {
         unsafe { a.CompareElements(&f, &self.el) }.is_ok_and(|b| b.as_bool()) && frontmost_pid() == Some(self.pid)
     }
 
+    fn selected_is(&self, original: &str) -> bool {
+        self.selected_text().is_some_and(|t| crate::loose(&t) == crate::loose(original))
+    }
+
+    /// Waits (briefly) for the app to show `original` selected; whoever writes still looks by itself.
+    fn wait_selected(&self, original: &str) {
+        let until = Instant::now() + Duration::from_millis(500);
+        while !self.selected_is(original) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
         let expected = splice(&before, start, end, with);
         let wait_for = |ms: u64| {
@@ -1099,10 +1142,12 @@ impl Element {
         });
         tried.push(format!("select:{selected}"));
         if selected {
+            // Chromium says yes to a selection and shows it a moment later (about 20 ms): until then it is the old one.
+            self.wait_selected(original);
             crate::write_delay();
             // The last look before writing: the same text, and the words still selected. Anything else (typed, moved
             // meanwhile) stops here, without trying another way.
-            if !self.text().is_some_and(|t| Self::same(&t, &before)) || !self.selected_text().is_some_and(|t| crate::loose(&t) == crate::loose(original)) {
+            if !self.text().is_some_and(|t| Self::same(&t, &before)) || !self.selected_is(original) {
                 return Err("the field changed before the fix was written".into());
             }
             if let Some(h) = self.native_edit() {

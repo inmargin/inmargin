@@ -51,7 +51,7 @@ if (FIELDS.some((f) => f.startsWith("chrome-"))) {
 }
 const tokens = await signUp(AUTH, API);
 await door("/session", { ...tokens, api_url: API, auth_url: AUTH });
-await door("/settings", { paused: false, remember: true });
+await door("/settings", { paused: false, remember: true, excluded_sites: [] });   // a site left excluded would hide the lab's Chrome page
 const im = createClient({ baseUrl: API, token: tokens.access_token });
 step("the app is signed in", (await until(() => door("/state"), (s) => s.signed_in)).signed_in);
 
@@ -334,6 +334,69 @@ if (FIELDS.includes("native")) {
   await onSettings(`for (const bundle of ["com.example.gone", "${LAB_APP}"]) await invoke("include_app", { bundle });`);
 }
 
+// ── Pausing on a site from a browser's panel (the lab's Chrome page is on 127.0.0.1), and in Settings.
+if (FIELDS.includes("chrome-textarea")) {
+  console.log("\n── pause on a site");
+  const SITE = "127.0.0.1";
+  const pressOn = (id: string) => door("/eval", { label: "card", js: `document.getElementById(${JSON.stringify(id)}).dispatchEvent(new PointerEvent("pointerdown", { button: 0 }))` });
+  const onSettings = (js: string) => door("/eval", { label: "settings", js: `(async () => { ${js} })()` });
+  const inChrome = async () => {
+    for (let tries = 0; tries < 4; tries++) {
+      await door("/front", { pid: chromePid });
+      await lab("/focus?f=chrome-textarea");
+      const s = await until(() => door("/state"), (s) => s.current?.bundle === CHROME || /site/.test(s.idle_reason ?? ""), 2500);
+      if (s.current?.bundle === CHROME || /site/.test(s.idle_reason ?? "")) return s;
+    }
+    return door("/state");
+  };
+  await door("/settings", { excluded_sites: [] });
+  await lab("/reset");
+  await inChrome();
+  await lab(`/type?f=chrome-textarea&text=${encodeURIComponent(`${BASE} site`)}`);
+  // This text, not the field's last one: that one is still "checked" for a moment, and the panel closes as it goes.
+  await until(() => door("/state"), (s) => same(s.current?.text, `${BASE} site`) && s.current.status === "checked", 20000);
+  await door("/panel", {});
+  let s = await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 5000);
+  await Bun.sleep(300);   // the page draws it
+  step("a browser's panel offers to pause the site", s.card_view?.site === SITE, s.card_view?.site ?? s.idle_reason);
+  if (SHOTS) await door("/screenshot", { path: `${SHOTS}/site-panel.png` });
+  await pressOn("pause");
+  s = await until(() => door("/state"), (s) => !!s.notice && !s.current, 5000);
+  step("Pause on the site: nothing is read there, and the card says how to undo it", s.notice?.site === SITE && /site is excluded/.test(s.idle_reason ?? ""), { notice: s.notice, idle: s.idle_reason });
+  if (SHOTS) await door("/screenshot", { path: `${SHOTS}/site-paused.png` });
+  await Bun.sleep(300);
+  await pressOn("undo");
+  s = await until(() => door("/state"), (s) => s.current?.bundle === CHROME && !s.notice, 5000);
+  step("Undo reads the site again", s.current?.bundle === CHROME && !s.notice, s.idle_reason);
+
+  // The panel's Settings opens them, and the app goes on answering (on Windows it froze: a window made on the main thread).
+  await door("/panel", {});
+  await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 5000);
+  await Bun.sleep(300);   // the page draws it
+  await pressOn("settings");
+  await Bun.sleep(1500);
+  const answers = await fetch(`${APPDOOR}/state`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).catch(() => null);
+  const settingsOpen = await fetch(`${APPDOOR}/eval`, { method: "POST", body: JSON.stringify({ label: "settings", js: "0" }), signal: AbortSignal.timeout(5000) }).then((r) => r.ok).catch(() => false);
+  step("the panel's Settings opens them, and the app goes on answering", !!answers && !answers.card && settingsOpen, { answers: !!answers, card: answers?.card, settingsOpen });
+
+  // Added in Settings (an address, kept as its host), then removed there.
+  await door("/settings-window", {});
+  await Bun.sleep(1500);   // a window just made loads its page
+  await onSettings(`document.getElementById("site").value = "http://${SITE}:41717/page?x=1"; document.getElementById("site-form").requestSubmit();
+    while (!document.querySelector('#sites [data-site="${SITE}"]')) await new Promise((r) => setTimeout(r, 100));
+    document.querySelector('#sites [data-site="${SITE}"]').scrollIntoView({ block: "center" });`);
+  s = await inChrome();
+  s = await until(() => door("/state"), (s) => /site is excluded/.test(s.idle_reason ?? ""), 4000);
+  step("a site added in Settings isn't read", /site is excluded \(127\.0\.0\.1\)/.test(s.idle_reason ?? ""), s.idle_reason || s.current?.bundle);
+  if (SHOTS) await door("/screenshot", { path: `${SHOTS}/site-settings.png` });
+  await onSettings(`document.querySelector('#sites [data-site="${SITE}"]').dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));`);
+  s = await inChrome();
+  s = await until(() => door("/state"), (s) => s.current?.bundle === CHROME, 4000);
+  step("…and removed there, it is read again", s.current?.bundle === CHROME && (await door("/state")).idle_reason === "", s.idle_reason);
+  await door("/settings", { excluded_sites: [] });
+  await lab("/reset");
+}
+
 // ── A text longer than its field: what is drawn stays on the part that is seen.
 if (FIELDS.includes("native")) {
   console.log("\n── a text longer than its field");
@@ -478,6 +541,106 @@ if (FIELDS.includes("native")) {
   await press("#rw");
   const ignored = await until(() => lab("/text?f=native"), (t: string) => !t.includes("teh"), 5000);
   step("an ignored issue stays as written in “Fixed”", ignored.includes("depend of the plan"), ignored);
+  await lab("/reset");
+}
+
+// ── Fixes one after another in a browser field: Chromium shows a new selection a moment after taking it, and a fix
+// written by a single quick look failed about half the time on Windows. One try can't tell; six can.
+for (const field of FIELDS.filter((f) => f === "chrome-textarea" || f === "chrome-editable")) {
+  console.log(`\n── fixes in a row: ${field}`);
+  const results: string[] = [];
+  const written = async (k: number | string) => {
+    await lab("/reset");
+    for (let tries = 0, active = ""; tries < 4 && active !== field; tries++) {
+      await door("/front", { pid: chromePid });
+      await lab(`/focus?f=${field}`);
+      active = await until(() => lab(`/active?f=${field}`), (a) => a === field, 2500);
+    }
+    const text = `It will depend of the plan ${RUN} ${field.slice(7)} ${k}`;
+    await lab(`/type?f=${field}&text=${encodeURIComponent(text)}`);
+    const s = await until(() => door("/state"), (s) => s.current?.text === text && s.current.status === "checked", 20000);
+    return { text, n: (s.current?.issues ?? []).findIndex((i: any) => i.original === "depend of") };
+  };
+  for (let k = 1; k <= 6; k++) {
+    const { text, n } = await written(k);
+    const r = await door("/action", { n, action: "accept" });
+    const want = text.replace("depend of", "depend on");
+    const now = await until(() => lab(`/text?f=${field}`), (t) => t === want, 3000);
+    results.push(now === want ? "ok" : r.error ?? now);
+  }
+  step("every fix is written", results.every((r) => r === "ok"), results);
+  // Typed over while the fix waits to be written: waiting for the selection must not turn into writing anyway.
+  const { n } = await written("mid");
+  await door("/write-delay", { ms: 3000 });
+  const applying = door("/action", { n, action: "accept" });
+  await Bun.sleep(1500);
+  await lab(`/type?f=${field}&text=${encodeURIComponent(" typed meanwhile")}`);
+  const r = await applying;
+  await door("/write-delay", { ms: 0 });
+  const now = await lab(`/text?f=${field}`);
+  step("…but not over what was typed meanwhile", n >= 0 && !!r.error && /typed meanwhile/.test(now) && !/depend on/.test(now), r.error ?? now);
+  await lab("/reset");
+}
+
+// ── Both in one browser field: a term in the dictionary, then the site paused and read again (the term stays left alone).
+for (const field of FIELDS.filter((f) => f === "chrome-textarea" || f === "chrome-editable")) {
+  console.log(`\n── dictionary and a paused site: ${field}`);
+  const SITE = "127.0.0.1";
+  const press = (selector: string) => door("/eval", { label: "card", js: `document.querySelector('${selector}').dispatchEvent(new PointerEvent("pointerdown", { button: 0 }))` });
+  const open = (s: any): string[] => (s.current?.issues ?? []).filter((i: any) => i.action === "none").map((i: any) => i.original);
+  const terms = async () => (await im.dictionary.list()).items.map((t) => t.term);
+  const shot = async (name: string) => { if (SHOTS) { await Bun.sleep(500); await door("/screenshot", { path: `${SHOTS}/both-${field}-${name}.png` }); } };
+  const panel = async () => {
+    await door("/panel", {});
+    const s = await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 5000);
+    await Bun.sleep(500);   // the page draws it
+    return s;
+  };
+  await door("/settings", { excluded_sites: [] });
+  for (const t of (await im.dictionary.list()).items) await im.dictionary.delete(t.id);
+  await until(() => door("/state"), (s) => s.dictionary?.length === 0, 75000);
+  await lab("/reset");
+  for (let tries = 0, active = ""; tries < 4 && active !== field; tries++) {
+    await door("/front", { pid: chromePid });
+    await lab(`/focus?f=${field}`);
+    active = await until(() => lab(`/active?f=${field}`), (a) => a === field, 2500);
+  }
+  const text = `The hompp will depend of the plan ${RUN} ${field.slice(7)}`;
+  await lab(`/type?f=${field}&text=${encodeURIComponent(text)}`);
+  let s = await until(() => door("/state"), (s) => s.current?.text === text && s.current.status === "checked", 20000);
+  step("a name and a mistake are marked", ["hompp", "depend of"].every((w) => open(s).includes(w)), open(s));
+  s = await panel();
+  const n = s.current.issues.findIndex((i: any) => i.original === "hompp");
+  step("one panel offers the dictionary and the pause", s.card_view?.terms?.[n] === "hompp" && s.card_view?.site === SITE, { terms: s.card_view?.terms, site: s.card_view?.site });
+  await shot("1-panel");
+  await press(`[data-n="${n}"][data-a="dictionary"]`);
+  s = await until(() => door("/state"), (s) => s.current?.status === "checked" && !open(s).includes("hompp"), 20000);
+  step("added, the term isn't marked; the mistake is", s.current?.status === "checked" && !open(s).includes("hompp") && open(s).includes("depend of"), open(s));
+  await shot("2-added");
+
+  if (!(await door("/state")).windows.card) await panel();
+  await press("#pause");
+  s = await until(() => door("/state"), (s) => !!s.notice && !s.current, 5000);
+  step("paused, the field isn't read", !s.current && /site is excluded/.test(s.idle_reason ?? "") && !s.paint.visible, { idle: s.idle_reason, marks: s.paint.marks.length });
+  await shot("3-paused");
+  const kept = (await im.samples.list({ limit: 200 })).items.length;
+  const more = " and teh hompp";   // written while paused: nothing may see it until the site is read again
+  await lab(`/type?f=${field}&text=${encodeURIComponent(more)}`);
+  await Bun.sleep(3000);
+  s = await door("/state");
+  step("…nor what is written meanwhile", !s.current && /site is excluded/.test(s.idle_reason ?? "") && !JSON.stringify(s).includes("teh hompp"), s.idle_reason);
+  step("…and nothing is kept", (await im.samples.list({ limit: 200 })).items.length === kept);
+  step("the dictionary keeps the term", (await terms()).join() === "hompp", await terms());
+
+  step("the card still offers Undo", !!s.notice, s.notice);
+  await press("#undo");
+  s = await until(() => door("/state"), (s) => s.current?.status === "checked" && s.current.text.includes("teh"), 20000);
+  step("Undo reads the field again, as it is now", s.current?.bundle === CHROME && s.current.text.includes("depend of") && s.current.text.includes("teh hompp"), s.current?.text ?? s.idle_reason);
+  step("the term still isn't marked, the mistakes are", !open(s).includes("hompp") && ["depend of", "teh"].every((w) => open(s).includes(w)), open(s));
+  await panel();
+  await shot("4-undone");
+  await door("/panel", {});
+  for (const t of (await im.dictionary.list()).items) await im.dictionary.delete(t.id);
   await lab("/reset");
 }
 

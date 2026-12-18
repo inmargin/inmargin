@@ -116,6 +116,9 @@ pub struct View {
     native_language: String,
     hint_language: String,
     excluded: Vec<String>,
+    excluded_sites: Vec<String>,
+    /// The same, as people write them ("münchen.de"), to show.
+    excluded_site_names: Vec<String>,
     idle_reason: String,
     last_error: Option<String>,
     last_check: Option<(String, u64)>,
@@ -132,7 +135,7 @@ pub fn view(state: &Shared) -> View {
         version: env!("CARGO_PKG_VERSION").to_string(), update: update::available(),
         app: config::APP, name: config::NAME, dev: config::DEV, trusted: s.trusted, signed_in: c.refresh_token.is_some() || c.access_token.is_some(),
         email: c.email, paused: c.paused, launch_at_login: c.launch_at_login, remember: c.remember, memory, api_url: c.api_url, auth_url: c.auth_url,
-        native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded,
+        native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded, excluded_site_names: c.excluded_sites.iter().map(|s| inmargin_core::site::shown(s)).collect(), excluded_sites: c.excluded_sites,
         idle_reason: s.idle_reason.clone(), last_error: s.last_error.clone(), last_check: s.last_check.clone(),
         focused: s.current.as_ref().map(|c| ax::name_of(c.focus.pid)), sent: s.sent, pending: api::pending(),
     }
@@ -150,6 +153,7 @@ pub struct Settings {
     native_language: Option<String>,
     hint_language: Option<String>,
     excluded: Option<Vec<String>>,
+    excluded_sites: Option<Vec<String>>,
     paused: Option<bool>,
     launch_at_login: Option<bool>,
     remember: Option<bool>,
@@ -168,6 +172,10 @@ fn apply(c: &mut config::Config, s: Settings) {
     if let Some(v) = s.native_language { c.native_language = v; }
     if let Some(v) = s.hint_language { c.hint_language = v; }
     if let Some(v) = s.excluded { c.excluded = v.into_iter().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).collect(); }
+    if let Some(v) = s.excluded_sites {
+        c.excluded_sites.clear();
+        for site in v { c.exclude_site(&site); }
+    }
     if let Some(v) = s.paused { c.paused = v; }
     if let Some(v) = s.launch_at_login { c.launch_at_login = v; }
     if let Some(v) = s.remember { c.remember = v; }
@@ -454,8 +462,32 @@ fn exclude_app(state: State<Shared>, bundle: String, name: String) -> Result<(),
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let pid = s.current.as_ref().filter(|c| c.focus.bundle == bundle).map(|c| c.focus.pid);
     if let (Some(card), Some(pid)) = (s.card.take(), pid) {
-        s.notice = Some(engine::Notice::paused(&bundle, &name, pid, card.anchor));
+        s.notice = Some(engine::Notice::paused(&bundle, &name, None, pid, card.anchor));
     }
+    Ok(())
+}
+
+/// The site joins the never-read list, in every browser: "Pause on this site" in a browser's panel, or the settings
+/// (what was typed there: "docs.google.com", or an address). Says which site it took.
+#[tauri::command]
+fn exclude_site(state: State<Shared>, site: String) -> Result<String, String> {
+    let mut taken = None;
+    config::update(|c| taken = c.exclude_site(&site)).map_err(|e| e.to_string())?;
+    let taken = taken.ok_or_else(|| format!("\"{}\" isn't a site. Type one like docs.google.com.", site.trim()))?;
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let on = s.current.as_ref().filter(|c| c.site.as_deref() == Some(taken.as_str())).map(|c| (c.focus.bundle.clone(), c.focus.pid));
+    if let (Some(card), Some((bundle, pid))) = (s.card.as_ref().map(|c| c.anchor), on) {
+        s.card = None;
+        s.notice = Some(engine::Notice::paused(&bundle, &ax::name_of(pid), Some(&taken), pid, card));
+    }
+    Ok(taken)
+}
+
+/// Reads on that site again.
+#[tauri::command]
+fn include_site(state: State<Shared>, site: String) -> Result<(), String> {
+    config::update(|c| c.include_site(&site)).map_err(|e| e.to_string())?;
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notice = None;
     Ok(())
 }
 
@@ -504,10 +536,13 @@ async fn other_apps() -> Result<Vec<AppRow>, String> {
     tauri::async_runtime::spawn_blocking(list).await.map_err(|e| e.to_string())
 }
 
+/// Async: on Windows a synchronous command runs on the main thread, and making a window from there never returns
+/// (the panel's Settings froze the app).
 #[tauri::command]
-fn open_settings(app: AppHandle, state: State<Shared>) {
+async fn open_settings(app: AppHandle, state: State<'_, Shared>) -> Result<(), String> {
     clear_card(&state);
     show_settings(&app);
+    Ok(())
 }
 
 fn anyhow_issue(len: usize, n: usize) -> Result<(), String> {
@@ -850,7 +885,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, sign_in, sign_out, request_permission, card_action, apply_rewrite, badge_click, close_card,
-            card_height, open_portal, open_dictionary, card_nav, exclude_app, include_app, excluded_apps, other_apps, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update, later_update
+            card_height, open_portal, open_dictionary, card_nav, exclude_app, include_app, exclude_site, include_site, excluded_apps, other_apps, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update, later_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running InMargin");

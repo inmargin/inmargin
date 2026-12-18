@@ -24,6 +24,8 @@ pub struct Current {
     pub language: Option<String>,
     pub focus: Focus,
     pub el: Element,
+    /// The site the field is on, in a browser ("docs.google.com"): only the host, never the address.
+    pub site: Option<String>,
     /// The sign-in this field was read under: its checks, its card's requests and what it sends belong to it.
     pub origin: config::Origin,
     pub field: Field,
@@ -108,6 +110,10 @@ pub struct Notice {
     mode: &'static str,
     app: String,
     app_name: String,
+    /// A site was paused, not the app.
+    site: Option<String>,
+    /// That site as people write it ("münchen.de").
+    site_name: Option<String>,
     #[serde(skip)]
     pid: i32,
     #[serde(skip)]
@@ -119,8 +125,12 @@ pub struct Notice {
 }
 
 impl Notice {
-    pub fn paused(app: &str, app_name: &str, pid: i32, anchor: Rect) -> Notice {
-        Notice { mode: "paused", app: app.into(), app_name: app_name.into(), pid, anchor, rect: fit(CardMode::Panel, anchor, 120.0), until: Instant::now() + NOTICE_FOR }
+    pub fn paused(app: &str, app_name: &str, site: Option<&str>, pid: i32, anchor: Rect) -> Notice {
+        Notice {
+            mode: "paused", app: app.into(), app_name: app_name.into(), site: site.map(Into::into),
+            site_name: site.map(inmargin_core::site::shown), pid, anchor,
+            rect: fit(CardMode::Panel, anchor, 120.0), until: Instant::now() + NOTICE_FOR,
+        }
     }
 }
 
@@ -200,6 +210,10 @@ pub struct CardView {
     pub status: Status,
     pub app: String,
     pub app_name: String,
+    /// The site the field is on, when it can be paused on its own.
+    pub site: Option<String>,
+    /// That site as people write it ("münchen.de").
+    pub site_name: Option<String>,
     pub pinned: bool,
     /// The field's text (the panel builds versions of it).
     pub text: String,
@@ -375,9 +389,16 @@ pub trait Source {
     fn bundle(&self, pid: i32) -> String;
     /// Identifies the app's focused element; reads nothing of its value.
     fn field(&self, pid: i32) -> Option<(ax::Field, Self::El)>;
+    /// The page it is on, in a browser; reads nothing of its value.
+    fn page(&self, f: &ax::Field, el: &Self::El) -> ax::Page;
     /// Reads its text and selection.
     fn read(&self, f: &ax::Field, el: &Self::El) -> Focus;
 }
+
+/// The last field's page and when it was asked: walking up a page's tree each tick costs, and a page doesn't change
+/// under a field (another page is another field).
+static PAGE: std::sync::Mutex<Option<(u64, Instant, ax::Page)>> = std::sync::Mutex::new(None);
+const PAGE_FOR: Duration = Duration::from_secs(1);
 
 pub struct Ax;
 
@@ -392,6 +413,15 @@ impl Source for Ax {
     fn field(&self, pid: i32) -> Option<(ax::Field, Element)> {
         ax::field(pid)
     }
+    fn page(&self, f: &ax::Field, el: &Element) -> ax::Page {
+        let mut g = PAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, _, p)) = g.as_ref().filter(|(id, at, _)| *id == f.id && at.elapsed() < PAGE_FOR) {
+            return p.clone();
+        }
+        let p = el.page();
+        *g = Some((f.id, Instant::now(), p.clone()));
+        p
+    }
     fn read(&self, f: &ax::Field, el: &Element) -> Focus {
         el.read(f)
     }
@@ -402,12 +432,14 @@ pub enum Capture<E> {
     Idle(String),
     /// Our own window is in front (a click on the card): leave everything as it is.
     Own,
-    Read(Focus, E),
+    /// What was read, and the site it is on (in a browser).
+    Read(Focus, E, Option<String>),
 }
 
 /// The capture policy, applied before anything in a field is read: nothing while paused; then the app (ours, or one
-/// excluded) before its focused element is even asked for; then the field (a password field, or one that couldn't be
-/// told apart from one) before its value is. Only a text field that passes all of it is read.
+/// excluded) before its focused element is even asked for; then, in a browser, the site (one excluded, or a page
+/// whose address can't be had while some are); then the field (a password field, or one that couldn't be told apart
+/// from one) before its value is. Only a text field that passes all of it is read.
 pub fn capture<S: Source>(src: &S, cfg: &config::Config, own: i32) -> Capture<S::El> {
     if cfg.paused {
         return Capture::Idle("paused".into());
@@ -421,6 +453,21 @@ pub fn capture<S: Source>(src: &S, cfg: &config::Config, own: i32) -> Capture<S:
         return Capture::Idle(format!("this app is excluded ({bundle})"));
     }
     let Some((f, el)) = src.field(pid) else { return Capture::Idle("nothing focused".into()) };
+    let site = if config::is_browser(&bundle) {
+        match src.page(&f, &el) {
+            ax::Page::Url(u) => {
+                let site = inmargin_core::site::of(&u);
+                if let Some(x) = site.as_deref().and_then(|h| inmargin_core::site::excluded(h, &cfg.excluded_sites)) {
+                    return Capture::Idle(format!("this site is excluded ({x})"));
+                }
+                site
+            }
+            ax::Page::Unknown if !cfg.excluded_sites.is_empty() => return Capture::Idle("can't tell which site this is".into()),
+            _ => None,
+        }
+    } else {
+        None
+    };
     match f.secure {
         ax::Secure::Yes => return Capture::Idle("password field".into()),
         ax::Secure::Unknown => return Capture::Idle("can't tell whether it's a password field".into()),
@@ -433,7 +480,7 @@ pub fn capture<S: Source>(src: &S, cfg: &config::Config, own: i32) -> Capture<S:
     if focus.text.is_none() {
         return Capture::Idle(format!("not a text field ({} in {})", focus.role, focus.bundle));
     }
-    Capture::Read(focus, el)
+    Capture::Read(focus, el, site)
 }
 
 /// Why nothing is followed before even looking, or "".
@@ -579,7 +626,7 @@ impl State {
     }
 
     /// Takes in what was read this tick; returns what was sent and goes to the memory (with its app and language).
-    fn observe(&mut self, f: Focus, el: Element, origin: &config::Origin, language: Option<String>, now: Instant) -> Vec<(inmargin_core::Sent, String, Option<String>, config::Origin)> {
+    fn observe(&mut self, f: Focus, el: Element, site: Option<String>, origin: &config::Origin, language: Option<String>, now: Instant) -> Vec<(inmargin_core::Sent, String, Option<String>, config::Origin)> {
         let text = f.text.clone().unwrap_or_default();
         let mut out = Vec::new();
         self.idle_reason.clear();
@@ -592,6 +639,7 @@ impl State {
             }
             c.focus = f.clone();
             c.el = el;
+            c.site = site;
             if typed && self.card.as_ref().is_some_and(|k| k.mode == CardMode::Issue) {
                 self.card = None;
             }
@@ -616,7 +664,7 @@ impl State {
         }
         self.card = None;
         let field = Field::new(&text, now - DEBOUNCE, DEBOUNCE);
-        self.current = Some(Current { language, focus: f, el, origin: origin.clone(), field, rects: Vec::new() });
+        self.current = Some(Current { language, focus: f, el, site, origin: origin.clone(), field, rects: Vec::new() });
         out
     }
 }
@@ -669,7 +717,7 @@ fn follow(app: AppHandle, state: Shared) {
         if notice.is_some_and(|(pid, until)| Instant::now() > until || ax::frontmost_pid().is_some_and(|p| p != pid && p != own)) {
             state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notice = None;
         }
-        let (f, el) = match capture(&Ax, &cfg, own) {
+        let (f, el, site) = match capture(&Ax, &cfg, own) {
             Capture::Own => {
                 hover(&app, &state);
                 continue;
@@ -678,7 +726,7 @@ fn follow(app: AppHandle, state: Shared) {
                 idle(&app, &state, &why);
                 continue;
             }
-            Capture::Read(f, el) => (f, el),
+            Capture::Read(f, el, site) => (f, el, site),
         };
         let Some(origin) = origin else { continue };
         let now = Instant::now();
@@ -702,7 +750,7 @@ fn follow(app: AppHandle, state: Shared) {
             if s.moving {
                 s.card = None;
             }
-            let sent = s.observe(f, el, &origin, seen.2.clone(), now);
+            let sent = s.observe(f, el, site, &origin, seen.2.clone(), now);
             let c = s.current.as_mut().unwrap();
             let due = c.field.due(now);
             // Already checked lately (the same words, here or in another field): the answer again, no call.
@@ -821,7 +869,8 @@ pub fn card_view(s: &State) -> Option<CardView> {
     let terms = issues.iter().filter_map(|(n, i)| Some((*n, inmargin_core::dictionary::term_of(i)?))).collect();
     Some(CardView {
         mode: card.mode, issue, position, issues, terms, rewrite: c.field.rewrite.clone(), status: c.field.status(), app: c.focus.bundle.clone(),
-        app_name: ax::name_of(c.focus.pid), pinned: card.pinned, text: c.field.text().to_string(), target: target(c),
+        app_name: ax::name_of(c.focus.pid), site: c.site.clone(),
+        site_name: c.site.as_deref().map(inmargin_core::site::shown), pinned: card.pinned, text: c.field.text().to_string(), target: target(c),
     })
 }
 
@@ -1073,13 +1122,15 @@ mod tests {
         bundle: &'static str,
         secure: ax::Secure,
         is_text: bool,
+        page: ax::Page,
         fields: Cell<usize>,
+        pages: Cell<usize>,
         reads: Cell<usize>,
     }
 
     impl Fake {
         fn new(bundle: &'static str) -> Fake {
-            Fake { pid: 42, bundle, secure: ax::Secure::No, is_text: true, fields: Cell::new(0), reads: Cell::new(0) }
+            Fake { pid: 42, bundle, secure: ax::Secure::No, is_text: true, page: ax::Page::NotWeb, fields: Cell::new(0), pages: Cell::new(0), reads: Cell::new(0) }
         }
     }
 
@@ -1096,6 +1147,10 @@ mod tests {
             let role = if self.is_text { "AXTextArea" } else { "AXButton" };
             Some((ax::Field { pid, bundle: self.bundle.into(), role: role.into(), is_text: self.is_text, secure: self.secure, frame: None, id: 7 }, ()))
         }
+        fn page(&self, _: &ax::Field, _: &()) -> ax::Page {
+            self.pages.set(self.pages.get() + 1);
+            self.page.clone()
+        }
         fn read(&self, f: &ax::Field, _: &()) -> Focus {
             self.reads.set(self.reads.get() + 1);
             Focus { pid: f.pid, bundle: f.bundle.clone(), role: f.role.clone(), secure: false, text: Some("hello there".into()), selection: Some((0, 0)), frame: None, id: f.id }
@@ -1109,7 +1164,7 @@ mod tests {
     #[test]
     fn an_allowed_text_field_is_read() {
         let f = Fake::new("com.apple.TextEdit");
-        assert!(matches!(capture(&f, &cfg(), 1), Capture::Read(ref x, ()) if x.text.as_deref() == Some("hello there")));
+        assert!(matches!(capture(&f, &cfg(), 1), Capture::Read(ref x, (), _) if x.text.as_deref() == Some("hello there")));
         assert_eq!(f.reads.get(), 1);
     }
 
@@ -1145,6 +1200,40 @@ mod tests {
         let f = Fake { is_text: false, ..Fake::new("com.apple.TextEdit") };
         assert!(matches!(capture(&f, &cfg(), 1), Capture::Idle(ref w) if w.contains("not a text field")));
         assert_eq!(f.reads.get(), 0);
+    }
+
+    fn on(page: &str) -> Fake {
+        Fake { page: ax::Page::Url(page.into()), ..Fake::new("com.google.Chrome") }
+    }
+
+    #[test]
+    fn an_excluded_site_isnt_read_and_the_others_in_that_browser_are() {
+        let c = config::Config { excluded_sites: vec!["google.com".into()], ..cfg() };
+        let f = on("https://docs.google.com/document/d/1/edit");
+        assert!(matches!(capture(&f, &c, 1), Capture::Idle(ref w) if w.contains("site is excluded (google.com)")));
+        assert_eq!(f.reads.get(), 0);
+        let f = on("https://www.linkedin.com/feed/");
+        assert!(matches!(capture(&f, &c, 1), Capture::Read(_, (), Some(ref s)) if s == "linkedin.com"));
+        // The browser's own fields (its address bar) aren't on a site.
+        let f = Fake::new("com.google.Chrome");
+        assert!(matches!(capture(&f, &c, 1), Capture::Read(_, (), None)));
+    }
+
+    #[test]
+    fn a_page_without_an_address_isnt_read_while_sites_are_excluded() {
+        let f = Fake { page: ax::Page::Unknown, ..Fake::new("com.apple.Safari") };
+        assert!(matches!(capture(&f, &cfg(), 1), Capture::Read(..)), "no site excluded: as before");
+        let c = config::Config { excluded_sites: vec!["x.com".into()], ..cfg() };
+        assert!(matches!(capture(&f, &c, 1), Capture::Idle(ref w) if w.contains("which site")));
+        assert_eq!(f.reads.get(), 1);
+    }
+
+    #[test]
+    fn only_browsers_are_asked_for_their_page() {
+        let f = Fake { page: ax::Page::Url("https://app.slack.com/".into()), ..Fake::new("com.tinyspeck.slackmacgap") };
+        let c = config::Config { excluded_sites: vec!["slack.com".into()], ..cfg() };
+        assert!(matches!(capture(&f, &c, 1), Capture::Read(_, (), None)));
+        assert_eq!(f.pages.get(), 0);
     }
 
     fn origin(session: &str, who: &str) -> config::Origin {
