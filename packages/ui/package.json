@@ -10,7 +10,8 @@
     "./tokens.css": "./src/tokens.css",
     "./components.css": "./src/components.css",
     "./margo": "./src/margo.ts",
-    "./mark": "./src/mark.ts"
+    "./mark": "./src/mark.ts",
+    "./font.woff2": "./node_modules/@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2"
   },
   "scripts": { "typecheck": "tsc --noEmit", "test": "bun test" },
   "dependencies": {

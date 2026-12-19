@@ -1,150 +1,126 @@
 <!doctype html>
-<html><head><meta charset="utf-8">
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="gen/design.css">
 <style>
-  :root { color-scheme: light dark; --ink: #1f2a44; --muted: #6b7385; --line: rgba(31,42,68,.12); --red: #d93a49; --blue: #3b6fe0; --green: #1f9d6b; --purple: #8e4ec6; --amber: #e0a100;
-    --wash: rgba(255,255,255,.55); }
-  @media (prefers-color-scheme: dark) { :root { --ink: #eef0f5; --muted: #b7bdc9; --line: rgba(255,255,255,.14); --wash: rgba(255,255,255,.08);
-    --red: #ff6b78; --green: #4cd69b; --blue: #6f95ff; --purple: #b98af0; --amber: #f2c14e; } }
   html { overflow-y: auto; } /* one scroll, the card's own, only past the tallest it gets */
-  html, body { margin: 0; background: transparent; font: 13px/1.4 -apple-system, system-ui, sans-serif; color: var(--ink); -webkit-user-select: none; cursor: default; }
-  .card { padding: 12px 14px 12px 17px; position: relative; }
-  /* Windows: an opaque card of its own, Windows 11's corners and type (no system material shows through). */
-  html.win { --surface: #fbfbfc; --wash: rgba(31,42,68,.06); }
-  @media (prefers-color-scheme: dark) { html.win { --surface: #26282e; --wash: rgba(255,255,255,.08); } }
-  html.win body { background: var(--surface); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); min-height: 100vh; box-sizing: border-box;
-    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-  html.win button { font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
-  /* The margin rule: the one thing to remember — red pencil for a mistake, blue for a suggestion. */
-  .card::before { content: ""; position: absolute; left: 7px; top: 12px; bottom: 12px; width: 3px; border-radius: 2px; background: var(--rule, var(--red)); }
-  .correctness { --rule: var(--red); } .words { --rule: var(--blue); } .clarity { --rule: var(--green); } .tone { --rule: var(--purple); }
-  .soft { --rule: var(--amber); }
-  .card.panel::before { display: none; } .card.panel { padding-left: 14px; }
-  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .kind { font-size: 12px; font-weight: 600; color: var(--muted); }
-  .note { font: 15px/1.38 ui-serif, "New York", Georgia, serif; margin: 3px 0 10px; text-wrap: pretty; }
-  .answer { font-size: 14px; margin: -2px 0 4px; }
-  del { color: var(--red); text-decoration-thickness: 1.5px; }
-  ins { color: var(--green); text-decoration: none; font-weight: 600; }
-  .why { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; text-wrap: pretty; }
-  .actions { display: flex; gap: 6px; align-items: center; }
-  button { font: 500 12.5px/1 -apple-system, system-ui, sans-serif; border: 0; border-radius: 6px; padding: 6px 11px; color: var(--ink); background: var(--wash);
-    box-shadow: inset 0 0 0 .5px var(--line); }
-  button.go { background: var(--blue); color: #fff; box-shadow: none; }
-  button.quiet { background: none; box-shadow: none; color: var(--muted); padding: 6px 4px; }
-  .actions > button:first-child + button.quiet { margin-left: auto; }
-  .actions { flex-wrap: nowrap; } .actions button { white-space: nowrap; }
-  button.dict { display: block; max-width: 100%; padding: 6px 0 0; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
-  button:hover { filter: brightness(1.06); } button:active { filter: brightness(.92); }
-  button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-  .x { background: none; box-shadow: none; color: var(--muted); font-size: 16px; padding: 0 2px; line-height: 1; }
-  .nav { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .nav button { background: none; box-shadow: none; color: var(--muted); padding: 2px 5px; font-size: 14px; line-height: 1; }
-  .nav button:hover { color: var(--ink); filter: none; }
-  kbd { font: 500 10.5px/1 -apple-system, system-ui; opacity: .7; margin-left: 6px; letter-spacing: .02em; }
-  button.go kbd { opacity: .8; }
-  .foot { display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: .5px solid var(--line); }
-  .foot button { background: none; box-shadow: none; color: var(--muted); padding: 4px 0; }
-  .foot button:hover { color: var(--ink); filter: none; }
-  h2 { font-size: 13px; font-weight: 600; margin: 0; }
-  .status { color: var(--muted); font-size: 12.5px; margin: 6px 0 2px; }
-  .list { margin: 6px 0 0; }
-  .item { position: relative; padding: 9px 0 9px 12px; border-top: .5px solid var(--line); }
-  .item::before { content: ""; position: absolute; left: 0; top: 11px; bottom: 11px; width: 3px; border-radius: 2px; background: var(--rule, var(--red)); }
-  .groups { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0 2px; font-size: 12px; color: var(--muted); }
-  .groups span { display: inline-flex; align-items: center; gap: 5px; }
-  .groups i { width: 8px; height: 8px; border-radius: 50%; background: var(--rule); }
-  .tabs { display: flex; gap: 2px; margin: 6px 0 8px; padding: 2px; border-radius: 7px; background: var(--wash); box-shadow: inset 0 0 0 .5px var(--line); }
-  .tabs button { flex: 1; background: none; box-shadow: none; padding: 5px 4px; font-size: 12px; color: var(--muted); }
-  .tabs button.on { background: var(--bg-tab, rgba(255,255,255,.9)); color: var(--ink); box-shadow: 0 .5px 1.5px rgba(31,42,68,.18); }
-  @media (prefers-color-scheme: dark) { .tabs button.on { --bg-tab: rgba(255,255,255,.14); } }
-  .version { min-height: 3em; }
-  .actions.all { margin: 8px 0 2px; } .actions.paused { margin-top: 10px; }
-  .version.loading { color: var(--muted); font-style: italic; }
-  .item .note { font-size: 14px; margin: 1px 0 7px; }
-  .rewrite { margin-top: 10px; padding-top: 10px; border-top: .5px solid var(--line); }
-  .rewrite p { font: 14px/1.42 ui-serif, "New York", Georgia, serif; margin: 4px 0 9px; white-space: pre-wrap; -webkit-user-select: text; }
+  html, body { margin: 0; background: transparent; font: 14px/1.4 var(--sans); color: var(--text); -webkit-user-select: none; cursor: default; }
+  body { background: var(--float); border-radius: 12px; min-height: 100vh; }
+  html.win body { border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .card { padding: 12px 14px 13px; }
+  .top { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 13px; color: var(--text-2); } .top > :nth-child(2) { margin-right: auto; } .top h2 { font-size: 15px; font-weight: 600; margin: 0 auto 0 0; color: var(--text); }
+  .x { border: 0; background: none; color: var(--text-2); width: 26px; height: 26px; margin: -2px -6px -2px 0; border-radius: 6px; font-size: 17px; line-height: 1; } .x:hover { background: var(--surface-2); color: var(--text); }
+  .nav { display: inline-flex; align-items: center; font-size: 12.5px; font-variant-numeric: tabular-nums; } .nav .x { margin: -2px 0; }
+  p { margin: 0; text-wrap: pretty; }
+  .big { font-size: 17px; line-height: 1.35; font-weight: 500; margin-top: 7px; overflow-wrap: anywhere; }
+  .why { font-size: 13.5px; line-height: 19px; color: var(--text-2); margin-top: 5px; }
+  .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 11px; } .btn { min-height: 31px; font-size: 13.5px; padding: 0 11px; } .btn.gh { padding: 0 8px; }
+  .btn kbd { font: 500 11px/1 var(--sans); opacity: .7; }
+  .line { display: flex; gap: 5px 12px; align-items: flex-start; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line); } .list { margin-top: 10px; } .line > span { flex: 1; overflow-wrap: anywhere; } .line .btn { flex: none; } .line small { display: block; font-size: 12.5px; color: var(--text-2); }
+  .line .dot { margin-top: 6px; } .line .why { margin-top: 2px; font-size: 13px; line-height: 18px; }
+  .part { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--line); }
+  .seg { display: flex; } .seg > * { min-height: 27px; font-size: 12.5px; padding: 0 7px; }
+  .version, .draft { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 3em; margin: 9px 2px 0; -webkit-user-select: text; cursor: text; } .draft { background: var(--surface-2); border-radius: var(--r2); padding: 10px 12px; margin: 9px 0 0; min-height: 0; }
+  .wait { color: var(--text-2); }
+  .say { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; } .say .btn { white-space: normal; text-align: left; padding-block: 5px; } .say [aria-pressed="true"] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+  .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; margin: 9px -8px -7px; padding-top: 5px; border-top: 1px solid var(--line); }
+  .dict { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: left; margin: 3px 0 -6px -8px; }
 </style></head>
 <body><div class="card" id="card"></div>
-<script src="common.js"></script>
+<script src="gen/strings.js"></script><script src="gen/shapes.js"></script><script src="common.js"></script>
 <script>
-  // The hint first; the answer only when asked for. On a hover: one issue. From the badge: the panel, with every
-  // issue and a smoother version of the whole text. Actions go back to the app being written in.
-  const card = document.getElementById("card");
+  // Pointing at words: what is wrong with them, fixed in one click (or a hint first, if that is what the person chose).
+  // From the corner: the panel, with everything, how the text sounds and other versions of it; or, in an empty message
+  // field, answers to choose from. Actions go back to the app being written in.
+  const card = document.getElementById("card"), $ = (id) => document.getElementById(id);
   const act = (n, action) => invoke("card_action", { n, action }).catch((e) => console.warn(e));
-  const kind = (i) => CATEGORY[i.category] ?? "Suggestion";
-  // Shortcut hints on the buttons, in the card only (the panel lists many).
-  const k = (k, on) => (on ? `<kbd>${keys(k)}</kbd>` : "");
-  // The main button shows its shortcut; the quiet ones keep theirs in a tooltip (room for one line of buttons).
-  const tip = (k, on) => (on ? ` title="${keys(k)}"` : "");
+  const name = (i) => t(`c_${i.category}` in STRINGS.en ? `c_${i.category}` : "c_other");
+  const dot = (i) => `<i class="dot${i.severity === "suggestion" ? " soft" : ""}"></i>`;
+  const kbd = (k) => `<kbd>${keys(k)}</kbd>`;
+  const close = `<button class="x" id="close" aria-label="×">×</button>`;
+  const btn = (n, a, label, o = {}) => `<button class="btn${o.pri ? " pri" : o.gh === false ? "" : " gh"}" data-n="${n}" data-a="${a}"${o.tip ? ` title="${esc(o.tip)}"` : ""}>${label}${o.key ? kbd(o.key) : ""}</button>`;
   // For an issue that can be a name or a term (`terms`, by issue): which words it adds.
-  const dict = (n, term) => (term ? `<button class="quiet dict" data-n="${n}" data-a="dictionary" title="Never marked again, in any app">Add “${esc(term)}” to dictionary</button>` : "");
+  const dict = (n, term) => (term ? `<button class="btn gh dict" data-n="${n}" data-a="dictionary">${esc(t("d_dict", { term }))}</button>` : "");
   const addTerm = (b) => {
     b.disabled = true;
-    invoke("card_action", { n: Number(b.dataset.n), action: "dictionary" }).catch((e) => { b.disabled = false; b.textContent = "Couldn't add it. Try again"; b.title = e; });
+    invoke("card_action", { n: Number(b.dataset.n), action: "dictionary" }).catch((e) => { b.disabled = false; b.textContent = t("d_dict_failed"); b.title = e; });
   };
-  const body = (n, i, on) => i.action === "revealed"
-    ? `<div class="answer">${diff(i.original, i.fix)}</div><p class="why">${esc(i.explanation)}</p>
-       <div class="actions"><button class="go" data-n="${n}" data-a="accept">Apply fix${k("⌃⌥↩", on)}</button><button class="quiet" data-n="${n}" data-a="report" title="This suggestion is wrong: drop it, and help InMargin get better">Wrong?</button><button class="quiet" data-n="${n}" data-a="dismiss"${tip("⌃⌥⌫", on)}>Ignore</button></div>`
-    : `<div class="actions"><button data-n="${n}" data-a="reveal">Show answer${k("⌃⌥↩", on)}</button><button class="quiet" data-n="${n}" data-a="dismiss"${tip("⌃⌥⌫", on)}>Ignore</button></div>`;
+  const hidden = (v, i) => v.hint && i.action === "none";
+  const measure = () => requestAnimationFrame(() => invoke("card_height", { h: Math.ceil(card.getBoundingClientRect().height) }));
+
+  function paused(v) {
+    const site = v.site_name || v.site, where = v.site ? site : v.app_name || t("d_this_app");
+    card.innerHTML = `<div class="top"><h2>${esc(t("d_paused_in", { app: where }))}</h2>${close}</div>
+      <p class="why">${esc(v.site ? t("d_paused_site", { site }) : t("d_paused_app"))} ${t("d_paused_how")}</p>
+      <div class="acts"><button class="btn pri" id="undo">${t("undo")}</button><button class="btn gh" id="settings">${t("d_settings")}</button></div>`;
+    press($("undo"), () => (v.site ? invoke("include_site", { site: v.site }) : invoke("include_app", { bundle: v.app })));
+  }
+  function issue(v) {
+    const [n, i] = v.issue, [at, of] = v.position;
+    const nav = of > 1 && at ? `<span class="nav"><button class="x" id="prev" aria-label="${t("d_prev")} (${keys("⌃⌥←")})">‹</button>${t("d_at", { at, n: of })}<button class="x" id="next" aria-label="${t("d_next")} (${keys("⌃⌥→")})">›</button></span>` : "";
+    const ignore = btn(n, "dismiss", t("d_ignore"), { tip: keys("⌃⌥⌫") });
+    card.innerHTML = i.auto
+      ? `<div class="top"><i class="dot auto"></i><span>${t("d_auto")}</span></div><p class="big">${diff(i.original, i.fix)}</p><p class="why">${esc(i.explanation)} ${t("d_still_counts")}</p>
+         <div class="acts">${btn(n, "undo", t("undo"), { gh: false })}</div>`
+      : `<div class="top">${dot(i)}<span>${name(i)}</span>${nav}</div>${hidden(v, i)
+          ? `<p class="big">${esc(i.hint)}</p><div class="acts">${btn(n, "reveal", t("d_show"), { pri: true, key: "⌃⌥↩" })}${ignore}</div>`
+          : `<p class="big">${diff(i.original, i.fix)}</p><p class="why">${esc(i.explanation)}</p>
+             <div class="acts">${btn(n, "accept", t("d_fix"), { pri: true, key: "⌃⌥↩" })}${ignore}${btn(n, "report", t("d_right"), { tip: t("d_right_tip") })}</div>`}${dict(n, v.terms[n])}`;
+    press($("prev"), () => invoke("card_nav", { dir: -1 }));
+    press($("next"), () => invoke("card_nav", { dir: 1 }));
+  }
+  const pauseName = (v) => t("d_pause_in", { app: v.site ? v.site_name || v.site : v.app_name || t("d_this_app") });
+  const foot = (v) => `<div class="foot"><button class="btn gh" id="pause">${esc(pauseName(v))}</button><button class="btn gh" id="settings">${t("d_settings")}</button></div>`;
+  function panel(v) {
+    const count = v.issues.length;
+    const status = v.status === "checking" ? t("d_checking") : v.status === "typing" ? t("d_typing") : v.status === "failed" ? t("d_failed") : "";
+    card.innerHTML = `
+      <div class="top"><h2>${count ? tn("d_look", count) : v.status === "checked" ? t("d_good") : "InMargin"}</h2>${close}</div>
+      ${status ? `<p class="why">${status}</p>` : ""}${v.tone ? `<p class="why">${t("d_tone")}: ${esc(v.tone)}</p>` : ""}
+      ${count ? `<div class="list">${v.issues.map(([n, i]) => `<div class="line">${dot(i)}<span>${hidden(v, i) ? esc(i.hint) : diff(i.original, i.fix)}${i.category === "tone" || i.category === "context" || i.action === "revealed" ? `<p class="why">${esc(hidden(v, i) ? "" : i.explanation)}</p>` : `<small>${name(i)}</small>`}</span>${hidden(v, i) ? btn(n, "reveal", t("d_show"), { gh: false }) : btn(n, "accept", t("d_fix"), { gh: false })}</div>`).join("")}</div>
+        ${v.hint || count < 2 ? "" : `<div class="acts"><button class="btn pri" id="all">${t("d_fix_all")}</button></div>`}` : ""}
+      ${v.status === "checked" ? `<div class="part"><div class="seg" role="group">${TONES.map((x) => `<button data-tone="${x}" aria-pressed="${x === tone}">${t(`d_v_${x}`)}</button>`).join("")}</div>
+        <p class="version" id="version"></p><div class="acts"><button class="btn" id="rw">${t("d_use")}</button>${v.can_reply ? `<button class="btn gh" id="reply">${t("d_reply")}</button>` : ""}</div></div>` : ""}${foot(v)}`;
+    press($("all"), () => invoke("apply_all").catch((e) => console.warn(e)));
+    press($("reply"), () => invoke("open_reply"));
+    if (!$("version")) return;
+    card.querySelectorAll("[data-tone]").forEach((b) => press(b, () => { tone = b.dataset.tone; render(view); }));
+    showVersion(v);
+    press($("rw"), () => put(v, versionOf(v, tone)));
+  }
+  const put = (v, text) => { if (text) invoke("use_version", { text, target: v.target }).catch((e) => report(e)); };
+
+  // Answers to the conversation above the field: asked for once per field and text (`target`).
+  let drafts = { target: "", at: 0, got: null, failed: "" };
+  function reply(v) {
+    if (drafts.target !== v.target) {
+      drafts = { target: v.target, at: 0, got: null, failed: "" };
+      const mine = drafts;
+      invoke("draft_reply", { intent: null }).then((r) => { mine.got = r; }, (e) => { mine.failed = e === "no conversation" ? t("d_reply_none") : t("d_write_failed"); })
+        .then(() => { if (drafts === mine && view?.mode === "reply") render(view); });
+    }
+    const d = drafts, r = d.got?.replies ?? [];
+    card.innerHTML = `<div class="top"><h2>${t("d_reply")}</h2>${close}</div>
+      ${d.failed ? `<p class="why">${esc(d.failed)}</p>` : !d.got ? `<p class="why wait">${t("d_reply_reading")}</p>` : `
+      ${r.length > 1 ? `<p class="why">${t("d_reply_what")}</p><div class="say">${r.map((x, i) => `<button class="btn" data-say="${i}" aria-pressed="${i === d.at}">${esc(x.intent)}</button>`).join("")}</div>` : ""}
+      <p class="draft">${esc(r[d.at]?.text)}</p><p class="why">${t("d_reply_from")} ${t("d_reply_used")}${d.got.own_texts ? ` + ${t("d_reply_voice")}` : ""}. ${t("d_reply_never")}</p>
+      <div class="acts"><button class="btn pri" id="put">${t("d_reply_put")}</button></div>
+      ${r.length > 1 ? `<p class="why part">${t("d_reply_own")}</p>` : ""}`}`;
+    card.querySelectorAll("[data-say]").forEach((b) => press(b, () => { d.at = Number(b.dataset.say); render(view); }));
+    press($("put"), () => put(v, r[d.at]?.text));
+  }
+
   function render(v) {
     if (!v) return;
-    if (v.mode === "paused") {
-      card.className = "card panel";
-      const site = v.site_name || v.site;
-      const where = v.site ? `on ${esc(site)}` : `in ${esc(v.app_name || "this app")}`;
-      const what = v.site ? `Nothing you write on ${esc(site)} is read, in any browser.` : "Nothing you write there is read.";
-      card.innerHTML = `<div class="top"><h2>Paused ${where}</h2><button class="x" id="close" aria-label="Close">×</button></div>
-        <p class="status">${what} To turn it back on later, remove it from the list in Settings.</p>
-        <div class="actions paused"><button class="go" id="undo">Undo</button><button class="quiet" id="settings">Settings</button></div>`;
-      press(document.getElementById("undo"), () => (v.site ? invoke("include_site", { site: v.site }) : invoke("include_app", { bundle: v.app })));
-      press(document.getElementById("settings"), () => invoke("open_settings"));
-      press(document.getElementById("close"), () => invoke("close_card"));
-      requestAnimationFrame(() => invoke("card_height", { h: Math.ceil(card.getBoundingClientRect().height) }));
-      return;
-    }
-    if (v.mode === "issue" && v.issue) {
-      const [n, i] = v.issue;
-      card.className = `card ${group(i.category, i.severity)}`;
-      const [at, of] = v.position;
-      const nav = of > 1 ? `<span class="nav"><button id="prev" aria-label="Previous (${keys("⌃⌥←")})">‹</button>${at} of ${of}<button id="next" aria-label="Next (${keys("⌃⌥→")})">›</button></span>` : "";
-      card.innerHTML = `<div class="top"><span class="kind">${kind(i)}</span>${nav}</div><p class="note">${esc(i.hint)}</p>${body(n, i, true)}${dict(n, v.terms[n])}`;
-      if (of > 1) {
-        press(document.getElementById("prev"), () => invoke("card_nav", { dir: -1 }));
-        press(document.getElementById("next"), () => invoke("card_nav", { dir: 1 }));
-      }
-    } else {
-      card.className = "card panel";
-      const count = v.issues.length;
-      const status = v.status === "checking" ? "Checking…" : v.status === "typing" ? "Checks when you pause typing." : v.status === "failed" ? "Couldn't check this text. Open InMargin's settings to see why." : count ? "" : "Nothing to fix here.";
-      const groups = {};
-      for (const [, i] of v.issues) groups[group(i.category, i.severity)] = (groups[group(i.category, i.severity)] ?? 0) + 1;
-      card.innerHTML = `
-        <div class="top"><h2>${count ? `${count} to look at` : "Reads well"}</h2><button class="x" id="close" aria-label="Close">×</button></div>
-        ${count ? `<div class="groups">${Object.entries(groups).map(([g, n]) => `<span class="${g}"><i></i>${n} ${GROUP_NAME[g]}</span>`).join("")}</div>
-          <div class="actions all"><button class="go" id="all">Fix all ${count}</button></div>` : ""}
-        ${status ? `<p class="status">${status}</p>` : ""}
-        ${count ? `<div class="list">${v.issues.map(([n, i]) => `<div class="item ${group(i.category, i.severity)}"><span class="kind">${kind(i)}</span><p class="note">${esc(i.hint)}</p>${body(n, i, false)}${dict(n, v.terms[n])}</div>`).join("")}</div>` : ""}
-        ${v.status === "checked" ? `<div class="rewrite"><span class="kind">Versions</span>
-          <div class="tabs" role="tablist">${TONES.map(([t, label]) => `<button role="tab" data-tone="${t}" class="${t === tone ? "on" : ""}">${label}</button>`).join("")}</div>
-          <p class="version" id="version"></p><div class="actions"><button class="go" id="rw">Use this version</button></div></div>` : ""}
-        <div class="foot"><button id="pause">Pause ${v.site ? `on ${esc(v.site_name || v.site)}` : `in ${esc(v.app_name || "this app")}`}</button><button id="settings">Settings</button></div>`;
-      // In a browser, the site is what gets paused (the whole browser still can be, from Settings).
-      press(document.getElementById("pause"), () => (v.site ? invoke("exclude_site", { site: v.site }) : invoke("exclude_app", { bundle: v.app, name: v.app_name })));
-      press(document.getElementById("settings"), () => invoke("open_settings"));
-      press(document.getElementById("close"), () => invoke("close_card"));
-      const all = document.getElementById("all");
-      press(all, () => invoke("apply_all").catch((e) => console.warn(e)));
-      if (document.getElementById("version")) {
-        card.querySelectorAll("[data-tone]").forEach((b) => press(b, () => { tone = b.dataset.tone; render(view); }));
-        showVersion(v);
-        press(document.getElementById("rw"), () => { const t = versionOf(v, tone); if (t) invoke("use_version", { text: t, target: v.target }).catch((e) => console.warn(e)); });
-      }
-    }
+    ({ paused, issue: (v) => v.issue && issue(v), panel, reply })[v.mode](v);
+    // In a browser, the site is what gets paused (the whole browser still can be, from Settings).
+    press($("pause"), () => (v.site ? invoke("exclude_site", { site: v.site }) : invoke("exclude_app", { bundle: v.app, name: v.app_name })));
+    press($("settings"), () => invoke("open_settings"));
+    press($("close"), () => invoke("close_card"));
+    $("close")?.setAttribute("aria-label", t("close"));
     card.querySelectorAll("button[data-a]").forEach((b) => press(b, () => (b.dataset.a === "dictionary" ? addTerm(b) : act(Number(b.dataset.n), b.dataset.a))));
-    requestAnimationFrame(() => invoke("card_height", { h: Math.ceil(card.getBoundingClientRect().height) }));
+    measure();
   }
   // Versions of the whole text: the fixes alone (here), the natural one (came with the check), and tones (asked for).
-  const TONES = [["fixes", "Fixed"], ["natural", "Natural"], ["formal", "Formal"], ["concise", "Shorter"], ["casual", "Casual"]];
+  const TONES = ["fixes", "natural", "formal", "concise", "casual"];
   // The first two follow the issues as they are now (one ignored isn't fixed); the tones are kept once written.
   // They are for one sign-in, field, text and dictionary (`target`): another one empties them, and an answer for an
   // earlier one is dropped (the Rust side refuses to write it anyway).
@@ -152,27 +128,24 @@
   const versions = new Map();
   function justFixes(v) {
     // The field's text, every open fix applied (last first, so offsets hold).
-    let t = v.text ?? "";
-    for (const [, i] of [...v.issues].sort((a, b) => b[1].start - a[1].start)) {
-      t = t.slice(0, i.start) + i.fix + t.slice(i.end);
-    }
-    return t;
+    let text = v.text ?? "";
+    for (const [, i] of [...v.issues].sort((a, b) => b[1].start - a[1].start)) text = text.slice(0, i.start) + i.fix + text.slice(i.end);
+    return text;
   }
   const versionOf = (v, tone) => (tone === "fixes" ? justFixes(v) : tone === "natural" ? v.rewrite ?? justFixes(v) : versions.get(tone));
   function showVersion(v) {
     if (versionsOf !== v.target) { versions.clear(); versionsOf = v.target; }
-    const el = document.getElementById("version"), use = document.getElementById("rw");
-    const t = versionOf(v, tone);
-    if (t !== undefined) { el.className = "version"; el.textContent = t; use.disabled = false; return; }
-    el.className = "version loading"; el.textContent = "Writing it…"; use.disabled = true;
-    const asked = tone;
-    const forTarget = v.target;
+    const el = $("version"), use = $("rw"), text = versionOf(v, tone);
+    if (text !== undefined) { el.className = "version"; el.textContent = text; use.disabled = false; return; }
+    el.className = "version wait"; el.textContent = t("d_writing"); use.disabled = true;
+    const asked = tone, forTarget = v.target;
     invoke("version", { tone: asked }).then((r) => {
       if (r.target !== forTarget || view?.target !== forTarget) return;
       versions.set(asked, r.text);
-      if (tone === asked) render(view);
-    })
-      .catch((e) => { el.textContent = `Couldn't write it: ${e}`; });
+      if (tone === asked && view.mode === "panel") render(view);
+    }).catch((e) => { el.textContent = t("d_write_failed"); el.title = e; });
   }
   listen("card", ({ payload }) => { view = payload; render(payload); });
+  listen("settings", () => state().then(() => render(view)));
+  state();
 </script></body></html>

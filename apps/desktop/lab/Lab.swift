@@ -42,6 +42,7 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         border: 1px solid #d0d1d6; border-radius: 8px; outline: none; resize: none; overflow: auto; }
       textarea:focus, [contenteditable]:focus { border-color: #c2410c; }
     </style></head><body>
+      <div id=talk></div>
       <h4>textarea</h4><textarea id=textarea placeholder="Type a message"></textarea>
       <h4>contenteditable</h4><div id=editable contenteditable=true role=textbox aria-multiline=true></div>
       <button id=send><span>Send</span></button>
@@ -328,6 +329,11 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
                     }
                     reply("ok")
                 case "/sent": reply(self.sent)
+                case "/talk":
+                    // A conversation above the web fields, as a chat app has.
+                    let t = String(data: try! JSONSerialization.data(withJSONObject: item("text"), options: [.fragmentsAllowed]), encoding: .utf8)!
+                    self.web.evaluateJavaScript("document.getElementById('talk').innerText = \(t)")
+                    reply("ok")
                 case "/reset":
                     self.sent = []; self.native.string = ""
                     self.chromeQueue.append(["cmd": "reset", "f": "", "text": ""])

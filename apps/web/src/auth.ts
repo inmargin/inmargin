@@ -21,6 +21,14 @@ let memory: Tokens | null = load();
 
 export const signedIn = () => !!memory;
 
+/** Campaign labels this visit arrived with: the sign-up page keeps them with a new account. In memory, no cookie. */
+const labels = (() => {
+  const q = new URLSearchParams(location.search), found: [string, string][] = [];
+  for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content"]) { const v = q.get(k); if (v) found.push([k, v.slice(0, 100)]); q.delete(k); }
+  if (found.length) history.replaceState(null, "", location.pathname + (q.size ? `?${q}` : "") + location.hash);
+  return found;
+})();
+
 export async function signIn(returnTo = location.pathname + location.search) {
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
@@ -29,6 +37,7 @@ export async function signIn(returnTo = location.pathname + location.search) {
   const q = new URLSearchParams({
     response_type: "code", client_id: CLIENT_ID, redirect_uri: redirectUri(), scope: SCOPE, state,
     code_challenge: challenge, code_challenge_method: "S256", resource: __API_AUDIENCE__,
+    ...Object.fromEntries(labels),
   });
   location.assign(`${__AUTH_URL__}/api/auth/oauth2/authorize?${q}`);
 }

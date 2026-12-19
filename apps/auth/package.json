@@ -12,6 +12,8 @@
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.7",
     "@inmargin/contract": "workspace:*",
+    "@inmargin/i18n": "workspace:*",
+    "@inmargin/ui": "workspace:*",
     "better-auth": "1.7.7",
     "hono": "4.13.12",
     "pg": "^8.23.1"

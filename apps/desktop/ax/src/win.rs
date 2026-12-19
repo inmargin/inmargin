@@ -424,6 +424,20 @@ pub fn bring_to_front(bundle: &str) -> bool {
 
 // ---- Keyboard and mouse ----
 
+/// The languages the person prefers, best first ("pt-BR", "en-US").
+pub fn languages() -> Vec<String> {
+    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut n, mut len) = (0u32, 0u32);
+    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut n, None, &mut len) }.is_err() {
+        return Vec::new();
+    }
+    let mut buf = vec![0u16; len as usize];
+    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut n, Some(PWSTR(buf.as_mut_ptr())), &mut len) }.is_err() {
+        return Vec::new();
+    }
+    String::from_utf16_lossy(&buf).split('\0').filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
 pub fn is_trusted() -> bool {
     // No permission to ask for: UI Automation is open to any app at the same integrity level.
     true
@@ -1189,6 +1203,18 @@ impl Element {
     }
 
     /// Replaces the whole text.
+    /// Puts the caret back after a fix nobody asked for.
+    pub fn caret_to(&self, at: usize) {
+        if let Some(r) = self.range(at, at) {
+            let _ = unsafe { r.Select() };
+        }
+    }
+
+    /// The conversation around the field: not read on Windows yet.
+    pub fn conversation(&self) -> Option<String> {
+        None
+    }
+
     pub fn set_text(&self, text: &str) -> Result<(), String> {
         let now = self.text().unwrap_or_default();
         self.replace_all(&now, text)

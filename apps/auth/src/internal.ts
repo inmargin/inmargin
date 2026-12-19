@@ -1,0 +1,23 @@
+// Who signed up, when and from which campaign, for the worker, when whoever runs the server measures it. On a port of
+// its own that the outside never reaches, and only with INTERNAL_SECRET: without one it doesn't even listen.
+import { Hono } from "hono";
+import { timingSafeEqual } from "node:crypto";
+import { signupsSince } from "./signups";
+
+const SECRET = process.env.INTERNAL_SECRET ?? "";
+const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+const internal = new Hono();
+internal.use("*", async (c, next) => {
+  if (!SECRET || !same(c.req.header("authorization")?.match(/^Bearer ([\x20-\x7e]+)$/i)?.[1] ?? "", SECRET)) return c.json({ error: "unauthorized" }, 401);
+  await next();
+});
+internal.get("/internal/signups", async (c) => {
+  const since = new Date(c.req.query("since") ?? "");
+  if (Number.isNaN(since.getTime())) return c.json({ error: "bad_request", message: "since is a date" }, 400);
+  return c.json({ items: await signupsSince(since) });
+});
+
+export function serveInternal() {
+  if (SECRET) Bun.serve({ port: Number(process.env.AUTH_INTERNAL_PORT ?? 41716), hostname: "0.0.0.0", fetch: internal.fetch });
+}

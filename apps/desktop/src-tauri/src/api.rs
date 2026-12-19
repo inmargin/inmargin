@@ -13,8 +13,35 @@ pub struct CheckResult {
     pub language: String,
     pub issues: Vec<Issue>,
     pub rewrite: Option<String>,
+    #[serde(default)]
+    pub tone: Option<String>,
     pub model: String,
     pub took_ms: u64,
+    /// Checked with the conversation around it: the answer is for that moment only.
+    #[serde(skip)]
+    pub in_context: bool,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct Reply {
+    pub intent: String,
+    pub text: String,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct Replies {
+    pub replies: Vec<Reply>,
+    /// How many of the person's own texts it was made to sound like.
+    pub own_texts: u32,
+}
+
+/// A mistake that repeats, for the window's first page.
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct Pattern {
+    pub original: String,
+    pub fix: String,
+    pub category: String,
+    pub count: u32,
 }
 
 /// Posts as the session `origin` names, or not at all if another one is current now.
@@ -45,15 +72,35 @@ fn without_nulls(mut v: serde_json::Value) -> serde_json::Value {
     v
 }
 
-pub async fn check(origin: &config::Origin, text: &str, app: &str, language: Option<&str>) -> anyhow::Result<CheckResult> {
+pub async fn check(origin: &config::Origin, text: &str, app: &str, language: Option<&str>, context: Option<&str>) -> anyhow::Result<CheckResult> {
     let c = config::load();
-    post(
+    let mut r: CheckResult = post(
         origin,
         "/v1/check",
-        &without_nulls(serde_json::json!({ "text": text, "app": app, "language": language, "native_language": c.native_language, "hint_language": c.hint_language })),
+        &without_nulls(serde_json::json!({ "text": text, "app": app, "language": language, "native_language": c.native_language, "hint_language": c.hint_language, "context": context })),
         Duration::from_secs(30),
     )
-    .await
+    .await?;
+    r.in_context = context.is_some();
+    Ok(r)
+}
+
+/// Answers to a conversation, for the writer to choose from; one, when they said what to say (`intent`).
+pub async fn reply(origin: &config::Origin, conversation: &str, intent: Option<&str>, app: &str) -> anyhow::Result<Replies> {
+    let c = config::load();
+    let body = without_nulls(serde_json::json!({ "conversation": conversation, "intent": intent, "app": app, "native_language": c.native_language }));
+    post(origin, "/v1/reply", &body, Duration::from_secs(40)).await
+}
+
+/// The mistakes that repeat most.
+pub async fn patterns(origin: &config::Origin) -> anyhow::Result<Vec<Pattern>> {
+    #[derive(Deserialize)]
+    struct Items {
+        items: Vec<Pattern>,
+    }
+    let s = oauth::session_for(origin).await?;
+    let r: Items = answer(oauth::http().get(format!("{}/v1/patterns?limit=5&min_count=2", s.api_url)).bearer_auth(&s.token).timeout(Duration::from_secs(15))).await?;
+    Ok(r.items)
 }
 
 pub async fn rewrite(origin: &config::Origin, text: &str, tone: &str) -> anyhow::Result<String> {

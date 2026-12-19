@@ -18,7 +18,7 @@ export async function signUp(page: Page, email: string) {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button").click();
-  await expect(page.getByRole("link", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Home" })).toBeVisible();
 }
 
 export const test = base.extend<{ user: User }>({

@@ -54,7 +54,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     let cur = s.current.as_ref().map(|c| {
                         serde_json::json!({
                             "bundle": c.focus.bundle, "role": c.focus.role, "language": c.language, "frame": c.focus.frame, "selection": c.focus.selection,
-                            "text": c.field.text(), "target": engine::target(c), "status": c.field.status(), "issues": c.field.issues(), "rewrite": c.field.rewrite,
+                            "text": c.field.text(), "target": engine::target(c), "status": c.field.status(), "issues": c.field.issues(), "rewrite": c.field.rewrite, "tone": c.field.tone,
                             "rects": c.rects,
                         })
                     });
@@ -143,6 +143,14 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     match crate::act(&app, &state, n, b["action"].as_str().unwrap_or("")) { Ok(()) => json(&"ok"), Err(e) => err(400, &e) }
                 }
                 ("POST", "/rewrite") => match crate::use_rewrite(&app, &state) { Ok(()) => json(&"ok"), Err(e) => err(400, &e) },
+                // Answers to the conversation above the field, as the card asks for them; and that conversation, as read.
+                ("POST", "/reply") => match tauri::async_runtime::block_on(crate::draft(&state, b["intent"].as_str().map(String::from))) { Ok(d) => json(&d), Err(e) => err(400, &e) },
+                ("GET", "/conversation") => {
+                    let el = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.el.clone());
+                    let t = std::time::Instant::now();
+                    match el { Some(el) => json(&serde_json::json!({ "text": el.conversation(), "ms": t.elapsed().as_millis() as u64 })), None => err(404, "no field") }
+                }
+                ("POST", "/welcome") => { crate::show_welcome(&app); json(&"ok") }
                 ("POST", "/panel") => { crate::toggle_panel(&state); json(&"ok") }
                 // Runs JavaScript in one of our pages (a debugging aid: what does the overlay have?).
                 ("POST", "/eval") => {

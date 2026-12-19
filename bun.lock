@@ -36,6 +36,8 @@
       "dependencies": {
         "@better-auth/oauth-provider": "1.7.7",
         "@inmargin/contract": "workspace:*",
+        "@inmargin/i18n": "workspace:*",
+        "@inmargin/ui": "workspace:*",
         "better-auth": "1.7.7",
         "hono": "4.13.12",
         "pg": "^8.23.1",
@@ -57,13 +59,13 @@
     "apps/site": {
       "name": "@inmargin/site",
       "dependencies": {
-        "@fontsource-variable/instrument-sans": "5.3.0",
-        "@fontsource-variable/newsreader": "5.3.0",
-        "@fontsource/jetbrains-mono": "5.3.0",
+        "@inmargin/i18n": "workspace:*",
+        "@inmargin/ui": "workspace:*",
         "react": "19.3.0",
         "react-dom": "19.3.0",
       },
       "devDependencies": {
+        "@types/bun": "1.3.11",
         "@types/react": "19.3.0",
         "@types/react-dom": "19.3.0",
         "@vitejs/plugin-react": "6.1.1",
@@ -73,7 +75,9 @@
     "apps/web": {
       "name": "@inmargin/web",
       "dependencies": {
+        "@inmargin/i18n": "workspace:*",
         "@inmargin/sdk": "workspace:*",
+        "@inmargin/ui": "workspace:*",
         "react": "19.3.0",
         "react-dom": "19.3.0",
       },
@@ -89,6 +93,7 @@
       "dependencies": {
         "@inmargin/checker": "workspace:*",
         "@inmargin/db": "workspace:*",
+        "@inmargin/i18n": "workspace:*",
         "bullmq": "6.3.10",
         "drizzle-orm": "0.45.3",
         "ioredis": "6.0.0",

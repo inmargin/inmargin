@@ -2,7 +2,7 @@
 // field's issues on their words (inmargin_core::Field), asks the server for a check after a pause in typing, finds
 // where each issue is on screen, and tells the windows what to draw. A field that empties after holding text was
 // sent: it goes to the memory.
-use crate::{api, config, dictionary};
+use crate::{api, config, dictionary, i18n};
 use inmargin_ax::{self as ax, Element, Focus, Rect};
 use inmargin_core::{Field, Issue, Status};
 use serde::Serialize;
@@ -17,7 +17,9 @@ const TICK: Duration = Duration::from_millis(100);
 /// How long the card stays after the mouse leaves its issue (time to reach the card).
 const CARD_GRACE: Duration = Duration::from_millis(450);
 
-pub const CARD_W: f64 = 320.0;
+pub const CARD_W: f64 = 348.0;
+/// How long Margo is glad, once the last mistake is gone.
+const SMILE: Duration = Duration::from_millis(2600);
 
 pub struct Current {
     /// The text's language, detected on the device ("en", "pt"…); None while too short to tell.
@@ -38,6 +40,8 @@ pub struct Current {
 pub enum CardMode {
     Issue,
     Panel,
+    /// Answers to the conversation, to choose from.
+    Reply,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -61,6 +65,9 @@ impl Card {
     pub fn panel(field: Rect) -> Card {
         Card { mode: CardMode::Panel, issue: None, anchor: field, rect: fit(CardMode::Panel, field, 320.0), left_at: None, pinned: true }
     }
+    pub fn reply(field: Rect) -> Card {
+        Card { mode: CardMode::Reply, ..Card::panel(field) }
+    }
 }
 
 /// Where a card of height `h` goes: an issue's card under its words (left edges near), the panel under the field
@@ -68,7 +75,7 @@ impl Card {
 pub fn fit(mode: CardMode, anchor: Rect, h: f64) -> Rect {
     let (mut x, below) = match mode {
         CardMode::Issue => (anchor.x - 18.0, anchor.y + anchor.h + 6.0),
-        CardMode::Panel => (anchor.x + anchor.w - CARD_W, anchor.y + anchor.h + 6.0),
+        CardMode::Panel | CardMode::Reply => (anchor.x + anchor.w - CARD_W, anchor.y + anchor.h + 6.0),
     };
     let screens = ax::screens();
     let (cx, cy) = (anchor.x + anchor.w.min(40.0) / 2.0, anchor.y + anchor.h / 2.0);
@@ -153,7 +160,7 @@ pub struct State {
     /// would trail behind, over other windows.
     moving: bool,
     /// Checks of texts seen lately (by text): coming back to a field, or to the same words, needs no new check.
-    cache: std::collections::HashMap<String, (Instant, Vec<inmargin_core::Issue>, Option<String>)>,
+    cache: std::collections::HashMap<String, (Instant, Vec<inmargin_core::Issue>, Option<String>, Option<String>)>,
     /// What was sent lately (a hash of the text, when): the same text again is not remembered twice.
     recent: Vec<(u64, Instant)>,
     /// The pages' last JavaScript errors.
@@ -168,6 +175,15 @@ pub struct State {
     /// dropped.
     dictionary: Vec<dictionary::Term>,
     dictionary_version: u64,
+    /// The settings, as of the last tick.
+    pub cfg: config::Config,
+    /// The field that had something open, until nothing is: then Margo smiles, for a moment.
+    had_open: Option<u64>,
+    smile: Option<Instant>,
+    /// A field that didn't take a fix by itself: its fixes wait for a click.
+    auto_off: Option<u64>,
+    /// How wide "Help me reply" is, as its page measured it.
+    pub pill: Option<f64>,
     /// What was last painted, to emit only changes.
     painted: String,
     carded: String,
@@ -186,6 +202,26 @@ pub struct Paint {
     pub soft: bool,
     pub marks: Vec<Mark>,
     pub rewrite: bool,
+    /// What sits in the field's corner.
+    pub corner: Corner,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Corner {
+    #[default]
+    Nothing,
+    /// Without Margo: how many, a check mark, a spinner.
+    Count,
+    Ok,
+    Checking,
+    Failed,
+    /// Margo: something is wrong; it could land badly; nothing left.
+    Found,
+    Worry,
+    Good,
+    /// "Help me reply", in an empty message field.
+    Reply,
 }
 
 #[derive(Serialize, Clone)]
@@ -195,6 +231,8 @@ pub struct Mark {
     pub category: String,
     pub rects: Vec<Rect>,
     pub hovered: bool,
+    /// Fixed by itself: can be undone.
+    pub auto: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -207,6 +245,12 @@ pub struct CardView {
     /// What "Add to dictionary" adds, for the issues that can be a name or a term.
     pub terms: std::collections::BTreeMap<usize, String>,
     pub rewrite: Option<String>,
+    /// How the text sounds.
+    pub tone: Option<String>,
+    /// A hint comes before the answer.
+    pub hint: bool,
+    /// An answer can be drafted here from the conversation above.
+    pub can_reply: bool,
     pub status: Status,
     pub app: String,
     pub app_name: String,
@@ -331,6 +375,7 @@ fn language_of(text: &str) -> Option<String> {
 /// Words the macOS spell checker doesn't know, as issues: typos a language model can let through. Names (capitalized),
 /// code, links and handles are left alone. Asked on the main thread (AppKit).
 fn spelling(app: &AppHandle, text: &str, lang: &str) -> Vec<inmargin_core::Issue> {
+    let told_in = config::load().hint_language;
     let (tx, rx) = std::sync::mpsc::channel();
     let (t, l) = (text.to_string(), lang.to_string());
     if app.run_on_main_thread(move || { let _ = tx.send(ax::misspellings(&t, &l)); }).is_err() {
@@ -355,9 +400,9 @@ fn spelling(app: &AppHandle, text: &str, lang: &str) -> Vec<inmargin_core::Issue
         })
         .map(|m| inmargin_core::Issue {
             start: m.start, end: m.end, original: m.word.clone(), fix: m.guess.clone(), category: "spelling".into(),
-            severity: "error".into(), hint: "Check how this word is spelled.".into(),
-            explanation: format!("\"{}\" isn't in the dictionary; \"{}\" is the closest word.", m.word, m.guess),
-            action: inmargin_core::Action::None,
+            severity: "error".into(), hint: i18n::tf_in(&told_in, "d_spell_hint", &[]),
+            explanation: i18n::tf_in(&told_in, "d_spell_why", &[("word", &m.word), ("fix", &m.guess)]),
+            action: inmargin_core::Action::None, auto: false, guess: true,
         })
         .collect()
 }
@@ -513,7 +558,7 @@ fn locate_issues(state: &Shared, id: u64) {
     let job = {
         let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.current.as_ref().filter(|c| c.focus.id == id).map(|c| {
-            (c.el.clone(), c.field.text().to_string(), c.field.open_issues().map(|(n, i)| (n, i.start, i.end)).collect::<Vec<_>>())
+            (c.el.clone(), c.field.text().to_string(), c.field.marked().map(|(n, i)| (n, i.start, i.end)).collect::<Vec<_>>())
         })
     };
     let Some((el, text, open)) = job else { return };
@@ -608,11 +653,17 @@ impl State {
                 }
                 r.issues.sort_by_key(|i| i.start);
                 if self.cache.len() > 200 {
-                    self.cache.retain(|_, (at, _, _)| at.elapsed() < CACHE_FOR);
+                    self.cache.retain(|_, (at, ..)| at.elapsed() < CACHE_FOR);
                 }
-                self.cache.insert(t.to_string(), (Instant::now(), r.issues.clone(), r.rewrite.clone()));
+                // With a conversation, the answer is for that moment: the same words may answer another one.
+                if !r.in_context {
+                    self.cache.insert(t.to_string(), (Instant::now(), r.issues.clone(), r.rewrite.clone(), r.tone.clone()));
+                }
                 if let Some(c) = self.current.as_mut().filter(|c| c.focus.id == id && c.origin.same_sign_in(origin)) {
                     c.field.checked(t, r.issues, r.rewrite);
+                    if c.field.text() == t {
+                        c.field.tone = r.tone;
+                    }
                 }
             }
             Err(e) => {
@@ -640,7 +691,7 @@ impl State {
             c.focus = f.clone();
             c.el = el;
             c.site = site;
-            if typed && self.card.as_ref().is_some_and(|k| k.mode == CardMode::Issue) {
+            if typed && self.card.as_ref().is_some_and(|k| k.mode != CardMode::Panel) {
                 self.card = None;
             }
             if let Some(sent) = sent {
@@ -699,6 +750,7 @@ fn follow(app: AppHandle, state: Shared) {
         let applying = {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (s.trusted, s.signed_in, s.paused) = (trusted, signed_in, cfg.paused);
+            s.cfg = cfg.clone();
             if s.switch(origin.as_ref()) {
                 last_sync = None;
             }
@@ -739,6 +791,7 @@ fn follow(app: AppHandle, state: Shared) {
             seen = (f.id, text.clone(), language_of(&text));
         }
         let id = f.id;
+        let around = cfg.reads_around(&f.bundle);
         let (sent, due) = {
             let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // A fix started while this was read, or another sign-in: what was read is already old.
@@ -754,15 +807,16 @@ fn follow(app: AppHandle, state: Shared) {
             let c = s.current.as_mut().unwrap();
             let due = c.field.due(now);
             // Already checked lately (the same words, here or in another field): the answer again, no call.
-            let cached = due.as_ref().and_then(|t| s.cache.get(t).filter(|(at, _, _)| at.elapsed() < CACHE_FOR).map(|(_, i, r)| (i.clone(), r.clone())));
+            let cached = due.as_ref().filter(|_| !around).and_then(|t| s.cache.get(t).filter(|(at, ..)| at.elapsed() < CACHE_FOR).map(|(_, i, r, tone)| (i.clone(), r.clone(), tone.clone())));
             let version = s.dictionary_version;
             let c = s.current.as_mut().unwrap();
             let due = match (due, cached) {
-                (Some(t), Some((issues, rewrite))) => {
+                (Some(t), Some((issues, rewrite, tone))) => {
                     c.field.checked(&t, issues, rewrite);
+                    c.field.tone = tone;
                     None
                 }
-                (due, _) => due.map(|t| (t, c.language.clone(), c.focus.bundle.clone(), c.origin.clone(), version)),
+                (due, _) => due.map(|t| (t, c.language.clone(), c.focus.bundle.clone(), c.origin.clone(), version, around.then(|| c.el.clone()))),
             };
             (sent, due)
         };
@@ -778,8 +832,11 @@ fn follow(app: AppHandle, state: Shared) {
             last_flush = Instant::now();
             tauri::async_runtime::spawn(async { api::flush().await; });
         }
-        if let Some((t, detected, bundle, from, version)) = due {
-            check(&app, &state, id, from, version, t, detected, bundle);
+        if let Some((t, detected, bundle, from, version, around)) = due {
+            check(&app, &state, id, from, version, t, detected, bundle, around);
+        }
+        if cfg.mode == "auto" {
+            fix_by_itself(&state, id);
         }
         // Where the open issues are now (the text may have scrolled).
         locate_issues(&state, id);
@@ -788,12 +845,52 @@ fn follow(app: AppHandle, state: Shared) {
     }
 }
 
+/// Fixes one plain mistake in field `id` without being asked: only once the text was checked as it is, nothing is
+/// selected and no card is open; the caret goes back to where it was. A field that doesn't take it is left alone.
+fn fix_by_itself(state: &Shared, id: u64) {
+    let (n, el, (start, end, original, fix), caret) = {
+        let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if s.applying || s.moving || s.card.is_some() || s.auto_off == Some(id) || ax::mouse_down() {
+            return;
+        }
+        let Some(c) = s.current.as_ref().filter(|c| c.focus.id == id) else { return };
+        let Some((caret, _)) = c.focus.selection.filter(|(a, b)| a == b) else { return };
+        let Some((n, edit)) = c.field.next_auto().and_then(|n| Some((n, c.field.fix_of(n)?))) else { return };
+        let job = (n, c.el.clone(), edit, caret);
+        s.applying = true;
+        job
+    };
+    let done = el.replace(start, end, &original, &fix);
+    let len = fix.encode_utf16().count();
+    if done.is_ok() {
+        el.caret_to(if caret >= end { caret - (end - start) + len } else if caret > start { start + len } else { caret });
+    }
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    s.applying = false;
+    match done {
+        Ok(()) => {
+            if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
+                c.field.accept_auto(n);
+            }
+        }
+        Err(e) => {
+            eprintln!("fix by itself: {e}");
+            s.auto_off = Some(id);
+        }
+    }
+}
+
 /// Asks the server to check field `id`'s text `t`, in the background, as the sign-in the field was read under (never
 /// another: then it isn't asked). The answer is kept only for that field under that sign-in.
-fn check(app: &AppHandle, state: &Shared, id: u64, origin: config::Origin, version: u64, t: String, detected: Option<String>, bundle: String) {
+fn check(app: &AppHandle, state: &Shared, id: u64, origin: config::Origin, version: u64, t: String, detected: Option<String>, bundle: String, around: Option<Element>) {
     let (st, app2) = (state.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
-        let r = api::check(&origin, &t, &bundle, detected.as_deref()).await;
+        // The conversation above the field, in the apps the person switched on.
+        let talk = match around {
+            Some(el) => tauri::async_runtime::spawn_blocking(move || el.conversation()).await.ok().flatten(),
+            None => None,
+        };
+        let r = api::check(&origin, &t, &bundle, detected.as_deref(), talk.as_deref()).await;
         // The spell checker's typos the model didn't already cover, in the text's language.
         let lang = r.as_ref().map(|r| r.language.clone()).unwrap_or_default();
         let typos = if r.is_ok() && lang.len() == 2 { spelling(&app2, &t, &lang) } else { Vec::new() };
@@ -822,7 +919,7 @@ fn hover(app: &AppHandle, state: &Shared) {
         // A click on an underline pins its card; anywhere else closes what is open.
         s.card = over.map(|(n, r)| Card::issue(n, r, true));
     } else if let Some(card) = s.card.as_mut() {
-        if card.mode == CardMode::Panel {
+        if card.mode != CardMode::Issue {
             // The panel stays until the badge is clicked again, a click elsewhere, or the field changes.
         } else if on_card || over.map(|o| o.0) == card.issue {
             card.left_at = None;
@@ -843,7 +940,8 @@ fn hover(app: &AppHandle, state: &Shared) {
 pub fn nav(state: &Shared, dir: i32) {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(c) = s.current.as_ref() else { return };
-    let placed: Vec<(usize, Rect)> = c.rects.iter().filter_map(|(n, rs)| rs.first().map(|r| (*n, *r))).collect();
+    let open = |n: &usize| c.field.issues().get(*n).is_some_and(Issue::open);
+    let placed: Vec<(usize, Rect)> = c.rects.iter().filter(|(n, _)| open(n)).filter_map(|(n, rs)| rs.first().map(|r| (*n, *r))).collect();
     if placed.is_empty() {
         return;
     }
@@ -857,18 +955,24 @@ pub fn nav(state: &Shared, dir: i32) {
     s.card = Some(Card::issue(n, r, true));
 }
 
+/// Whether an answer may be drafted for this field: the person switched it on, for this app.
+pub fn can_reply(s: &State, c: &Current) -> bool {
+    s.cfg.reply && s.cfg.reads_around(&c.focus.bundle) && c.focus.role == "AXTextArea"
+}
+
 pub fn card_view(s: &State) -> Option<CardView> {
     let card = s.card.as_ref()?;
     let c = s.current.as_ref()?;
     let issues = visible_issues(&c.field);
-    let issue = card.issue.and_then(|n| issues.iter().find(|(k, _)| *k == n).cloned());
+    let issue = card.issue.and_then(|n| c.field.marked().find(|(k, _)| *k == n)).map(|(n, i)| (n, i.clone()));
     if card.mode == CardMode::Issue && issue.is_none() {
         return None;
     }
     let position = (card.issue.and_then(|n| issues.iter().position(|(k, _)| *k == n)).map_or(0, |p| p + 1), issues.len());
     let terms = issues.iter().filter_map(|(n, i)| Some((*n, inmargin_core::dictionary::term_of(i)?))).collect();
     Some(CardView {
-        mode: card.mode, issue, position, issues, terms, rewrite: c.field.rewrite.clone(), status: c.field.status(), app: c.focus.bundle.clone(),
+        mode: card.mode, issue, position, issues, terms, rewrite: c.field.rewrite.clone(),
+        tone: c.field.tone.clone(), hint: s.cfg.mode == "hint", can_reply: can_reply(s, c), status: c.field.status(), app: c.focus.bundle.clone(),
         app_name: ax::name_of(c.focus.pid), site: c.site.clone(),
         site_name: c.site.as_deref().map(inmargin_core::site::shown), pinned: card.pinned, text: c.field.text().to_string(), target: target(c),
     })
@@ -928,7 +1032,7 @@ fn seen(c: &Current, r: &Rect) -> bool {
 
 pub fn paint_now(s: &State) -> Paint {
     let Some(c) = s.current.as_ref() else {
-        return Paint { visible: false, frame: Rect::default(), status: Status::Idle, open: 0, soft: false, marks: Vec::new(), rewrite: false };
+        return Paint { visible: false, frame: Rect::default(), status: Status::Idle, open: 0, soft: false, marks: Vec::new(), rewrite: false, corner: Corner::Nothing };
     };
     let hovered = s.card.as_ref().filter(|k| k.mode == CardMode::Issue).and_then(|k| k.issue);
     let marks = c
@@ -938,7 +1042,7 @@ pub fn paint_now(s: &State) -> Paint {
         .filter(|(_, rs)| !rs.is_empty())
         .filter_map(|(n, rs)| {
             let i = c.field.issues().get(*n)?;
-            Some(Mark { n: *n, severity: i.severity.clone(), category: i.category.clone(), rects: rs, hovered: hovered == Some(*n) })
+            Some(Mark { n: *n, severity: i.severity.clone(), category: i.category.clone(), rects: rs, hovered: hovered == Some(*n), auto: i.auto })
         })
         .collect();
     Paint {
@@ -950,6 +1054,65 @@ pub fn paint_now(s: &State) -> Paint {
         soft: c.field.open_issues().all(|(_, i)| i.severity == "suggestion"),
         marks,
         rewrite: c.field.rewrite.is_some(),
+        corner: corner(s, c),
+    }
+}
+
+/// What the field's corner shows. Margo only when there is something to say: she isn't there while one just writes.
+fn corner(s: &State, c: &Current) -> Corner {
+    let mut open = c.field.open_issues().map(|(_, i)| i).peekable();
+    if c.field.text().trim().is_empty() {
+        return if can_reply(s, c) { Corner::Reply } else { Corner::Nothing };
+    }
+    let status = c.field.status();
+    if status == Status::Failed {
+        return Corner::Failed;
+    }
+    if s.cfg.margo {
+        return if open.peek().is_some() {
+            if open.any(|i| i.category == "tone") { Corner::Worry } else { Corner::Found }
+        } else if s.smile.is_some_and(|t| t.elapsed() < SMILE) {
+            Corner::Good
+        } else {
+            Corner::Nothing
+        };
+    }
+    match status {
+        Status::Checking => Corner::Checking,
+        _ if open.peek().is_some() => Corner::Count,
+        Status::Checked => Corner::Ok,
+        _ => Corner::Nothing,
+    }
+}
+
+impl State {
+    /// Nothing left to fix where there was something: a moment to be glad.
+    fn mood(&mut self) {
+        let Some(c) = self.current.as_ref() else {
+            (self.had_open, self.smile) = (None, None);
+            return;
+        };
+        let id = c.focus.id;
+        if c.field.open_issues().next().is_some() {
+            (self.had_open, self.smile) = (Some(id), None);
+        } else if self.had_open != Some(id) {
+            (self.had_open, self.smile) = (None, None);
+        } else if self.smile.is_none() && c.field.status() == Status::Checked {
+            self.smile = Some(Instant::now());
+        } else if self.smile.is_some_and(|t| t.elapsed() >= SMILE) {
+            (self.had_open, self.smile) = (None, None);
+        }
+    }
+}
+
+/// Where the corner's window goes. Margo stands on the field's lower edge, never taller than it.
+fn corner_rect(f: Rect, corner: Corner, pill: Option<f64>) -> Option<Rect> {
+    let at = |w: f64, h: f64, up: f64| Rect { x: f.x + f.w - w - 4.0, y: f.y + f.h - h - up, w, h };
+    match corner {
+        Corner::Nothing => None,
+        Corner::Found | Corner::Worry | Corner::Good => Some(at(34.0, f.h.clamp(22.0, 56.0), 0.0)),
+        Corner::Reply => Some(at(pill.unwrap_or(150.0).min((f.w - 8.0).max(60.0)), 28.0, if f.h < 44.0 { (f.h - 28.0) / 2.0 } else { 6.0 })),
+        _ => Some(at(34.0, 22.0, 4.0)),
     }
 }
 
@@ -1075,8 +1238,10 @@ fn conceal(w: &tauri::WebviewWindow) {
 
 pub fn paint(app: &AppHandle, state: &Shared) {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    s.mood();
     let p = paint_now(&s);
-    let key = serde_json::to_string(&p).unwrap_or_default();
+    let pill = s.pill;
+    let key = serde_json::to_string(&(&p, pill.map(|w| w as i64))).unwrap_or_default();
     if key == s.painted {
         return;
     }
@@ -1101,13 +1266,16 @@ pub fn paint(app: &AppHandle, state: &Shared) {
         reveal(&w);
     }
     if let Some(w) = badge {
-        const W: f64 = 34.0;
-        const H: f64 = 22.0;
-        let r = Rect { x: f.x + f.w - W - 4.0, y: f.y + f.h - H - 4.0, w: W, h: H };
-        state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).badge_rect = Some(r);
-        place(&w, r);
+        let r = corner_rect(f, p.corner, pill);
+        state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).badge_rect = r;
         let _ = app.emit_to("badge", "paint", &p);
-        reveal(&w);
+        match r {
+            Some(r) => {
+                place(&w, r);
+                reveal(&w);
+            }
+            None => conceal(&w),
+        }
     }
 }
 
@@ -1242,7 +1410,7 @@ mod tests {
     }
 
     fn answer() -> Result<api::CheckResult, String> {
-        Ok(api::CheckResult { language: "en".into(), issues: Vec::new(), rewrite: None, model: "m".into(), took_ms: 1 })
+        Ok(api::CheckResult { language: "en".into(), issues: Vec::new(), rewrite: None, tone: None, model: "m".into(), took_ms: 1, in_context: false })
     }
 
     #[test]
@@ -1280,7 +1448,7 @@ mod tests {
         let typo = |word: &str, fix: &str| {
             let start = text.find(word).unwrap();
             Issue { start, end: start + word.len(), original: word.into(), fix: fix.into(), category: "spelling".into(), severity: "error".into(),
-                hint: "h".into(), explanation: "e".into(), action: inmargin_core::Action::None }
+                hint: "h".into(), explanation: "e".into(), action: inmargin_core::Action::None, auto: false, guess: true }
         };
         let typos = || vec![typo("fechoo", "echo"), typo("redy", "ready")];
         let found = |s: &State| s.cache[text].1.iter().map(|i| i.original.clone()).collect::<Vec<_>>();
@@ -1299,6 +1467,18 @@ mod tests {
         s.set_dictionary(&ana, Vec::new());
         assert!(s.checked(7, &ana, s.dictionary_version, text, answer(), typos()));
         assert_eq!(found(&s), ["fechoo", "redy"], "removed, marked again");
+    }
+
+    #[test]
+    fn the_corner_fits_the_field() {
+        let field = |h: f64| Rect { x: 100.0, y: 500.0, w: 400.0, h };
+        for c in [Corner::Found, Corner::Worry, Corner::Good] {
+            let r = corner_rect(field(120.0), c, None).unwrap();
+            assert_eq!((r.x + r.w, r.y + r.h, r.h), (496.0, 620.0, 56.0), "on the lower edge");
+            assert_eq!(corner_rect(field(30.0), c, None).unwrap().y, 500.0, "never above a one-line field");
+        }
+        assert_eq!(corner_rect(field(40.0), Corner::Reply, Some(133.0)).unwrap(), Rect { x: 363.0, y: 506.0, w: 133.0, h: 28.0 });
+        assert!(corner_rect(field(40.0), Corner::Nothing, None).is_none());
     }
 
     fn sent(text: &str) -> inmargin_core::Sent {

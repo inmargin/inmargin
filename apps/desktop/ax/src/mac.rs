@@ -212,6 +212,11 @@ fn range_value(start: usize, end: usize) -> Cf {
     Cf(unsafe { AXValueCreate(AX_RANGE, &r as *const CFRange as *const c_void) })
 }
 
+/// The languages the person prefers, best first ("pt-BR", "en-US").
+pub fn languages() -> Vec<String> {
+    objc2_foundation::NSLocale::preferredLanguages().iter().map(|l| l.to_string()).collect()
+}
+
 pub fn is_trusted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
@@ -783,6 +788,77 @@ impl Element {
             }
         }
         Err(tried.join(" "))
+    }
+
+    /// Puts the caret back after a fix nobody asked for.
+    pub fn caret_to(&self, at: usize) {
+        self.0.set("AXSelectedTextRange", range_value(at, at).0);
+    }
+
+    /// The conversation this field answers: the text on screen above it and over the same columns, oldest first. Asked
+    /// only for apps the person switched on. Password fields, what is typed in other fields and toolbars are left out.
+    /// Climbs from the field and reads the newest first, so a long history costs no more than `NODES` and `FOR`.
+    pub fn conversation(&self) -> Option<String> {
+        const CHARS: usize = 2000;
+        const NODES: usize = 4000;
+        const FOR: std::time::Duration = std::time::Duration::from_millis(700);
+        const SKIP: [&str; 8] = ["AXTextField", "AXTextArea", "AXComboBox", "AXToolbar", "AXMenu", "AXMenuBar", "AXMenuButton", "AXPopUpButton"];
+        let frame_of = |e: &Cf| Some((e.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT))?, e.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE))?));
+        let (fp, fs) = frame_of(&self.0)?;
+        let top = self.0.attr("AXWindow").and_then(|w| frame_of(&w)).map_or(0.0, |(p, _)| p.y);
+        struct Walk<'a> {
+            found: Vec<crate::Line>,
+            chars: usize,
+            nodes: usize,
+            until: std::time::Instant,
+            keep: &'a dyn Fn(&Cf) -> Option<(f64, f64)>,
+        }
+        fn walk(e: &Cf, w: &mut Walk, depth: usize) {
+            if depth == 0 || w.nodes == 0 || w.chars >= CHARS || std::time::Instant::now() > w.until {
+                return;
+            }
+            w.nodes -= 1;
+            let role = e.attr("AXRole").and_then(|r| r.string()).unwrap_or_default();
+            if SKIP.contains(&role.as_str()) {
+                return;
+            }
+            if role == "AXStaticText" {
+                let text = e.attr("AXValue").and_then(|v| v.string()).unwrap_or_default();
+                if let Some((x, y)) = (w.keep)(e).filter(|_| !text.trim().is_empty()) {
+                    w.chars += text.chars().count();
+                    w.found.push(crate::Line { x, y, text });
+                }
+                return;
+            }
+            for k in e.attr("AXChildren").map(|c| items(c.0)).unwrap_or_default().iter().rev() {
+                walk(k, w, depth - 1);
+            }
+        }
+        // Whole, above the field, inside the window, and over the field's columns (a list of channels beside it isn't).
+        let keep = |e: &Cf| {
+            let (p, s) = frame_of(e)?;
+            let middle = p.x + s.w.min(200.0) / 2.0;
+            (s.h > 0.0 && p.y >= top && p.y + s.h <= fp.y + 4.0 && middle >= fp.x - 60.0 && middle <= fp.x + fs.w + 40.0).then_some((p.x, p.y))
+        };
+        let mut w = Walk { found: Vec::new(), chars: 0, nodes: NODES, until: std::time::Instant::now() + FOR, keep: &keep };
+        let mut from = self.0.clone();
+        for _ in 0..40 {
+            let Some(parent) = from.attr("AXParent") else { break };
+            if matches!(parent.attr("AXRole").and_then(|r| r.string()).as_deref(), None | Some("AXApplication")) {
+                break;
+            }
+            for k in parent.attr("AXChildren").map(|c| items(c.0)).unwrap_or_default().iter().rev() {
+                if unsafe { CFEqual(k.0, from.0) } == 0 {
+                    walk(k, &mut w, 60);
+                }
+            }
+            // Enough messages: what is further out is the window around them.
+            if w.chars >= 400 || w.nodes == 0 || std::time::Instant::now() > w.until {
+                break;
+            }
+            from = parent;
+        }
+        crate::lines(w.found, CHARS)
     }
 
     /// Replaces the whole text.
