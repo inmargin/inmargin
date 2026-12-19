@@ -61,6 +61,8 @@ unsafe extern "C" {
     fn CGEventSourceButtonState(source: i32, button: u32) -> bool;
     fn CGEventSourceKeyState(source: i32, key: u16) -> bool;
     fn CGRequestPostEventAccess() -> bool;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> Ref;
+    fn CGRectMakeWithDictionaryRepresentation(dict: Ref, rect: *mut CGRect) -> bool;
 }
 
 #[link(name = "CoreText", kind = "framework")]
@@ -79,6 +81,8 @@ unsafe extern "C" {
     static kCFTypeArrayCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFRelease(cf: Ref);
+    fn CFDictionaryGetValue(d: Ref, key: Ref) -> Ref;
+    fn CFNumberGetValue(n: Ref, kind: isize, out: *mut c_void) -> bool;
     fn CFAttributedStringCreate(alloc: Ref, s: Ref, attributes: Ref) -> Ref;
     fn CFNumberCreate(alloc: Ref, kind: isize, value: *const c_void) -> Ref;
     fn CFArrayCreate(alloc: Ref, values: *const Ref, count: isize, callbacks: *const c_void) -> Ref;
@@ -905,6 +909,25 @@ fn paste(text: &str, landed: impl FnOnce() -> bool) -> bool {
 }
 
 /// The mouse, in the same coordinates as element frames.
+/// Whose window is at this point: the topmost ordinary one (not what floats over everything, as our card, or the menu
+/// bar). Only windows' places and owners are asked, which needs no permission.
+pub fn window_owner_at(x: f64, y: f64) -> Option<i32> {
+    const ON_SCREEN: u32 = 1;
+    const SINT32: isize = 3;
+    let list = Cf::owned(unsafe { CGWindowListCopyWindowInfo(ON_SCREEN, 0) })?;
+    let (layer, owner, bounds) = (Cf::str("kCGWindowLayer"), Cf::str("kCGWindowOwnerPID"), Cf::str("kCGWindowBounds"));
+    let number = |d: &Cf, key: &Cf| {
+        let (v, mut n) = (unsafe { CFDictionaryGetValue(d.0, key.0) }, 0i32);
+        (!v.is_null() && unsafe { CFNumberGetValue(v, SINT32, &mut n as *mut i32 as *mut c_void) }).then_some(n)
+    };
+    items(list.0).iter().find_map(|w| {
+        let (b, mut r) = (unsafe { CFDictionaryGetValue(w.0, bounds.0) }, CGRect::default());
+        let here = !b.is_null() && unsafe { CGRectMakeWithDictionaryRepresentation(b, &mut r) }
+            && x >= r.origin.x && x < r.origin.x + r.size.w && y >= r.origin.y && y < r.origin.y + r.size.h;
+        (here && number(w, &layer) == Some(0)).then(|| number(w, &owner)).flatten()
+    })
+}
+
 pub fn mouse() -> (f64, f64) {
     unsafe {
         let e = CGEventCreate(std::ptr::null());

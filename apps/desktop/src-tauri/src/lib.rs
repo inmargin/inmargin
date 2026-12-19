@@ -104,6 +104,7 @@ fn relabel(app: &AppHandle) {
     show_update(app, update::available().as_deref());
     show_paused(app, c.paused);
     show_account(&c);
+    let _ = app.emit("settings", ());
 }
 
 /// ⌃⌥ and: I opens the issue at the caret (or goes to the next), → and ← move between issues, ↩ applies the fix (with
@@ -234,8 +235,9 @@ fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
     save(settings)?;
     if language {
         relabel(&app);
+    } else {
+        let _ = app.emit("settings", ());
     }
-    let _ = app.emit("settings", ());
     login.map_or(Ok(()), |on| open_at_login(&app, on))
 }
 

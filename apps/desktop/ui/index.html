@@ -12,7 +12,8 @@
   .note { border: 1px solid var(--line-strong); border-radius: var(--r3); padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; } .note > div { flex: 1 1 260px; }
   .row .btn, .row .field { flex: none; } .row img, .row > i { width: 24px; height: 24px; flex: none; border-radius: 5px; background: var(--surface-3); display: grid; place-items: center; font-style: normal; font-size: 12px; } .app { justify-content: flex-start; min-height: 44px; } .app .lab { flex: 1; }
   button.app { width: 100%; border: 0; background: none; text-align: left; } button.app:hover { background: var(--surface-2); } #apps { max-height: 260px; overflow-y: auto; }
-  .opts { display: grid; gap: 6px; } .opt { display: flex; align-items: center; gap: 11px; padding: 10px 13px; border: 1px solid var(--line); border-radius: var(--r2); cursor: pointer; } .opt:has(:checked) { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); } .opt input { accent-color: var(--text); width: 16px; height: 16px; margin: 0; } .opt span { flex: 1; } .opt small { display: block; font-size: 13px; color: var(--text-2); }
+  .opts { display: grid; gap: 6px; } .opt { display: flex; align-items: center; gap: 11px; padding: 10px 13px; border: 1px solid var(--line); border-radius: var(--r2); cursor: pointer; } .opt:has(:checked) { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); } .opt input { accent-color: var(--text); width: 16px; height: 16px; margin: 0; } .opt span { flex: 1; } .opt .chip { flex: none; } .opt small { display: block; font-size: 13px; color: var(--text-2); }
+  #back, #back-none { margin-top: 12px; } #reply-box { margin-top: 18px; } #blocked .gh { margin: -6px 0 4px -8px; }
   summary { cursor: pointer; font-weight: 600; padding: 6px 0 10px; } select.field { min-height: 32px; } .err { color: var(--red); font-size: 13px; } .big { font-weight: 600; }
 </style></head>
 <body>

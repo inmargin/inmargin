@@ -453,6 +453,13 @@ pub fn request_post() -> bool {
     true
 }
 
+/// Whose window is at this point. A window that lets clicks through (the overlay) isn't seen.
+pub fn window_owner_at(x: f64, y: f64) -> Option<i32> {
+    aware();
+    let h = unsafe { WindowFromPoint(physical_point(x, y)) };
+    (!h.is_invalid()).then(|| pid_of_window(h))
+}
+
 /// The mouse, in logical pixels.
 pub fn mouse() -> (f64, f64) {
     aware();

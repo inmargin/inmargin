@@ -182,6 +182,8 @@ pub struct State {
     smile: Option<Instant>,
     /// A field that didn't take a fix by itself: its fixes wait for a click.
     auto_off: Option<u64>,
+    /// One of our own windows (Settings, the welcome) is over the field: nothing is drawn on top of it.
+    covered: bool,
     /// How wide "Help me reply" is, as its page measured it.
     pub pill: Option<f64>,
     /// What was last painted, to emit only changes.
@@ -728,11 +730,16 @@ fn follow(app: AppHandle, state: Shared) {
     let mut last_flush = Instant::now() - Duration::from_secs(60);
     let mut last_sync: Option<Instant> = None;
     let mut shown_paused: Option<bool> = None;
+    let mut spoken: Option<String> = None;
     // The last text read and its language: the language is detected again only when the text changes.
     let mut seen: (u64, String, Option<String>) = (0, String::new(), None);
     loop {
         std::thread::sleep(TICK);
         let cfg = config::load();
+        if spoken.as_ref() != Some(&cfg.ui_language) {
+            crate::relabel(&app);
+            spoken = Some(cfg.ui_language.clone());
+        }
         if shown_paused != Some(cfg.paused) {
             crate::show_paused(&app, cfg.paused);
             shown_paused = Some(cfg.paused);
@@ -771,6 +778,8 @@ fn follow(app: AppHandle, state: Shared) {
         }
         let (f, el, site) = match capture(&Ax, &cfg, own) {
             Capture::Own => {
+                cover(&app, &state);
+                paint(&app, &state);
                 hover(&app, &state);
                 continue;
             }
@@ -840,8 +849,28 @@ fn follow(app: AppHandle, state: Shared) {
         }
         // Where the open issues are now (the text may have scrolled).
         locate_issues(&state, id);
+        cover(&app, &state);
         hover(&app, &state);
         paint(&app, &state);
+    }
+}
+
+/// Whether one of our own windows is over the field. They stay above the app being written in when the system doesn't
+/// bring this app to the front with them.
+fn cover(app: &AppHandle, state: &Shared) {
+    let ours = ["settings", "welcome"].iter().filter_map(|l| app.get_webview_window(l)).any(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+    let spots = if ours {
+        let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.current.as_ref().and_then(|c| c.focus.frame).map(|f| [(f.x + 8.0, f.y + f.h / 2.0), (f.x + f.w / 2.0, f.y + f.h / 2.0), (f.x + f.w - 8.0, f.y + f.h - 8.0)])
+    } else {
+        None
+    };
+    let own = std::process::id() as i32;
+    let covered = spots.is_some_and(|p| p.iter().any(|(x, y)| ax::window_owner_at(*x, *y) == Some(own)));
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    s.covered = covered;
+    if covered {
+        s.card = None;
     }
 }
 
@@ -1046,7 +1075,7 @@ pub fn paint_now(s: &State) -> Paint {
         })
         .collect();
     Paint {
-        visible: c.focus.frame.is_some() && !s.moving,
+        visible: c.focus.frame.is_some() && !s.moving && !s.covered,
         frame: c.focus.frame.unwrap_or_default(),
         status: c.field.status(),
         // Every open issue counts, drawn or not: an app may not say where some words are, they are still there.

@@ -497,6 +497,10 @@ if (FIELDS.includes("native") && process.env.TARGET !== "windows") {
     for (const l of ["pt", "en", "es"]) {
       await door("/settings", { ui_language: l });
       await door("/settings-window", {}); await Bun.sleep(1500);
+      if (l === "pt") {
+        s = await until(() => door("/state"), (s) => !s.windows.badge && !s.windows.overlay, 3000);
+        step("nothing is drawn over our own window", !s.windows.badge && !s.windows.overlay && !!s.current, { badge: s.windows.badge, overlay: s.windows.overlay });
+      }
       for (const page of ["home", "context", "settings", "blocked"]) { await door("/eval", { label: "settings", js: `state().then(() => { localize(); refresh(); go("${page}"); })` }); await shot(`window-${l}-${page}`); }
       await door("/eval", { label: "settings", js: "window.close()" });
       await door("/welcome", {}); await Bun.sleep(1200);

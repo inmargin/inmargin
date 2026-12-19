@@ -6,7 +6,7 @@
   body { background: var(--float); border-radius: 12px; min-height: 100vh; }
   html.win body { border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-strong); }
   .card { padding: 12px 14px 13px; }
-  .top { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 13px; color: var(--text-2); } .top > :nth-child(2) { margin-right: auto; } .top h2 { font-size: 15px; font-weight: 600; margin: 0 auto 0 0; color: var(--text); }
+  .top { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 13px; color: var(--text-2); } .top > .dot + span { margin-right: auto; } .top h2 { font-size: 15px; font-weight: 600; margin: 0 auto 0 0; color: var(--text); }
   .x { border: 0; background: none; color: var(--text-2); width: 26px; height: 26px; margin: -2px -6px -2px 0; border-radius: 6px; font-size: 17px; line-height: 1; } .x:hover { background: var(--surface-2); color: var(--text); }
   .nav { display: inline-flex; align-items: center; font-size: 12.5px; font-variant-numeric: tabular-nums; } .nav .x { margin: -2px 0; }
   p { margin: 0; text-wrap: pretty; }
@@ -15,6 +15,7 @@
   .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 11px; } .btn { min-height: 31px; font-size: 13.5px; padding: 0 11px; } .btn.gh { padding: 0 8px; }
   .btn kbd { font: 500 11px/1 var(--sans); opacity: .7; }
   .line { display: flex; gap: 5px 12px; align-items: flex-start; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line); } .list { margin-top: 10px; } .line > span { flex: 1; overflow-wrap: anywhere; } .line .btn { flex: none; } .line small { display: block; font-size: 12.5px; color: var(--text-2); }
+  .dot.auto { background: var(--ok); }
   .line .dot { margin-top: 6px; } .line .why { margin-top: 2px; font-size: 13px; line-height: 18px; }
   .part { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--line); }
   .seg { display: flex; } .seg > * { min-height: 27px; font-size: 12.5px; padding: 0 7px; }
@@ -101,8 +102,8 @@
     card.innerHTML = `<div class="top"><h2>${t("d_reply")}</h2>${close}</div>
       ${d.failed ? `<p class="why">${esc(d.failed)}</p>` : !d.got ? `<p class="why wait">${t("d_reply_reading")}</p>` : `
       ${r.length > 1 ? `<p class="why">${t("d_reply_what")}</p><div class="say">${r.map((x, i) => `<button class="btn" data-say="${i}" aria-pressed="${i === d.at}">${esc(x.intent)}</button>`).join("")}</div>` : ""}
-      <p class="draft">${esc(r[d.at]?.text)}</p><p class="why">${t("d_reply_from")} ${t("d_reply_used")}${d.got.own_texts ? ` + ${t("d_reply_voice")}` : ""}. ${t("d_reply_never")}</p>
-      <div class="acts"><button class="btn pri" id="put">${t("d_reply_put")}</button></div>
+      <p class="draft">${esc(r[d.at]?.text)}</p><div class="acts"><button class="btn pri" id="put">${t("d_reply_put")}</button></div>
+      <p class="why">${t("d_reply_from")} ${t("d_reply_used")}${d.got.own_texts ? ` + ${t("d_reply_voice")}` : ""}. ${t("d_reply_never")}</p>
       ${r.length > 1 ? `<p class="why part">${t("d_reply_own")}</p>` : ""}`}`;
     card.querySelectorAll("[data-say]").forEach((b) => press(b, () => { d.at = Number(b.dataset.say); render(view); }));
     press($("put"), () => put(v, r[d.at]?.text));

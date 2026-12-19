@@ -28,3 +28,5 @@ body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 var(--sans)}p
 .bar .seg a{padding:0 9px;min-height:28px;font-size:13px}
 @media(max-width:860px){.pink .xp{margin-right:60px}.bar .btn{padding:0 10px}}
 @media(max-width:420px){.bar .seg a{padding:0 7px}}
+main a:not(.btn){color:inherit;text-underline-offset:3px}.does{background:var(--surface-2)}.three>button{display:flex;flex-direction:column;justify-content:flex-start}
+.k>.peek,.n>.peek,.fd>.peek,.pk>.peek,.crowd>.peek,.tri>.peek{overflow:visible}

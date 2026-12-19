@@ -241,6 +241,7 @@ mod other {
     pub fn prompt_trust() {}
     pub fn field(_pid: i32) -> Option<(Field, Element)> { None }
     pub fn mouse() -> (f64, f64) { (0.0, 0.0) }
+    pub fn window_owner_at(_x: f64, _y: f64) -> Option<i32> { None }
     pub fn bundle_of(_pid: i32) -> String { String::new() }
     pub fn frontmost_pid() -> Option<i32> { None }
     pub fn activate(_pid: i32) {}
