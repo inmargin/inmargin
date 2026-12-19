@@ -1,0 +1,23 @@
+{
+  "name": "@inmargin/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles.css",
+    "./tokens.css": "./src/tokens.css",
+    "./components.css": "./src/components.css",
+    "./margo": "./src/margo.ts",
+    "./mark": "./src/mark.ts"
+  },
+  "scripts": { "typecheck": "tsc --noEmit", "test": "bun test" },
+  "dependencies": {
+    "@fontsource-variable/instrument-sans": "5.3.0",
+    "@fontsource-variable/newsreader": "5.3.0",
+    "@fontsource/jetbrains-mono": "5.3.0"
+  },
+  "peerDependencies": { "react": "19.3.0" },
+  "devDependencies": { "@types/react": "19.3.0", "react": "19.3.0" }
+}
