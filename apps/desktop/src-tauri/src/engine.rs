@@ -879,19 +879,25 @@ fn cover(app: &AppHandle, state: &Shared) {
 fn fix_by_itself(state: &Shared, id: u64) {
     let (n, el, (start, end, original, fix), caret) = {
         let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if s.applying || s.moving || s.card.is_some() || s.auto_off == Some(id) || ax::mouse_down() {
+        if s.applying || s.moving || s.covered || s.card.is_some() || s.auto_off == Some(id) || ax::mouse_down() || ax::idle() < TICK * 8 {
             return;
         }
         let Some(c) = s.current.as_ref().filter(|c| c.focus.id == id) else { return };
         let Some((caret, _)) = c.focus.selection.filter(|(a, b)| a == b) else { return };
-        let Some((n, edit)) = c.field.next_auto().and_then(|n| Some((n, c.field.fix_of(n)?))) else { return };
+        let Some((n, edit)) = c.field.next_auto(caret).and_then(|n| Some((n, c.field.fix_of(n)?))) else { return };
         let job = (n, c.el.clone(), edit, caret);
         s.applying = true;
         job
     };
-    let done = el.replace(start, end, &original, &fix);
+    let before = el.text();
+    let done = el.replace_quietly(start, end, &original, &fix);
     let len = fix.encode_utf16().count();
-    if done.is_ok() {
+    if done.is_err() {
+        // The words may have been left selected: the next key would erase them.
+        if el.text() == before {
+            el.caret_to(caret);
+        }
+    } else if ax::idle() >= TICK * 8 {
         el.caret_to(if caret >= end { caret - (end - start) + len } else if caret > start { start + len } else { caret });
     }
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

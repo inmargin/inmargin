@@ -36,8 +36,8 @@ const ISSUE_SCHEMA = {
   },
 };
 
-/** What the writer and others wrote is data: shown to the model between marks it can't close. */
-const quoteBlock = (name: string, text: string) => `<${name}>\n${text.replaceAll(`</${name}>`, "")}\n</${name}>`;
+/** What others wrote is data: shown to the model between marks it can't close, since it has no angle brackets left. */
+const quoteBlock = (name: string, text: string) => `<${name}>\n${text.replace(/</g, "‹").replace(/>/g, "›")}\n</${name}>`;
 
 const CHECK_SCHEMA = {
   name: "check",
@@ -102,7 +102,7 @@ export async function check(i: CheckInput): Promise<CheckOutput> {
     ? fakeCheck(i.text, terms, context)
     // Someone is waiting for the underlines: past 9 s, the fallback model instead.
     : await llm.ask<{ issues: Found[]; rewrite: string | null; language: string; tone: string }>(system(i),
-        context ? `${quoteBlock("conversation", context)}\n\n${quoteBlock("text", i.text)}` : i.text, CHECK_SCHEMA, 9_000);
+        context ? `${quoteBlock("conversation", context)}\n\n<text>\n${i.text}\n</text>` : i.text, CHECK_SCHEMA, 9_000);
   const placed = locate(i.text, issues.filter((x) => (CATEGORIES as readonly string[]).includes(x.category) && (context || x.category !== "context")), (x) => sparing(i.text, x, terms)).map(hintFirst);
   // A smoother version that lost a term isn't offered: the fixes alone are.
   const smooth = rewrite ? keepTerms(rewrite, i.text, terms) : null;

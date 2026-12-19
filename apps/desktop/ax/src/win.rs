@@ -456,8 +456,20 @@ pub fn request_post() -> bool {
 /// Whose window is at this point. A window that lets clicks through (the overlay) isn't seen.
 pub fn window_owner_at(x: f64, y: f64) -> Option<i32> {
     aware();
-    let h = unsafe { WindowFromPoint(physical_point(x, y)) };
-    (!h.is_invalid()).then(|| pid_of_window(h))
+    // The page inside one of our windows is WebView2's own: its top window says whose it is. Our floating ones don't count.
+    let h = unsafe { GetAncestor(WindowFromPoint(physical_point(x, y)), GA_ROOT) };
+    let floats = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE.0 != 0;
+    (!h.is_invalid() && !floats).then(|| pid_of_window(h))
+}
+
+/// How long since a key or the mouse was last used.
+pub fn idle() -> Duration {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut i = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if !unsafe { GetLastInputInfo(&mut i) }.as_bool() {
+        return Duration::ZERO;
+    }
+    Duration::from_millis(unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(i.dwTime) as u64)
 }
 
 /// The mouse, in logical pixels.
@@ -1111,7 +1123,14 @@ impl Element {
     pub fn replace(&self, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
         let Some(before) = self.text() else { return Err("no text".into()) };
         let (start, end) = crate::relocate(&before, start, end, original).ok_or("the words to fix aren't in the field anymore")?;
-        self.write(before, start, end, original, with)
+        self.write(before, start, end, original, with, true)
+    }
+
+    /// The same for a fix nobody asked for (nothing here uses the clipboard).
+    pub fn replace_quietly(&self, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
+        let Some(before) = self.text() else { return Err("no text".into()) };
+        let (start, end) = crate::relocate(&before, start, end, original).ok_or("the words to fix aren't in the field anymore")?;
+        self.write(before, start, end, original, with, false)
     }
 
     /// Replaces the whole text, only if it is exactly `current` now (a version was written for it; anything typed
@@ -1122,7 +1141,7 @@ impl Element {
             return Err("the field's text changed".into());
         }
         let len = u16len(&before);
-        self.write(before, 0, len, current, with)
+        self.write(before, 0, len, current, with, true)
     }
 
     /// Whether this element still has the keyboard focus: typing is used only then (two fields of one app share a
@@ -1145,7 +1164,7 @@ impl Element {
         }
     }
 
-    fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
+    fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str, _by_hand: bool) -> Result<(), String> {
         let expected = splice(&before, start, end, with);
         let wait_for = |ms: u64| {
             for _ in 0..(ms / 30).max(1) {

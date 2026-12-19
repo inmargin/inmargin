@@ -469,6 +469,15 @@ if (FIELDS.includes("native") && process.env.TARGET !== "windows") {
   await Bun.sleep(2500);   // nothing to wait for: it must not be fixed again
   step("undone, the words are back and stay", text === AUTO && (await lab("/text?f=native")) === AUTO, undone.error ?? text);
 
+  for (const field of ["textarea", "editable"]) {
+    const TEXT = `It will depend of the review ${RUN} ${field} alone`;
+    await lab("/reset"); await door("/front", { bundle: LAB_APP }); await lab(`/focus?f=${field}`);
+    await until(() => door("/state"), (s) => s.current?.text?.trim() === "", 4000);
+    await lab(`/type?f=${field}&text=${encodeURIComponent(TEXT)}`);
+    text = await until(() => lab(`/text?f=${field}`), (t) => t.includes("depend on"), 15000);
+    step(`…also in a web page's ${field}`, text.trim() === TEXT.replace("depend of", "depend on"), text);
+  }
+
   await door("/settings", { mode: "fix", context_apps: {}, reply: true });
   await lab(`/talk?text=${encodeURIComponent("Ana: Can you send the notes by Wednesday?")}`);
   const LATE = `Sure, I will send them on Thursday ${RUN}`;

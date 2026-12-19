@@ -61,6 +61,7 @@ unsafe extern "C" {
     fn CGEventSourceButtonState(source: i32, button: u32) -> bool;
     fn CGEventSourceKeyState(source: i32, key: u16) -> bool;
     fn CGRequestPostEventAccess() -> bool;
+    fn CGEventSourceSecondsSinceLastEventType(source: i32, kind: u32) -> f64;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> Ref;
     fn CGRectMakeWithDictionaryRepresentation(dict: Ref, rect: *mut CGRect) -> bool;
 }
@@ -689,7 +690,14 @@ impl Element {
     pub fn replace(&self, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
         let Some(before) = self.text() else { return Err("no text".into()) };
         let (start, end) = crate::relocate(&before, start, end, original).ok_or("the words to fix aren't in the field anymore")?;
-        self.write(before, start, end, original, with)
+        self.write(before, start, end, original, with, true)
+    }
+
+    /// The same for a fix nobody asked for: only through Accessibility, never the clipboard.
+    pub fn replace_quietly(&self, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
+        let Some(before) = self.text() else { return Err("no text".into()) };
+        let (start, end) = crate::relocate(&before, start, end, original).ok_or("the words to fix aren't in the field anymore")?;
+        self.write(before, start, end, original, with, false)
     }
 
     /// Replaces the whole text, only if it is exactly `current` now (a version was written for it; anything typed
@@ -700,7 +708,7 @@ impl Element {
             return Err("the field's text changed".into());
         }
         let len = before.encode_utf16().count();
-        self.write(before, 0, len, current, with)
+        self.write(before, 0, len, current, with, true)
     }
 
     /// Whether this element still has its app's keyboard focus: the keyboard is used only then (two fields of one app
@@ -714,7 +722,7 @@ impl Element {
         app.attr("AXFocusedUIElement").is_some_and(|f| unsafe { CFEqual(f.0, self.0 .0) } != 0) && frontmost_pid() == Some(pid)
     }
 
-    fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
+    fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str, by_hand: bool) -> Result<(), String> {
         let expected = splice(&before, start, end, with);
         // An editable web block may read with a trailing line break of its own: compared without it.
         let want = crate::loose(&expected).trim_end().to_string();
@@ -774,7 +782,7 @@ impl Element {
             if set && wait_for(150) {
                 return Ok(());
             }
-            if self.text().as_deref() == Some(before.as_str()) && self.has_focus() && self.select(sa, sb) && self.selected_is(original, (sa, sb)) {
+            if by_hand && self.text().as_deref() == Some(before.as_str()) && self.has_focus() && self.select(sa, sb) && self.selected_is(original, (sa, sb)) {
                 tried.push("paste".into());
                 if paste(with, || wait_for(1500)) {
                     return Ok(());
@@ -909,6 +917,12 @@ fn paste(text: &str, landed: impl FnOnce() -> bool) -> bool {
 }
 
 /// The mouse, in the same coordinates as element frames.
+/// How long since a key was last pressed, anywhere.
+pub fn idle() -> std::time::Duration {
+    const KEY_DOWN: u32 = 10;
+    std::time::Duration::from_secs_f64(unsafe { CGEventSourceSecondsSinceLastEventType(0, KEY_DOWN) }.clamp(0.0, 86_400.0))
+}
+
 /// Whose window is at this point: the topmost ordinary one (not what floats over everything, as our card, or the menu
 /// bar). Only windows' places and owners are asked, which needs no permission.
 pub fn window_owner_at(x: f64, y: f64) -> Option<i32> {

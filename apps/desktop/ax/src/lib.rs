@@ -241,6 +241,7 @@ mod other {
     pub fn prompt_trust() {}
     pub fn field(_pid: i32) -> Option<(Field, Element)> { None }
     pub fn mouse() -> (f64, f64) { (0.0, 0.0) }
+    pub fn idle() -> std::time::Duration { std::time::Duration::ZERO }
     pub fn window_owner_at(_x: f64, _y: f64) -> Option<i32> { None }
     pub fn bundle_of(_pid: i32) -> String { String::new() }
     pub fn frontmost_pid() -> Option<i32> { None }
@@ -284,6 +285,7 @@ mod other {
         pub fn conversation(&self) -> Option<String> { None }
         pub fn bounds(&self, _start: usize, _end: usize) -> Vec<Rect> { Vec::new() }
         pub fn replace(&self, _start: usize, _end: usize, _original: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
+        pub fn replace_quietly(&self, _start: usize, _end: usize, _original: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
         pub fn replace_all(&self, _current: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
         pub fn set_text(&self, _text: &str) -> Result<(), String> { Err("not a Mac".into()) }
     }

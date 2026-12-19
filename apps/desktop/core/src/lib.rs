@@ -44,6 +44,11 @@ impl Issue {
     pub fn open(&self) -> bool {
         matches!(self.action, Action::None | Action::Revealed)
     }
+    /// A fix of the size of a slip, that brings no address or handle: what may go in without anyone looking.
+    fn small(&self) -> bool {
+        let long = |s: &str| s.chars().count();
+        long(&self.fix) <= long(&self.original) + 24 && !self.fix.chars().any(|c| "/@".contains(c) && !self.original.contains(c))
+    }
     fn same(&self, o: &Issue) -> bool {
         self.original.eq_ignore_ascii_case(&o.original) && self.fix == o.fix
     }
@@ -401,12 +406,14 @@ impl Field {
         self.issues.iter().enumerate().filter(|(n, i)| i.open() || self.undo_of(*n).is_some())
     }
 
-    /// The next issue to fix without being asked: plainly wrong, and not a matter of tone or of what others wrote.
-    pub fn next_auto(&self) -> Option<usize> {
+    /// The next issue to fix without being asked: plainly wrong, and not a matter of tone or of what others wrote. Not one
+    /// the writer already took back (with the card or the app's own undo), nor the words the caret is still on.
+    pub fn next_auto(&self, caret: usize) -> Option<usize> {
         if self.status() != Status::Checked {
             return None;
         }
-        self.open_issues().find(|(n, i)| i.severity == "error" && i.category != "tone" && i.category != "context" && !i.guess && self.fix_of(*n).is_some()).map(|(n, _)| n)
+        self.open_issues().find(|(n, i)| i.severity == "error" && i.category != "tone" && i.category != "context" && !i.guess && i.small()
+                && !(i.start <= caret && caret <= i.end) && !self.settled.iter().any(|x| x.auto && x.same(i)) && self.fix_of(*n).is_some()).map(|(n, _)| n)
     }
 
     /// Issue `n` was fixed without being asked.
@@ -487,7 +494,7 @@ mod tests {
         let mut soft = issue(text, "asked for", "requested");
         soft.severity = "suggestion".into();
         f.checked(text, vec![issue(text, "I'm agree", "I agree"), issue(text, "depends of", "depends on"), soft, context], None);
-        while let Some(n) = f.next_auto() {
+        while let Some(n) = f.next_auto(usize::MAX) {
             f.accept_auto(n);
         }
         assert_eq!(f.text(), "I agree, it depends on you. Ana asked for Friday.", "what is plainly wrong, and nothing else");
@@ -496,11 +503,30 @@ mod tests {
         assert_eq!(f.text(), "I'm agree, it depends on you. Ana asked for Friday.");
         let i = &f.issues()[1];
         assert_eq!(slice16(f.text(), i.start, i.end).as_deref(), Some("depends on"));
-        assert!(f.next_auto().is_none() && f.undo(0).is_none(), "not fixed again");
+        assert!(f.next_auto(usize::MAX).is_none() && f.undo(0).is_none(), "not fixed again");
         // Checked again: the words put back stay unmarked.
         let now = f.text().to_string();
         f.checked(&now.clone(), vec![issue(&now, "I'm agree", "I agree")], None);
         assert_eq!(f.open_issues().count(), 0);
+    }
+
+    #[test]
+    fn by_itself_it_respects_the_caret_and_the_apps_own_undo() {
+        let t0 = Instant::now();
+        let text = "It depends of you and me";
+        let mut f = Field::new(text, t0, Duration::ZERO);
+        f.due(t0).unwrap();
+        f.checked(text, vec![issue(text, "depends of", "depends on")], None);
+        assert!(f.next_auto(13).is_none(), "still writing there");
+        f.accept_auto(f.next_auto(24).unwrap());
+        // ⌘Z: the app puts the words back; the check finds them again.
+        f.update(text, t0);
+        f.due(t0).unwrap();
+        f.checked(text, vec![issue(text, "depends of", "depends on")], None);
+        assert_eq!((f.open_issues().count(), f.next_auto(24)), (1, None), "marked, and left as the writer wants it");
+        let mut far = issue(text, "you", "you, see https://example.com");
+        far.category = "grammar".into();
+        assert!(!far.small());
     }
 
     const D: Duration = Duration::from_millis(1000);

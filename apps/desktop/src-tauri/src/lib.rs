@@ -67,12 +67,13 @@ pub fn show_account(c: &config::Config) {
         (true, Some(e)) => i18n::tf("w_signed", &[("email", e)]),
         (true, None) => i18n::t("m_signed"),
     };
-    let mut shown = SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if *shown != text {
-        if let Some(item) = ACCOUNT_ITEM.get() {
-            let _ = item.set_text(&text);
-        }
-        *shown = text;
+    // Not held while the menu changes: that waits for the main thread, which may be here too.
+    let changed = {
+        let mut shown = SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::replace(&mut *shown, text.clone()) != text
+    };
+    if let Some(item) = ACCOUNT_ITEM.get().filter(|_| changed) {
+        let _ = item.set_text(&text);
     }
 }
 
