@@ -169,6 +169,8 @@ pub struct State {
     pub badge_rect: Option<Rect>,
     /// Why nothing is shown, for the settings window and tests.
     pub idle_reason: String,
+    /// The app in front (not ours): its process, its id and its name. The panel under the menu-bar icon speaks of it.
+    pub front: Option<(i32, String, String)>,
     /// The sign-in everything held here belongs to (the field, the card, the checks seen).
     pub origin: Option<config::Origin>,
     /// The writer's dictionary (this sign-in's), and how many times it changed: a check asked under another one is
@@ -722,6 +724,23 @@ impl State {
     }
 }
 
+/// On Windows the taskbar is in front once its icons are clicked: that isn't an app one writes in.
+const SHELL: [&str; 4] = ["explorer.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe", "searchhost.exe"];
+
+/// Keeps which app is in front; asks for its name only when it changes.
+fn note_front(state: &Shared, own: i32) {
+    let Some(pid) = ax::frontmost_pid().filter(|p| *p != own) else { return };
+    if state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).front.as_ref().is_some_and(|f| f.0 == pid) {
+        return;
+    }
+    let bundle = ax::bundle_of(pid);
+    if bundle.is_empty() || SHELL.contains(&bundle.to_lowercase().as_str()) {
+        return;
+    }
+    let name = ax::name_of(pid);
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).front = Some((pid, bundle, name));
+}
+
 /// The loop itself: never returns, except by a panic. Each tick: the settings, fresh (a pause or an exclusion holds
 /// from the next read on), the capture policy, then what was read. The state's lock is never held while asking
 /// another app or the network.
@@ -735,6 +754,7 @@ fn follow(app: AppHandle, state: Shared) {
     let mut seen: (u64, String, Option<String>) = (0, String::new(), None);
     loop {
         std::thread::sleep(TICK);
+        note_front(&state, own);
         let cfg = config::load();
         if spoken.as_ref() != Some(&cfg.ui_language) {
             crate::relabel(&app);
@@ -855,7 +875,7 @@ fn follow(app: AppHandle, state: Shared) {
     }
 }
 
-/// Whether one of our own windows is over the field. They stay above the app being written in when the system doesn't
+/// Whether one of our own windows is over the field (with the menu bar's panel open, nothing is drawn). They stay above the app being written in when the system doesn't
 /// bring this app to the front with them.
 fn cover(app: &AppHandle, state: &Shared) {
     let ours = ["settings", "welcome"].iter().filter_map(|l| app.get_webview_window(l)).any(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
@@ -866,7 +886,8 @@ fn cover(app: &AppHandle, state: &Shared) {
         None
     };
     let own = std::process::id() as i32;
-    let covered = spots.is_some_and(|p| p.iter().any(|(x, y)| ax::window_owner_at(*x, *y) == Some(own)));
+    let panel = app.get_webview_window("tray").is_some_and(|w| w.is_visible().unwrap_or(false));
+    let covered = panel || spots.is_some_and(|p| p.iter().any(|(x, y)| ax::window_owner_at(*x, *y) == Some(own)));
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     s.covered = covered;
     if covered {

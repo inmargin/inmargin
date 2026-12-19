@@ -46,10 +46,11 @@ pub fn spawn(app: AppHandle, state: Shared) {
             let res = match (req.method().as_str(), path.as_str()) {
                 ("GET", "/state") => {
                     use tauri::Manager;
-                    let windows: serde_json::Map<String, serde_json::Value> = ["overlay", "badge", "card"]
+                    let windows: serde_json::Map<String, serde_json::Value> = ["overlay", "badge", "card", "tray", "settings"]
                         .iter()
                         .map(|l| (l.to_string(), serde_json::json!(app.get_webview_window(l).and_then(|w| engine::frame_of(&w)))))
                         .collect();
+                    let tray_view = crate::view(&state);
                     let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let cur = s.current.as_ref().map(|c| {
                         serde_json::json!({
@@ -62,7 +63,7 @@ pub fn spawn(app: AppHandle, state: Shared) {
                         "trusted": s.trusted, "signed_in": s.signed_in, "paused": s.paused, "idle_reason": s.idle_reason,
                         "last_error": s.last_error, "last_check": s.last_check, "sent": s.sent, "pending": api::pending(),
                         "current": cur, "card": s.card, "notice": s.notice, "card_view": engine::card_view(&s), "paint": engine::paint_now(&s),
-                        "mouse": ax::mouse(), "windows": windows, "can_post": ax::can_post(), "screens": ax::screens(), "page_errors": s.page_errors, "dictionary": s.dictionary(),
+                        "mouse": ax::mouse(), "windows": windows, "can_post": ax::can_post(), "screens": ax::screens(), "page_errors": s.page_errors, "dictionary": s.dictionary(), "front": s.front, "tray_view": tray_view,
                     });
                     json(&out)
                 }
@@ -151,6 +152,8 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     match el { Some(el) => json(&serde_json::json!({ "text": el.conversation(), "ms": t.elapsed().as_millis() as u64 })), None => err(404, "no field") }
                 }
                 ("POST", "/welcome") => { crate::show_welcome(&app); json(&"ok") }
+                // A click on the icon in the menu bar.
+                ("POST", "/tray") => { crate::tray::toggle(&app); json(&"ok") }
                 ("POST", "/panel") => { crate::toggle_panel(&state); json(&"ok") }
                 // Runs JavaScript in one of our pages (a debugging aid: what does the overlay have?).
                 ("POST", "/eval") => {

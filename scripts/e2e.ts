@@ -315,6 +315,36 @@ if (FIELDS.includes("native")) {
   s = await until(() => door("/state"), (s) => !!s.current && !s.notice, 5000);
   step("Undo reads it again", s.current?.bundle === LAB_APP && !s.notice, s.idle_reason);
 
+  // The panel under the icon in the menu bar: what it says of the app one was in, and its switches.
+  const onTray = (js: string) => door("/eval", { label: "tray", js: `(async () => { ${js} })()` });
+  const shotTray = async (name: string) => { if (SHOTS) { await Bun.sleep(700); await door("/screenshot", { path: `${SHOTS}/tray-${name}.png` }); } };
+  await until(() => door("/state"), (s) => s.current?.status === "checked", 20000);
+  await door("/tray", {});
+  s = await until(() => door("/state"), (s) => !!s.windows.tray && !s.windows.badge && !s.windows.overlay, 5000);
+  const [panel, screen] = [s.windows.tray, s.screens[0]];
+  step("a click on the icon opens the panel, inside the screen and with nothing drawn around it", !!panel && panel.x >= screen.x && panel.x + panel.w <= screen.x + screen.w && !s.windows.badge && !s.windows.overlay, s.windows);
+  step("it knows the app one was in, and the field is still there", s.front?.[1] === LAB_APP && s.current?.bundle === LAB_APP, { front: s.front, idle: s.idle_reason });
+  await shotTray("open");
+  await onTray(`document.getElementById("app-on").click()`);
+  await until(() => door("/state"), (s) => s.tray_view?.front?.excluded, 5000);
+  await shotTray("app-off");
+  await onTray(`document.getElementById("app-on").click(); await new Promise((r) => setTimeout(r, 300)); document.getElementById("on").click()`);
+  s = await until(() => door("/state"), (s) => s.paused && s.tray_view?.front?.excluded === false, 5000);
+  step("its switches stop and start the app and everything", s.paused && s.tray_view?.front?.excluded === false, { paused: s.paused, front: s.tray_view?.front });
+  await shotTray("paused");
+  await onTray(`document.getElementById("on").click()`);
+  await until(() => door("/state"), (s) => !s.paused, 5000);
+  if (SHOTS) for (const l of ["pt", "es", "en"]) { await door("/settings", { ui_language: l }); await onTray("refresh()"); await shotTray(l); }
+  await door("/tray", {});
+  await focusLab();
+  s = await until(() => door("/state"), (s) => !s.windows.tray && s.current?.bundle === LAB_APP, 5000);
+  step("closed, the app one was in is read again", !s.windows.tray && s.current?.bundle === LAB_APP, { tray: s.windows.tray, idle: s.idle_reason });
+  await door("/tray", {});
+  await until(() => door("/state"), (s) => !!s.windows.tray, 5000);
+  await onTray(`document.getElementById("settings").click()`);
+  s = await until(() => door("/state"), (s) => !s.windows.tray && !!s.windows.settings, 5000);
+  step("its Settings opens the window, and the panel goes", !s.windows.tray && !!s.windows.settings, s.windows);
+
   // Removing one app with a double click: the next one moves to where the second click lands, and must stay on the list.
   await door("/settings-window", {});
   await Bun.sleep(1500);   // a window just made loads its page
@@ -510,7 +540,7 @@ if (FIELDS.includes("native") && process.env.TARGET !== "windows") {
         s = await until(() => door("/state"), (s) => !s.windows.badge && !s.windows.overlay, 3000);
         step("nothing is drawn over our own window", !s.windows.badge && !s.windows.overlay && !!s.current, { badge: s.windows.badge, overlay: s.windows.overlay });
       }
-      for (const page of ["home", "context", "settings", "blocked"]) { await door("/eval", { label: "settings", js: `state().then(() => { localize(); refresh(); go("${page}"); })` }); await shot(`window-${l}-${page}`); }
+      for (const page of ["home", "writing", "context", "blocked", "settings"]) { await door("/eval", { label: "settings", js: `state().then(() => { localize(); refresh(); go("${page}"); })` }); await shot(`window-${l}-${page}`); }
       await door("/eval", { label: "settings", js: "window.close()" });
       await door("/welcome", {}); await Bun.sleep(1200);
       for (let at = 0; at < 4; at++) { await shot(`welcome-${l}-${at}`); if (at < 3) await door("/eval", { label: "welcome", js: `document.getElementById("next").click()` }); }
