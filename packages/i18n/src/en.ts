@@ -55,7 +55,7 @@ export const en = {
   d_v_fixes: "Fixed",
   d_v_natural: "Natural",
   d_v_formal: "Formal",
-  d_v_concise: "Shorter",
+  d_v_concise: "Short",
   d_v_casual: "Casual",
   d_use: "Use this version",
   d_writing: "Writing it…",

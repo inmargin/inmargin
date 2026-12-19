@@ -26,7 +26,7 @@ export function Try() {
       <h1>{t("p_first")}</h1>
       <form onSubmit={check}>
         <label className="t2 sm" htmlFor="try">{t("p_first_label")}</label>
-        <div className="box"><textarea id="try" className="field wrote" rows={3} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} /><Margo face={state === "reading" ? "read" : got ? (got.issues.length ? "found" : "good") : "look"} /></div>
+        <div className="box"><textarea id="try" className="field wrote" spellCheck={false} autoCorrect="off" rows={3} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} /><Margo face={state === "reading" ? "read" : got ? (got.issues.length ? "found" : "good") : "look"} /></div>
         <button className="btn pri" disabled={state === "reading"}>{t(state === "reading" ? "p_checking" : "p_check")}</button>
       </form>
       {typeof state === "object" && "error" in state && <p className="error" role="alert">{state.error}</p>}
