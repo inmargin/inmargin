@@ -27,7 +27,7 @@ async function signUp(email: string): Promise<string> {
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
   const q = new URLSearchParams({ response_type: "code", client_id: CLIENT, redirect_uri: REDIRECT, state: "s", scope: SCOPE,
-    code_challenge: challenge, code_challenge_method: "S256", resource: API });
+    code_challenge: challenge, code_challenge_method: "S256", resource: API, utm_source: "smoke" });
   let loc = (await go(`${AUTH}/api/auth/oauth2/authorize?${q}`)).headers.get("location") ?? "";
   step("authorize → sign-in", loc.includes("/sign-in"), loc.slice(0, 60));
   let res = await go(new URL(loc, AUTH).href.replace("/sign-in", "/sign-up"), form({ email, password: "smoke-password-1", name: "Smoke" }));
@@ -40,6 +40,17 @@ async function signUp(email: string): Promise<string> {
   step("token exchange", tok.ok && !!t.access_token, `refresh: ${!!t.refresh_token}`);
   return t.access_token;
 }
+
+// Where the worker's facts and key moments go in the test copy (compose.test.yaml): here.
+const measured: { event?: string; type: string }[] = [], told: string[] = [];
+const listening = process.env.TELEGRAM_API?.startsWith("http://localhost:")
+  ? Bun.serve({ port: Number(new URL(process.env.TELEGRAM_API).port), async fetch(req) {
+      const body = await req.json() as { batch?: typeof measured; text?: string };
+      measured.push(...(body.batch ?? []));
+      if (body.text) told.push(body.text);
+      return Response.json({ ok: true });
+    } })
+  : null;
 
 let quotaToken = "";
 const token = await signUp(`smoke+${Date.now()}@inmargin.dev`);
@@ -150,6 +161,24 @@ step("concurrent retries keep one copy of the issues", all.every((x) => x.id ===
 await im.samples.delete(burst.id);
 const cascade = await db.select().from(sampleIssues).where(eq(sampleIssues.sampleId, burst.id));
 step("deleting a sample deletes its issues", cascade.length === 0 && (await db.select().from(samplesT).where(eq(samplesT.id, burst.id))).length === 0);
+
+const there = "Ana: Can you send the notes by Wednesday?", late = "Sure, I will send them on Thursday.";
+// Someone else, whose day of checks is whole.
+const talk = createClient({ baseUrl: API, token: await signUp(`smoke-talk+${Date.now()}@inmargin.dev`) });
+const alone = await talk.check({ text: late }), withIt = await talk.check({ text: late, context: there });
+step("a conversation shows a wrong day; without one nothing is said", !alone.issues.some((i) => i.category === "context") && withIt.issues.some((i) => i.category === "context" && i.fix === "by Wednesday"), withIt.tone);
+const drafts = await talk.reply({ conversation: there, native_language: "pt-BR" }), said = await talk.reply({ conversation: there, intent: "sim, na quarta" });
+step("an answer to choose from, or the one asked for", drafts.replies.length === 3 && said.replies.length === 1 && said.replies[0]!.intent === "sim, na quarta", drafts.replies.map((r) => r.intent));
+
+if (listening) {
+  const all = () => [told.join("\n"), JSON.stringify(measured)] as const;
+  const good = () => /New person: no\. \d+, from smoke/.test(all()[0]) && /kept a first text/.test(all()[0]) && measured.some((m) => m.event === "first_text") && measured.some((m) => m.event === "signup");
+  for (let i = 0; i < 120 && !good(); i++) await Bun.sleep(250);
+  step("key moments and facts go out, by number, with where people came from", good(), told.slice(0, 4));
+  step("…and without a name, an email or a word written", !/smoke[\w+-]*@|Smoke|depend|Hi team/.test(all().join()) && new Set(told).size === told.length);
+  step("who signed up isn't asked without the secret", (await fetch(`${process.env.AUTH_INTERNAL_URL ?? "http://localhost:41716"}/internal/signups?since=2020-01-01`)).status === 401);
+  listening.stop(true);
+}
 
 // 5. a daily limit (only when the api runs with CHECK_DAILY_LIMIT): a sample sent without issues once the day's checks
 // are used up is kept, never checked; one sent after they come back is.

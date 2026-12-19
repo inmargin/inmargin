@@ -1,37 +1,40 @@
-// Shared by the pages: Tauri's bridge, words for categories, and a word-level diff for "depend of → depend on".
+// Shared by the pages: Tauri's bridge, the texts in the person's language, and a word-level diff.
 const { invoke } = window.__TAURI__.core;
-// Windows has no popover material behind our windows (the Mac draws the card on the system's blur): pages there paint
-// their own surface (html.win in the styles).
+const { listen } = window.__TAURI__.event;
+// Windows has no shadow or rounded corners behind our windows: pages there paint their own (html.win in the styles).
 const WIN = /Windows/.test(navigator.userAgent);
 if (WIN) document.documentElement.classList.add("win");
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+/** The interface's language, as the app says it (the settings', else the system's). */
+let LOCALE = "en";
+const fill = (s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m)) : s);
+const t = (key, vars) => fill(STRINGS[LOCALE][key] ?? key, vars);
+/** A text that depends on a count. Zero is plural in the three languages. */
+const tn = (key, count, vars) => fill(STRINGS[LOCALE][`${key}_${count !== 0 && new Intl.PluralRules(TAGS[LOCALE]).select(count) === "one" ? "one" : "other"}`], { count, ...vars });
+/** Fills a page: data-t is an element's text, data-label its name for who can't see it, data-ph a placeholder. */
+function localize() {
+  document.documentElement.lang = TAGS[LOCALE];
+  for (const e of document.querySelectorAll("[data-t]")) e.textContent = t(e.dataset.t);
+  for (const e of document.querySelectorAll("[data-label]")) e.setAttribute("aria-label", t(e.dataset.label));
+  for (const e of document.querySelectorAll("[data-ph]")) e.placeholder = t(e.dataset.ph);
+}
+const speak = (s) => { if (s.locale !== LOCALE || !document.documentElement.lang) { LOCALE = s.locale; localize(); return true; } return false; };
+/** The app's state, with the page already in its language. */
+const state = () => invoke("get_state").then((s) => { speak(s); return s; });
+
 /** A shortcut as this system writes it: ⌃⌥↩ on a Mac, Ctrl+Alt+Enter on Windows. */
 const keys = (k) => (WIN ? k.replace("⌃⌥", "Ctrl+Alt+").replace("↩", "↵").replace("⌫", "Backspace") : k);
 /** Acts when the button is pressed, not on click: the pages redraw as the app's state changes, and a redraw between
  * press and release would swallow the click. */
 const press = (el, fn) => { if (el) el.onpointerdown = (e) => { if (e.button === 0) { e.preventDefault(); fn(e); } }; };
-const { listen } = window.__TAURI__.event;
 // A page's errors go to the app (GET /state on a dev build shows them): the pages have no console to read.
 const report = (msg) => invoke("page_error", { page: location.pathname, msg: String(msg).slice(0, 500) }).catch(() => {});
 window.addEventListener("error", (e) => report(`${e.message} @${e.lineno}`));
 window.addEventListener("unhandledrejection", (e) => report(e.reason?.stack ?? e.reason));
-const CATEGORY = {
-  grammar: "Grammar", preposition: "Preposition", article: "Article", verb_tense: "Verb tense", word_choice: "Word choice",
-  collocation: "Collocation", word_order: "Word order", false_friend: "False friend", spelling: "Spelling",
-  punctuation: "Punctuation", tone: "Tone", clarity: "Clarity", other: "Suggestion",
-};
-/** Four kinds, four pencils (as a reader sees them, not how the model labels them). */
-const GROUP = {
-  grammar: "correctness", preposition: "correctness", article: "correctness", verb_tense: "correctness", word_order: "correctness",
-  spelling: "correctness", punctuation: "correctness",
-  word_choice: "words", collocation: "words", false_friend: "words",
-  clarity: "clarity", other: "clarity", tone: "tone",
-};
-const GROUP_NAME = { correctness: "Correctness", words: "Word choice", clarity: "Clarity", tone: "Tone", soft: "Could read better" };
-/** What colors an issue: its kind, or amber for a suggestion (nothing wrong, could read better) of any kind. */
-const group = (category, severity) => (severity === "suggestion" ? "soft" : GROUP[category] ?? "clarity");
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
 /** "depend of" → "depend on": when one word changes, inline (depend ~~of~~ on); when more do, the whole phrase struck,
- * then the fix ("~~I'm agree~~ → I agree"), which reads better than a patchwork. */
+ * then the fix ("~~I'm agree~~ → I agree"), which reads better than a patchwork. The same as packages/ui's diff.ts. */
 function diff(a, b) {
   const x = a.split(/(\s+)/), y = b.split(/(\s+)/);
   let p = 0; while (p < x.length && p < y.length && x[p] === y[p]) p++;

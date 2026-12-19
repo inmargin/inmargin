@@ -77,7 +77,7 @@ mod tests {
         let start = len16(&text[..text.find(original).unwrap()]);
         Issue {
             start, end: start + len16(original), original: original.into(), fix: fix.into(), category: category.into(),
-            severity: "error".into(), hint: "h".into(), explanation: "e".into(), action: Action::None,
+            severity: "error".into(), hint: "h".into(), explanation: "e".into(), action: Action::None, auto: false, guess: false,
         }
     }
 

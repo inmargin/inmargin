@@ -31,12 +31,23 @@ pub struct Issue {
     pub explanation: String,
     #[serde(default)]
     pub action: Action,
+    /// Fixed without being asked (the "fix it for me" mode): shown, so it can be undone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// The system's spell checker guessed it: never applied without being asked (it may be a name).
+    #[serde(default, skip_serializing)]
+    pub guess: bool,
 }
 
 impl Issue {
     /// Shown in the text: not dismissed, not applied.
     pub fn open(&self) -> bool {
         matches!(self.action, Action::None | Action::Revealed)
+    }
+    /// A fix of the size of a slip, that brings no address or handle: what may go in without anyone looking.
+    fn small(&self) -> bool {
+        let long = |s: &str| s.chars().count();
+        long(&self.fix) <= long(&self.original) + 24 && !self.fix.chars().any(|c| "/@".contains(c) && !self.original.contains(c))
     }
     fn same(&self, o: &Issue) -> bool {
         self.original.eq_ignore_ascii_case(&o.original) && self.fix == o.fix
@@ -122,6 +133,8 @@ pub struct Field {
     last_edit: Instant,
     failed: bool,
     pub rewrite: Option<String>,
+    /// How the checked text sounds to who reads it, in a few words.
+    pub tone: Option<String>,
     /// A text this app wrote into the field (a version the writer chose): no new rewrite is offered for it.
     adopted: Option<String>,
     /// Written in another language than the one being learned: not checked, not remembered.
@@ -138,7 +151,7 @@ impl Field {
     pub fn new(text: &str, now: Instant, debounce: Duration) -> Field {
         Field {
             text: text.to_string(), issues: Vec::new(), settled: Vec::new(), touched: Vec::new(), checked: None, in_flight: None,
-            last_edit: now, failed: false, rewrite: None, adopted: None, foreign: false, dictionary_changes: 0, debounce,
+            last_edit: now, failed: false, rewrite: None, tone: None, adopted: None, foreign: false, dictionary_changes: 0, debounce,
         }
     }
 
@@ -210,6 +223,7 @@ impl Field {
         if self.checked.as_deref() != Some(new) {
             self.checked = None;
             self.rewrite = None;
+            self.tone = None;
         }
         None
     }
@@ -335,6 +349,7 @@ impl Field {
         self.in_flight = None;
         self.checked = None;
         self.rewrite = None;
+        self.tone = None;
         self.failed = false;
         self.dictionary_changes += 1;
     }
@@ -380,33 +395,78 @@ impl Field {
     }
 
     pub fn accept(&mut self, n: usize) -> Option<(usize, usize, String)> {
-        let i = self.issues.get(n)?.clone();
-        if !i.open() || slice16(&self.text, i.start, i.end).as_deref() != Some(i.original.as_str()) {
+        let (start, end, _, fix) = self.fix_of(n)?;
+        self.swap(n, &fix, Action::Accepted)?;
+        self.settled.push(self.issues[n].clone());
+        Some((start, end, fix))
+    }
+
+    /// Open issues, and the ones fixed by themselves whose fix is still there: what is marked in the field.
+    pub fn marked(&self) -> impl Iterator<Item = (usize, &Issue)> {
+        self.issues.iter().enumerate().filter(|(n, i)| i.open() || self.undo_of(*n).is_some())
+    }
+
+    /// The next issue to fix without being asked: plainly wrong, and not a matter of tone or of what others wrote. Not one
+    /// the writer already took back (with the card or the app's own undo), nor the words the caret is still on.
+    pub fn next_auto(&self, caret: usize) -> Option<usize> {
+        if self.status() != Status::Checked {
             return None;
         }
+        self.open_issues().find(|(n, i)| i.severity == "error" && i.category != "tone" && i.category != "context" && !i.guess && i.small()
+                && !(i.start <= caret && caret <= i.end) && !self.settled.iter().any(|x| x.auto && x.same(i)) && self.fix_of(*n).is_some()).map(|(n, _)| n)
+    }
+
+    /// Issue `n` was fixed without being asked.
+    pub fn accept_auto(&mut self, n: usize) {
+        if self.accept(n).is_some() {
+            self.issues[n].auto = true;
+            if let Some(x) = self.settled.last_mut() {
+                x.auto = true;
+            }
+        }
+    }
+
+    /// What undoing an automatic fix writes: (start, end, the fix there now, the words as they were).
+    pub fn undo_of(&self, n: usize) -> Option<(usize, usize, String, String)> {
+        let i = self.issues.get(n)?;
+        (i.auto && i.action == Action::Accepted && slice16(&self.text, i.start, i.end).as_deref() == Some(i.fix.as_str())).then(|| (i.start, i.end, i.fix.clone(), i.original.clone()))
+    }
+
+    /// Undone: the writer's words are back, and aren't marked again.
+    pub fn undo(&mut self, n: usize) -> Option<()> {
+        let (_, _, _, original) = self.undo_of(n)?;
+        self.swap(n, &original, Action::Dismissed)?;
+        let i = self.issues[n].clone();
+        self.settled.retain(|x| !x.same(&i));
+        self.settled.push(i);
+        Some(())
+    }
+
+    /// Puts `with` in place of issue `n`'s words, and moves the others.
+    fn swap(&mut self, n: usize, with: &str, action: Action) -> Option<()> {
+        let i = self.issues.get(n)?.clone();
         let units: Vec<u16> = self.text.encode_utf16().collect();
         let mut out: Vec<u16> = units[..i.start].to_vec();
-        out.extend(i.fix.encode_utf16());
+        out.extend(with.encode_utf16());
         out.extend(&units[i.end..]);
         let new = String::from_utf16(&out).ok()?;
-        let shift = len16(&i.fix) as isize - (i.end - i.start) as isize;
+        let shift = len16(with) as isize - (i.end - i.start) as isize;
         let was_checked = self.checked.as_deref() == Some(self.text.as_str());
         for (k, x) in self.issues.iter_mut().enumerate() {
             if k == n {
-                x.action = Action::Accepted;
-                x.end = x.start + len16(&x.fix);
+                x.action = action;
+                x.end = x.start + len16(with);
             } else if x.start >= i.end {
                 x.start = (x.start as isize + shift) as usize;
                 x.end = (x.end as isize + shift) as usize;
             }
         }
-        self.settled.push(self.issues[n].clone());
         self.text = new.clone();
         // An applied fix doesn't make the text unchecked: the rest of it was checked.
         if was_checked {
             self.checked = Some(new);
         }
-        Some((i.start, i.end, i.fix))
+        Some(())
     }
 }
 
@@ -419,8 +479,54 @@ mod tests {
         let start = len16(&text[..at]);
         Issue {
             start, end: start + len16(original), original: original.into(), fix: fix.into(), category: "preposition".into(),
-            severity: "error".into(), hint: "h".into(), explanation: "e".into(), action: Action::None,
+            severity: "error".into(), hint: "h".into(), explanation: "e".into(), action: Action::None, auto: false, guess: false,
         }
+    }
+
+    #[test]
+    fn fixed_by_itself_and_undone() {
+        let t0 = Instant::now();
+        let text = "I'm agree, it depends of you. Ana asked for Friday.";
+        let mut f = Field::new(text, t0, Duration::ZERO);
+        f.due(t0).unwrap();
+        let mut context = issue(text, "Friday", "Thursday");
+        context.category = "context".into();
+        let mut soft = issue(text, "asked for", "requested");
+        soft.severity = "suggestion".into();
+        f.checked(text, vec![issue(text, "I'm agree", "I agree"), issue(text, "depends of", "depends on"), soft, context], None);
+        while let Some(n) = f.next_auto(usize::MAX) {
+            f.accept_auto(n);
+        }
+        assert_eq!(f.text(), "I agree, it depends on you. Ana asked for Friday.", "what is plainly wrong, and nothing else");
+        assert_eq!(f.marked().count(), 4, "the fixed ones stay marked");
+        f.undo(0).unwrap();
+        assert_eq!(f.text(), "I'm agree, it depends on you. Ana asked for Friday.");
+        let i = &f.issues()[1];
+        assert_eq!(slice16(f.text(), i.start, i.end).as_deref(), Some("depends on"));
+        assert!(f.next_auto(usize::MAX).is_none() && f.undo(0).is_none(), "not fixed again");
+        // Checked again: the words put back stay unmarked.
+        let now = f.text().to_string();
+        f.checked(&now.clone(), vec![issue(&now, "I'm agree", "I agree")], None);
+        assert_eq!(f.open_issues().count(), 0);
+    }
+
+    #[test]
+    fn by_itself_it_respects_the_caret_and_the_apps_own_undo() {
+        let t0 = Instant::now();
+        let text = "It depends of you and me";
+        let mut f = Field::new(text, t0, Duration::ZERO);
+        f.due(t0).unwrap();
+        f.checked(text, vec![issue(text, "depends of", "depends on")], None);
+        assert!(f.next_auto(13).is_none(), "still writing there");
+        f.accept_auto(f.next_auto(24).unwrap());
+        // ⌘Z: the app puts the words back; the check finds them again.
+        f.update(text, t0);
+        f.due(t0).unwrap();
+        f.checked(text, vec![issue(text, "depends of", "depends on")], None);
+        assert_eq!((f.open_issues().count(), f.next_auto(24)), (1, None), "marked, and left as the writer wants it");
+        let mut far = issue(text, "you", "you, see https://example.com");
+        far.category = "grammar".into();
+        assert!(!far.small());
     }
 
     const D: Duration = Duration::from_millis(1000);

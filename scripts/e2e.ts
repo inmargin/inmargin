@@ -51,7 +51,8 @@ if (FIELDS.some((f) => f.startsWith("chrome-"))) {
 }
 const tokens = await signUp(AUTH, API);
 await door("/session", { ...tokens, api_url: API, auth_url: AUTH });
-await door("/settings", { paused: false, remember: true, excluded_sites: [] });   // a site left excluded would hide the lab's Chrome page
+// Hints first and the plain count: the longest way through a mistake. The others are at the end.
+await door("/settings", { paused: false, remember: true, excluded_sites: [], mode: "hint", margo: false, ui_language: "en", context_apps: {}, reply: false });   // a site left excluded would hide the lab's Chrome page
 const im = createClient({ baseUrl: API, token: tokens.access_token });
 step("the app is signed in", (await until(() => door("/state"), (s) => s.signed_in)).signed_in);
 
@@ -318,7 +319,7 @@ if (FIELDS.includes("native")) {
   await door("/settings-window", {});
   await Bun.sleep(1500);   // a window just made loads its page
   const onSettings = (js: string) => door("/eval", { label: "settings", js: `(async () => { ${js} })()` });
-  await onSettings(`await invoke("exclude_app", { bundle: "com.example.gone", name: "Gone" }); await invoke("exclude_app", { bundle: "${LAB_APP}", name: "Lab" });
+  await onSettings(`go("blocked"); await invoke("exclude_app", { bundle: "com.example.gone", name: "Gone" }); await invoke("exclude_app", { bundle: "${LAB_APP}", name: "Lab" });
     const row = () => document.querySelector('#excluded [data-id="com.example.gone"]');
     while (!row() || !document.querySelector('#excluded [data-id="${LAB_APP}"]')) await new Promise((r) => setTimeout(r, 100));
     row().scrollIntoView({ block: "end" });   // not at the end of the page, where a shorter list scrolls it
@@ -382,7 +383,7 @@ if (FIELDS.includes("chrome-textarea")) {
   // Added in Settings (an address, kept as its host), then removed there.
   await door("/settings-window", {});
   await Bun.sleep(1500);   // a window just made loads its page
-  await onSettings(`document.getElementById("site").value = "http://${SITE}:41717/page?x=1"; document.getElementById("site-form").requestSubmit();
+  await onSettings(`go("blocked"); document.getElementById("site").value = "http://${SITE}:41717/page?x=1"; document.getElementById("site-form").requestSubmit();
     while (!document.querySelector('#sites [data-site="${SITE}"]')) await new Promise((r) => setTimeout(r, 100));
     document.querySelector('#sites [data-site="${SITE}"]').scrollIntoView({ block: "center" });`);
   s = await inChrome();
@@ -411,6 +412,113 @@ if (FIELDS.includes("native")) {
   step("the field is the part that is seen", !!f && !!seen && Math.abs(f.h - seen.h) < 2, { empty: seen, long: f });
   step("the badge stays inside it", !!b && !!f && b.y >= f.y && b.y + b.h <= f.y + f.h, b);
   step("words scrolled out of it aren't underlined, but count", s.paint.marks.length === 1 && s.paint.open === 2, { marks: s.paint.marks.length, open: s.paint.open });
+  await lab("/reset");
+}
+
+// ── The other ways: the fix at once, Margo in the corner, fixed by itself and undone, and the conversation above the field.
+if (FIELDS.includes("native") && process.env.TARGET !== "windows") {
+  console.log("\n── one click, Margo, by itself, the conversation");
+  const shot = async (name: string) => { if (SHOTS) { await Bun.sleep(500); await door("/screenshot", { path: `${SHOTS}/new-${name}.png` }); } };
+  const write = async (text: string, field = "native") => {
+    await lab("/reset");
+    if (field === "native") await focusLab(); else { await door("/front", { bundle: LAB_APP }); await lab(`/focus?f=${field}`); }
+    await until(() => door("/state"), (s) => s.current?.text?.trim() === "", 4000);
+    await lab(`/type?f=${field}&text=${encodeURIComponent(text)}`);
+    return until(() => door("/state"), (s) => same(s.current?.text, text) && s.current.status === "checked" && s.paint.marks.length >= s.paint.open, 20000);
+  };
+  await door("/settings", { mode: "fix", margo: true });
+  let s = await write(`I'm agree, it will depend of the review ${RUN} once`);
+  const f = s.current.frame, b = (await until(() => door("/state"), (s) => !!s.windows.badge, 3000)).windows.badge;
+  step("Margo stands on the field's lower edge when something is wrong", s.paint.corner === "found" && b && Math.abs(b.y + b.h - f.y - f.h) < 2 && b.h <= f.h, { corner: s.paint.corner, b, f });
+  await door("/shortcut", { name: "open" });
+  s = await until(() => door("/state"), (s) => !!s.card_view?.issue && !!s.windows.card, 4000);
+  const first = s.card_view?.issue?.[1];
+  await shot("card");
+  await door("/shortcut", { name: "primary" });
+  let text = await until(() => lab("/text?f=native"), (t) => first && t.includes(first.fix), 4000);
+  step("the fix goes in at the first press, no answer to ask for", !!first && text.includes(first.fix), text);
+  await door("/panel", {});
+  await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 4000);
+  await shot("panel");
+  await door("/panel", {});
+  await door("/fix-all", {});
+  s = await until(() => door("/state"), (s) => s.paint.corner === "good", 3000);
+  step("nothing left: she smiles…", s.paint.corner === "good", s.paint.corner);
+  s = await until(() => door("/state"), (s) => s.paint.corner === "nothing" && !s.windows.badge, 6000);
+  step("…and goes", s.paint.corner === "nothing" && !s.windows.badge, { corner: s.paint.corner, badge: s.windows.badge });
+  s = await write(`The deploy went fine ${RUN}`);
+  step("she doesn't come for a text with nothing to say", s.paint.corner === "nothing" && !s.windows.badge, s.paint.corner);
+  s = await write(`I asked for this yesterday ${RUN}. Where is it?`);
+  step("a text that could land badly worries her, and says how it sounds", s.paint.corner === "worry" && /impatient/.test(s.current.tone ?? ""), { corner: s.paint.corner, tone: s.current.tone });
+  await shot("tone");
+
+  await door("/settings", { mode: "auto" });
+  const AUTO = `It will depend of the review ${RUN} alone`;
+  await lab("/reset"); await focusLab();
+  await lab(`/type?f=native&text=${encodeURIComponent(AUTO)}`);
+  text = await until(() => lab("/text?f=native"), (t) => t.includes("depend on"), 15000);
+  step("a plain mistake is fixed by itself", text === AUTO.replace("depend of", "depend on"), text);
+  s = await until(() => door("/state"), (s) => s.paint.marks.some((m: any) => m.auto), 3000);
+  const n = s.current.issues.findIndex((i: any) => i.auto);
+  step("it stays marked, and the caret is where it was", n >= 0 && s.paint.marks.length === 1 && s.current.selection?.[0] === AUTO.length, { marks: s.paint.marks, selection: s.current.selection });
+  await door("/hover", { n });
+  await until(() => door("/state"), (s) => !!s.windows.card, 3000);
+  await shot("auto");
+  const undone = await door("/action", { n, action: "undo" });
+  text = await until(() => lab("/text?f=native"), (t) => t.includes("depend of"), 4000);
+  await Bun.sleep(2500);   // nothing to wait for: it must not be fixed again
+  step("undone, the words are back and stay", text === AUTO && (await lab("/text?f=native")) === AUTO, undone.error ?? text);
+
+  for (const field of ["textarea", "editable"]) {
+    const TEXT = `It will depend of the review ${RUN} ${field} alone`;
+    await lab("/reset"); await door("/front", { bundle: LAB_APP }); await lab(`/focus?f=${field}`);
+    await until(() => door("/state"), (s) => s.current?.text?.trim() === "", 4000);
+    await lab(`/type?f=${field}&text=${encodeURIComponent(TEXT)}`);
+    text = await until(() => lab(`/text?f=${field}`), (t) => t.includes("depend on"), 15000);
+    step(`…also in a web page's ${field}`, text.trim() === TEXT.replace("depend of", "depend on"), text);
+  }
+
+  await door("/settings", { mode: "fix", context_apps: {}, reply: true });
+  await lab(`/talk?text=${encodeURIComponent("Ana: Can you send the notes by Wednesday?")}`);
+  const LATE = `Sure, I will send them on Thursday ${RUN}`;
+  s = await write(LATE, "editable");
+  step("an app that isn't switched on: the conversation isn't used, and no answer is offered", !s.current?.issues.some((i: any) => i.category === "context") && !!(await door("/reply", {})).error, s.current?.issues);
+  await door("/settings", { context_apps: { [LAB_APP]: "Lab" } });
+  await lab("/reset");
+  s = await until(() => door("/state"), (s) => s.paint.corner === "reply" && !!s.windows.badge, 6000);
+  step("switched on: an empty message field offers to help answer", s.paint.corner === "reply" && !!s.windows.badge, { corner: s.paint.corner, role: s.current?.role });
+  const talk = await door("/conversation");
+  step("the conversation is the text above the field", /by Wednesday\?/.test(talk.text ?? "") && !/Send$/.test(talk.text ?? ""), talk);
+  await shot("reply-button");
+  await door("/panel", {});
+  s = await until(() => door("/state"), (s) => s.card_view?.mode === "reply" && !!s.windows.card, 4000);
+  const d = await door("/reply", {});
+  await Bun.sleep(1500);
+  await shot("reply");
+  step("three answers to choose from", s.card_view?.mode === "reply" && d.replies?.length === 3, d.error ?? d.replies);
+  const put = await door("/use-version", { text: d.replies?.[0]?.text, target: d.target });
+  text = await until(() => lab("/text?f=editable"), (t) => t.trim() === d.replies?.[0]?.text, 4000);
+  step("the one chosen goes into the empty field, and nothing is sent", text.trim() === d.replies?.[0]?.text && (await lab("/sent")).length === 0, put.error ?? text);
+  s = await write(LATE + " again", "editable");
+  const day = s.current?.issues.find((i: any) => i.category === "context");
+  step("a day that isn't the one asked for is marked", day?.fix === "by Wednesday", s.current?.issues);
+  if (SHOTS) {
+    for (const l of ["pt", "en", "es"]) {
+      await door("/settings", { ui_language: l });
+      await door("/settings-window", {}); await Bun.sleep(1500);
+      if (l === "pt") {
+        s = await until(() => door("/state"), (s) => !s.windows.badge && !s.windows.overlay, 3000);
+        step("nothing is drawn over our own window", !s.windows.badge && !s.windows.overlay && !!s.current, { badge: s.windows.badge, overlay: s.windows.overlay });
+      }
+      for (const page of ["home", "context", "settings", "blocked"]) { await door("/eval", { label: "settings", js: `state().then(() => { localize(); refresh(); go("${page}"); })` }); await shot(`window-${l}-${page}`); }
+      await door("/eval", { label: "settings", js: "window.close()" });
+      await door("/welcome", {}); await Bun.sleep(1200);
+      for (let at = 0; at < 4; at++) { await shot(`welcome-${l}-${at}`); if (at < 3) await door("/eval", { label: "welcome", js: `document.getElementById("next").click()` }); }
+      await door("/eval", { label: "welcome", js: "window.close()" });
+    }
+  }
+  await lab("/talk?text=");
+  await door("/settings", { mode: "hint", margo: false, ui_language: "en", context_apps: {}, reply: false });
   await lab("/reset");
 }
 

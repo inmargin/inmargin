@@ -30,6 +30,8 @@ export const operationsOf = (call: Call) => ({
     /** Mistakes that repeat, most frequent first */
     list: (query?: NonNullable<operations["listPatterns"]["parameters"]["query"]>) => call<operations["listPatterns"]["responses"][200]["content"]["application/json"]>("GET", `/v1/patterns`, "json", query),
   },
+  /** Draft an answer to a conversation. Nothing is stored, and nothing is sent: the writer decides. With the memory:read scope it is written to sound like the writer's own texts. */
+  reply: (body: Schemas["ReplyRequest"]) => call<Schemas["ReplyResult"]>("POST", `/v1/reply`, "json", undefined, body),
   /** Rewrite a text in a tone. Nothing is stored; send the result as a sample (source rewrite) if it is used. */
   rewrite: (body: Schemas["RewriteRequest"]) => call<Schemas["RewriteResult"]>("POST", `/v1/rewrite`, "json", undefined, body),
   samples: {

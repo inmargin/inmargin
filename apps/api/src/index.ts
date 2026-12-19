@@ -2,7 +2,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as checker from "@inmargin/checker";
 import { document, routes } from "@inmargin/contract";
-import { connect, dictionaryOf } from "@inmargin/db";
+import { connect, dictionaryOf, ownTexts } from "@inmargin/db";
 import { Queue } from "bullmq";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
@@ -46,6 +46,7 @@ const unavailable = (e: unknown) => {
 
 app.use("/v1/check", quota(redis));
 app.use("/v1/rewrite", quota(redis));
+app.use("/v1/reply", quota(redis));
 
 app.openapi(routes.check, async (c) => {
   if (!checker.enabled) return c.json({ error: "unavailable", message: "no language model is configured" }, 503);
@@ -60,6 +61,17 @@ app.openapi(routes.rewrite, async (c) => {
   if (!checker.enabled) return c.json({ error: "unavailable", message: "no language model is configured" }, 503);
   try {
     return c.json(await checker.rewrite({ ...c.req.valid("json"), dictionary: await dictionaryOf(db, c.get("actor").workspace) }), 200);
+  } catch (e) {
+    return unavailable(e) as never;
+  }
+});
+
+app.openapi(routes.reply, async (c) => {
+  if (!checker.enabled) return c.json({ error: "unavailable", message: "no language model is configured" }, 503);
+  const { workspace, subject, scopes } = c.get("actor");
+  try {
+    const own = scopes.has("memory:read") ? await ownTexts(db, workspace, subject) : [];
+    return c.json(await checker.reply({ ...c.req.valid("json"), own, dictionary: await dictionaryOf(db, workspace) }), 200);
   } catch (e) {
     return unavailable(e) as never;
   }

@@ -61,6 +61,9 @@ unsafe extern "C" {
     fn CGEventSourceButtonState(source: i32, button: u32) -> bool;
     fn CGEventSourceKeyState(source: i32, key: u16) -> bool;
     fn CGRequestPostEventAccess() -> bool;
+    fn CGEventSourceSecondsSinceLastEventType(source: i32, kind: u32) -> f64;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> Ref;
+    fn CGRectMakeWithDictionaryRepresentation(dict: Ref, rect: *mut CGRect) -> bool;
 }
 
 #[link(name = "CoreText", kind = "framework")]
@@ -79,6 +82,8 @@ unsafe extern "C" {
     static kCFTypeArrayCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFRelease(cf: Ref);
+    fn CFDictionaryGetValue(d: Ref, key: Ref) -> Ref;
+    fn CFNumberGetValue(n: Ref, kind: isize, out: *mut c_void) -> bool;
     fn CFAttributedStringCreate(alloc: Ref, s: Ref, attributes: Ref) -> Ref;
     fn CFNumberCreate(alloc: Ref, kind: isize, value: *const c_void) -> Ref;
     fn CFArrayCreate(alloc: Ref, values: *const Ref, count: isize, callbacks: *const c_void) -> Ref;
@@ -210,6 +215,11 @@ fn ax_value<T: Default>(v: &Cf, kind: u32) -> Option<T> {
 fn range_value(start: usize, end: usize) -> Cf {
     let r = CFRange { location: start as isize, length: end.saturating_sub(start) as isize };
     Cf(unsafe { AXValueCreate(AX_RANGE, &r as *const CFRange as *const c_void) })
+}
+
+/// The languages the person prefers, best first ("pt-BR", "en-US").
+pub fn languages() -> Vec<String> {
+    objc2_foundation::NSLocale::preferredLanguages().iter().map(|l| l.to_string()).collect()
 }
 
 pub fn is_trusted() -> bool {
@@ -680,7 +690,14 @@ impl Element {
     pub fn replace(&self, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
         let Some(before) = self.text() else { return Err("no text".into()) };
         let (start, end) = crate::relocate(&before, start, end, original).ok_or("the words to fix aren't in the field anymore")?;
-        self.write(before, start, end, original, with)
+        self.write(before, start, end, original, with, true)
+    }
+
+    /// The same for a fix nobody asked for: only through Accessibility, never the clipboard.
+    pub fn replace_quietly(&self, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
+        let Some(before) = self.text() else { return Err("no text".into()) };
+        let (start, end) = crate::relocate(&before, start, end, original).ok_or("the words to fix aren't in the field anymore")?;
+        self.write(before, start, end, original, with, false)
     }
 
     /// Replaces the whole text, only if it is exactly `current` now (a version was written for it; anything typed
@@ -691,7 +708,7 @@ impl Element {
             return Err("the field's text changed".into());
         }
         let len = before.encode_utf16().count();
-        self.write(before, 0, len, current, with)
+        self.write(before, 0, len, current, with, true)
     }
 
     /// Whether this element still has its app's keyboard focus: the keyboard is used only then (two fields of one app
@@ -705,7 +722,7 @@ impl Element {
         app.attr("AXFocusedUIElement").is_some_and(|f| unsafe { CFEqual(f.0, self.0 .0) } != 0) && frontmost_pid() == Some(pid)
     }
 
-    fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
+    fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str, by_hand: bool) -> Result<(), String> {
         let expected = splice(&before, start, end, with);
         // An editable web block may read with a trailing line break of its own: compared without it.
         let want = crate::loose(&expected).trim_end().to_string();
@@ -765,7 +782,7 @@ impl Element {
             if set && wait_for(150) {
                 return Ok(());
             }
-            if self.text().as_deref() == Some(before.as_str()) && self.has_focus() && self.select(sa, sb) && self.selected_is(original, (sa, sb)) {
+            if by_hand && self.text().as_deref() == Some(before.as_str()) && self.has_focus() && self.select(sa, sb) && self.selected_is(original, (sa, sb)) {
                 tried.push("paste".into());
                 if paste(with, || wait_for(1500)) {
                     return Ok(());
@@ -783,6 +800,77 @@ impl Element {
             }
         }
         Err(tried.join(" "))
+    }
+
+    /// Puts the caret back after a fix nobody asked for.
+    pub fn caret_to(&self, at: usize) {
+        self.0.set("AXSelectedTextRange", range_value(at, at).0);
+    }
+
+    /// The conversation this field answers: the text on screen above it and over the same columns, oldest first. Asked
+    /// only for apps the person switched on. Password fields, what is typed in other fields and toolbars are left out.
+    /// Climbs from the field and reads the newest first, so a long history costs no more than `NODES` and `FOR`.
+    pub fn conversation(&self) -> Option<String> {
+        const CHARS: usize = 2000;
+        const NODES: usize = 4000;
+        const FOR: std::time::Duration = std::time::Duration::from_millis(700);
+        const SKIP: [&str; 8] = ["AXTextField", "AXTextArea", "AXComboBox", "AXToolbar", "AXMenu", "AXMenuBar", "AXMenuButton", "AXPopUpButton"];
+        let frame_of = |e: &Cf| Some((e.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT))?, e.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE))?));
+        let (fp, fs) = frame_of(&self.0)?;
+        let top = self.0.attr("AXWindow").and_then(|w| frame_of(&w)).map_or(0.0, |(p, _)| p.y);
+        struct Walk<'a> {
+            found: Vec<crate::Line>,
+            chars: usize,
+            nodes: usize,
+            until: std::time::Instant,
+            keep: &'a dyn Fn(&Cf) -> Option<(f64, f64)>,
+        }
+        fn walk(e: &Cf, w: &mut Walk, depth: usize) {
+            if depth == 0 || w.nodes == 0 || w.chars >= CHARS || std::time::Instant::now() > w.until {
+                return;
+            }
+            w.nodes -= 1;
+            let role = e.attr("AXRole").and_then(|r| r.string()).unwrap_or_default();
+            if SKIP.contains(&role.as_str()) {
+                return;
+            }
+            if role == "AXStaticText" {
+                let text = e.attr("AXValue").and_then(|v| v.string()).unwrap_or_default();
+                if let Some((x, y)) = (w.keep)(e).filter(|_| !text.trim().is_empty()) {
+                    w.chars += text.chars().count();
+                    w.found.push(crate::Line { x, y, text });
+                }
+                return;
+            }
+            for k in e.attr("AXChildren").map(|c| items(c.0)).unwrap_or_default().iter().rev() {
+                walk(k, w, depth - 1);
+            }
+        }
+        // Whole, above the field, inside the window, and over the field's columns (a list of channels beside it isn't).
+        let keep = |e: &Cf| {
+            let (p, s) = frame_of(e)?;
+            let middle = p.x + s.w.min(200.0) / 2.0;
+            (s.h > 0.0 && p.y >= top && p.y + s.h <= fp.y + 4.0 && middle >= fp.x - 60.0 && middle <= fp.x + fs.w + 40.0).then_some((p.x, p.y))
+        };
+        let mut w = Walk { found: Vec::new(), chars: 0, nodes: NODES, until: std::time::Instant::now() + FOR, keep: &keep };
+        let mut from = self.0.clone();
+        for _ in 0..40 {
+            let Some(parent) = from.attr("AXParent") else { break };
+            if matches!(parent.attr("AXRole").and_then(|r| r.string()).as_deref(), None | Some("AXApplication")) {
+                break;
+            }
+            for k in parent.attr("AXChildren").map(|c| items(c.0)).unwrap_or_default().iter().rev() {
+                if unsafe { CFEqual(k.0, from.0) } == 0 {
+                    walk(k, &mut w, 60);
+                }
+            }
+            // Enough messages: what is further out is the window around them.
+            if w.chars >= 400 || w.nodes == 0 || std::time::Instant::now() > w.until {
+                break;
+            }
+            from = parent;
+        }
+        crate::lines(w.found, CHARS)
     }
 
     /// Replaces the whole text.
@@ -829,6 +917,31 @@ fn paste(text: &str, landed: impl FnOnce() -> bool) -> bool {
 }
 
 /// The mouse, in the same coordinates as element frames.
+/// How long since a key was last pressed, anywhere.
+pub fn idle() -> std::time::Duration {
+    const KEY_DOWN: u32 = 10;
+    std::time::Duration::from_secs_f64(unsafe { CGEventSourceSecondsSinceLastEventType(0, KEY_DOWN) }.clamp(0.0, 86_400.0))
+}
+
+/// Whose window is at this point: the topmost ordinary one (not what floats over everything, as our card, or the menu
+/// bar). Only windows' places and owners are asked, which needs no permission.
+pub fn window_owner_at(x: f64, y: f64) -> Option<i32> {
+    const ON_SCREEN: u32 = 1;
+    const SINT32: isize = 3;
+    let list = Cf::owned(unsafe { CGWindowListCopyWindowInfo(ON_SCREEN, 0) })?;
+    let (layer, owner, bounds) = (Cf::str("kCGWindowLayer"), Cf::str("kCGWindowOwnerPID"), Cf::str("kCGWindowBounds"));
+    let number = |d: &Cf, key: &Cf| {
+        let (v, mut n) = (unsafe { CFDictionaryGetValue(d.0, key.0) }, 0i32);
+        (!v.is_null() && unsafe { CFNumberGetValue(v, SINT32, &mut n as *mut i32 as *mut c_void) }).then_some(n)
+    };
+    items(list.0).iter().find_map(|w| {
+        let (b, mut r) = (unsafe { CFDictionaryGetValue(w.0, bounds.0) }, CGRect::default());
+        let here = !b.is_null() && unsafe { CGRectMakeWithDictionaryRepresentation(b, &mut r) }
+            && x >= r.origin.x && x < r.origin.x + r.size.w && y >= r.origin.y && y < r.origin.y + r.size.h;
+        (here && number(w, &layer) == Some(0)).then(|| number(w, &owner)).flatten()
+    })
+}
+
 pub fn mouse() -> (f64, f64) {
     unsafe {
         let e = CGEventCreate(std::ptr::null());

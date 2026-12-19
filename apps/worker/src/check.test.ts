@@ -21,7 +21,7 @@ function held() {
   const check = async (i: checker.CheckInput): Promise<checker.CheckOutput> => {
     started();
     await gate;
-    return { language: "en", issues: [{ start: 3, end: 15, original: "depends of t", fix: "depends on t", category: "preposition", severity: "error", hint: "h", explanation: "e" }], rewrite: null, model: "held", took_ms: 0 };
+    return { language: "en", issues: [{ start: 3, end: 15, original: "depends of t", fix: "depends on t", category: "preposition", severity: "error", hint: "h", explanation: "e" }], rewrite: null, tone: null, model: "held", took_ms: 0 };
   };
   return { check, release, asked };
 }
@@ -42,7 +42,7 @@ test.skipIf(!URL)("the checker gets the sample's own workspace's dictionary", as
   let got: string[] | undefined;
   await checkSample(db, { sample: s.id, workspace: WS, revision: s.revision, budget: true }, async (i) => {
     got = i.dictionary;
-    return { language: "en", issues: [], rewrite: null, model: "m", took_ms: 0 };
+    return { language: "en", issues: [], rewrite: null, tone: null, model: "m", took_ms: 0 };
   });
   await db.delete(dictionaryTerms).where(eq(dictionaryTerms.workspaceId, `${WS}-other`));
   expect(got).toEqual(["Hompp"]);

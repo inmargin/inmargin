@@ -105,6 +105,17 @@ pub struct Config {
     pub onboarded: bool,
     /// Opens when the person signs in to the computer (not a dev build, unless asked).
     pub launch_at_login: bool,
+    /// What happens with a mistake: "fix" (the card shows the fix), "hint" (a hint first), "auto" (fixed by itself, when
+    /// it is plainly wrong).
+    pub mode: String,
+    /// Margo in the field's corner when there is something to see; without her, the count.
+    pub margo: bool,
+    /// The interface's language ("en", "pt", "es"); empty follows the system.
+    pub ui_language: String,
+    /// Apps whose conversation above the field may be read, and their names. None to start with.
+    pub context_apps: BTreeMap<String, String>,
+    /// Offers to draft an answer in an empty message field of those apps.
+    pub reply: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -234,6 +245,11 @@ impl Config {
         self.defaults = DEFAULTS;
     }
 
+    /// May the conversation around a field of this app be read? Never in an app that isn't read at all.
+    pub fn reads_around(&self, id: &str) -> bool {
+        cfg!(not(windows)) && self.context_apps.contains_key(id) && !self.excluded.iter().any(|x| x == id)
+    }
+
     pub fn memory(&self) -> &str {
         if !self.remember { "off" } else { self.memory.as_str() }
     }
@@ -263,6 +279,11 @@ impl Default for Config {
             sees_return: false,
             onboarded: false,
             launch_at_login: !DEV,
+            mode: "fix".into(),
+            margo: true,
+            ui_language: String::new(),
+            context_apps: BTreeMap::new(),
+            reply: false,
         }
     }
 }
@@ -369,6 +390,16 @@ mod tests {
             assert_eq!(serde_json::json!(c.excluded), list);
             assert_eq!(c.defaults, DEFAULTS);
         }
+    }
+
+    #[test]
+    fn nothing_around_a_field_is_read_unless_its_app_was_switched_on() {
+        let mut c = Config::default();
+        assert!(c.context_apps.is_empty() && !c.reply && c.mode == "fix", "a new install");
+        c.context_apps.insert("slack".into(), "Slack".into());
+        assert_eq!((c.reads_around("slack"), c.reads_around("mail")), (cfg!(not(windows)), false));
+        c.exclude("slack", "Slack");
+        assert!(!c.reads_around("slack"), "never read, whatever else is on");
     }
 
     #[test]

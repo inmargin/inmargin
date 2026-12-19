@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@inmargin/i18n": "workspace:*",
     "@inmargin/sdk": "workspace:*",
+    "@inmargin/ui": "workspace:*",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },

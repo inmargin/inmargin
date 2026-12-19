@@ -47,7 +47,7 @@ Start-ScheduledTask -TaskName '$2' -TaskPath '\\inmargin\\'"
 
 sync() {
   local t; t=$(mktemp -d)
-  tar czf "$t/desktop.tgz" -C "$ROOT/apps" --exclude=target --exclude=node_modules --exclude=gen desktop
+  tar czf "$t/desktop.tgz" -C "$ROOT/apps" --exclude=target --exclude=node_modules --exclude=desktop/src-tauri/gen desktop
   scp -q "$t/desktop.tgz" "$WIN:inmargin-desktop.tgz" && rm -rf "$t"
   ps "New-Item -ItemType Directory -Force $DIR\\apps | Out-Null; tar -xzf \$HOME\\inmargin-desktop.tgz -C $DIR\\apps"
 }

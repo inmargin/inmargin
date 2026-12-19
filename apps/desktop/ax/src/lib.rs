@@ -171,6 +171,50 @@ mod tests {
     }
 }
 
+/// A piece of text and where it is on screen.
+#[allow(dead_code)]
+pub(crate) struct Line {
+    pub x: f64,
+    pub y: f64,
+    pub text: String,
+}
+
+/// Pieces found in any order, as they read: top to bottom, what shares a line joined. The last `chars` of it.
+#[allow(dead_code)]
+pub(crate) fn lines(mut found: Vec<Line>, chars: usize) -> Option<String> {
+    found.sort_by(|a, b| a.y.total_cmp(&b.y));
+    let mut rows: Vec<Vec<Line>> = Vec::new();
+    for l in found {
+        match rows.last_mut() {
+            Some(r) if (l.y - r[0].y).abs() < 5.0 => r.push(l),
+            _ => rows.push(vec![l]),
+        }
+    }
+    let mut out = Vec::new();
+    for mut r in rows {
+        r.sort_by(|a, b| a.x.total_cmp(&b.x));
+        out.push(r.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" "));
+    }
+    let all = out.join("\n");
+    let skip = all.chars().count().saturating_sub(chars);
+    let last: String = all.chars().skip(skip).collect();
+    (!last.trim().is_empty()).then(|| last.trim().to_string())
+}
+
+#[cfg(test)]
+mod conversation {
+    use super::{lines, Line};
+
+    #[test]
+    fn reads_top_to_bottom_and_keeps_the_newest() {
+        let l = |x: f64, y: f64, text: &str| Line { x, y, text: text.into() };
+        let found = || vec![l(60.0, 300.0, "Can you send it by Wednesday?"), l(120.0, 281.0, "14:02"), l(60.0, 280.0, "Ana "), l(60.0, 200.0, "Older")];
+        assert_eq!(lines(found(), 500).unwrap(), "Older\nAna 14:02\nCan you send it by Wednesday?");
+        assert_eq!(lines(found(), 10).unwrap(), "Wednesday?");
+        assert!(lines(vec![l(0.0, 0.0, "  ")], 10).is_none());
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
@@ -193,9 +237,12 @@ pub use apps_win::*;
 mod other {
     use super::*;
     pub fn is_trusted() -> bool { false }
+    pub fn languages() -> Vec<String> { Vec::new() }
     pub fn prompt_trust() {}
     pub fn field(_pid: i32) -> Option<(Field, Element)> { None }
     pub fn mouse() -> (f64, f64) { (0.0, 0.0) }
+    pub fn idle() -> std::time::Duration { std::time::Duration::ZERO }
+    pub fn window_owner_at(_x: f64, _y: f64) -> Option<i32> { None }
     pub fn bundle_of(_pid: i32) -> String { String::new() }
     pub fn frontmost_pid() -> Option<i32> { None }
     pub fn activate(_pid: i32) {}
@@ -234,8 +281,11 @@ mod other {
         pub fn probe(&self, _s: usize, _e: usize) -> serde_json::Value { serde_json::Value::Null }
         pub fn index_at(&self, _x: f64, _y: f64) -> Option<usize> { None }
         pub fn caret_rect(&self) -> Option<Rect> { None }
+        pub fn caret_to(&self, _at: usize) {}
+        pub fn conversation(&self) -> Option<String> { None }
         pub fn bounds(&self, _start: usize, _end: usize) -> Vec<Rect> { Vec::new() }
         pub fn replace(&self, _start: usize, _end: usize, _original: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
+        pub fn replace_quietly(&self, _start: usize, _end: usize, _original: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
         pub fn replace_all(&self, _current: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
         pub fn set_text(&self, _text: &str) -> Result<(), String> { Err("not a Mac".into()) }
     }
