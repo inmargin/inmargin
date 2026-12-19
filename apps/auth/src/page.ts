@@ -14,7 +14,7 @@ form { display: grid; gap: 14px; } label { display: grid; gap: 5px; font-size: 1
 .perms { list-style: none; margin: 12px 0 20px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r3); background: var(--surface); } .perms li { padding: 10px 0; } .two { grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
 `;
 const ICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${TILE}</svg>`)}`;
-export const FONT = Bun.file(new URL(import.meta.resolve("@inmargin/ui/font.woff2")));
+export const FONT = Bun.file(new URL(import.meta.resolve("@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2")));
 export const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
 
 /** The language picked in the web app (its cookie, on the shared domain), else the browser's. */
