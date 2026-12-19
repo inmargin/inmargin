@@ -296,6 +296,8 @@ export const en = {
   a_email: "Email",
   a_password: "Password",
   a_password_new: "Password (8 characters or more)",
+  a_show: "Show",
+  a_hide: "Hide",
   a_have: "Already have an account?",
   a_new: "New here?",
   a_workspace: "Pick a workspace",

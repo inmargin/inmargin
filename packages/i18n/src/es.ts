@@ -296,6 +296,8 @@ export const es: Record<keyof typeof en, string> = {
   a_email: "Correo",
   a_password: "Contraseña",
   a_password_new: "Contraseña (8 caracteres o más)",
+  a_show: "Mostrar",
+  a_hide: "Ocultar",
   a_have: "¿Ya tienes una cuenta?",
   a_new: "¿Primera vez aquí?",
   a_workspace: "Elige un espacio",
