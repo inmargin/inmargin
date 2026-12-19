@@ -1,68 +1,94 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>InMargin</title><link rel="stylesheet" href="gen/design.css">
 <style>
-  html, body { margin: 0; height: 100%; } body { font: 14px/1.45 var(--sans); background: var(--surface); color: var(--text); display: grid; grid-template-columns: 178px minmax(0, 1fr); -webkit-user-select: none; cursor: default; }
+  html, body { margin: 0; height: 100%; } body { font: 14px/1.45 var(--sans); background: var(--surface); color: var(--text); display: grid; grid-template-columns: 208px minmax(0, 1fr); -webkit-user-select: none; cursor: default; }
   [hidden] { display: none !important; }
-  nav { background: var(--surface-2); border-right: 1px solid var(--line); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; } nav .logo { font-size: 17px; padding: 2px 10px 14px; }
-  nav button { border: 0; background: none; text-align: left; min-height: 36px; padding: 0 10px; border-radius: var(--r2); } nav button:hover { background: var(--surface-3); } nav [aria-current] { background: var(--surface); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
-  nav small { margin-top: auto; padding: 0 10px; color: var(--text-2); font-size: 12.5px; }
-  main { overflow-y: auto; padding: 24px 26px 34px; } section { display: grid; gap: 20px; max-width: 600px; }
-  h1 { font-size: 21px; line-height: 1.25; letter-spacing: -.02em; font-weight: 600; margin: 0; } h2 { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 0 0 7px; } p { margin: 0; text-wrap: pretty; } .why { color: var(--text-2); font-size: 13px; margin-top: 7px; }
-  .now { display: flex; align-items: center; gap: 14px; padding: 14px 16px; } .now > div { flex: 1; } .now b { display: block; font-size: 16px; } .now .peek { width: 46px; height: 52px; align-self: flex-end; margin-bottom: -14px; padding: 0 8px; } .peek .margo { width: 30px; height: 72px; }
-  .note { border: 1px solid var(--line-strong); border-radius: var(--r3); padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; } .note > div { flex: 1 1 260px; }
-  .row .btn, .row .field { flex: none; } .row img, .row > i { width: 24px; height: 24px; flex: none; border-radius: 5px; background: var(--surface-3); display: grid; place-items: center; font-style: normal; font-size: 12px; } .app { justify-content: flex-start; min-height: 44px; } .app .lab { flex: 1; }
-  button.app { width: 100%; border: 0; background: none; text-align: left; } button.app:hover { background: var(--surface-2); } #apps { max-height: 260px; overflow-y: auto; }
-  .opts { display: grid; gap: 6px; } .opt { display: flex; align-items: center; gap: 11px; padding: 10px 13px; border: 1px solid var(--line); border-radius: var(--r2); cursor: pointer; } .opt:has(:checked) { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); } .opt input { accent-color: var(--text); width: 16px; height: 16px; margin: 0; } .opt span { flex: 1; } .opt .chip { flex: none; } .opt small { display: block; font-size: 13px; color: var(--text-2); }
-  #back, #back-none { margin-top: 12px; } #reply-box { margin-top: 18px; } #blocked .gh { margin: -6px 0 4px -8px; }
-  summary { cursor: pointer; font-weight: 600; padding: 6px 0 10px; } select.field { min-height: 32px; } .err { color: var(--red); font-size: 13px; } .big { font-weight: 600; }
+  /* On a Mac the page goes up under the window's buttons: the bar at the top is what the window is dragged by. */
+  .drag { position: fixed; inset: 0 0 auto 0; height: 40px; z-index: 1; } html.win .drag { display: none; }
+  nav { background: var(--surface-2); border-right: 1px solid var(--line); padding: 54px 12px 12px; display: flex; flex-direction: column; gap: 2px; } html.win nav { padding-top: 18px; }
+  nav .logo { font-size: 18px; padding: 0 10px 18px; }
+  nav button { display: flex; align-items: center; gap: 10px; border: 0; background: none; text-align: left; min-height: 36px; padding: 0 10px; border-radius: var(--r2); font-weight: 500; color: var(--text-2); } nav button > span:first-child { display: flex; }
+  nav button:hover { background: var(--surface-3); color: var(--text); } nav [aria-current] { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(27 37 64 / .06); } nav [aria-current] .icon { color: var(--red); }
+  nav .who { margin-top: auto; min-height: 48px; } .who > span:last-child { overflow: hidden; } .who b, .who small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 17px; font-weight: 500; } .who small { font-size: 12px; color: var(--text-2); }
+  .who .face { place-items: center; display: grid !important; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-size: 13px; font-weight: 600; }
+  main { overflow-y: auto; padding: 46px 32px 40px; } html.win main { padding-top: 28px; } section { display: grid; gap: 24px; max-width: 620px; margin: 0 auto; }
+  h1 { font-size: 24px; line-height: 1.2; letter-spacing: -.025em; font-weight: 600; margin: 0; } h1 + p { margin-top: 5px; color: var(--text-2); } h2 { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-2); margin: 0 0 8px; } p { margin: 0; text-wrap: pretty; } .why { color: var(--text-2); font-size: 13px; line-height: 18px; margin-top: 8px; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; } .head h2 { margin: 0; font-size: 16px; color: var(--text); letter-spacing: -.01em; }
+  .link { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; font-size: 13px; font-weight: 500; color: var(--text-2); } .link:hover { color: var(--text); } .link .icon { width: 14px; height: 14px; } .link > span { display: flex; }
+
+  /* The first thing one sees: whether it is reading. */
+  .now { position: relative; display: flex; align-items: center; gap: 20px; min-height: 148px; padding: 22px 24px; border-radius: var(--r4); background: var(--pink); color: var(--ink); overflow: hidden; }
+  .now.off { background: var(--surface-2); color: var(--text); } .now .say { flex: 1; } .now h1 { font-size: 27px; text-wrap: balance; } .now .say p { font-size: 15px; color: inherit; opacity: .86; } .now .btn { margin-top: 14px; min-height: 38px; padding: 0 16px; border-color: var(--ink); background: var(--ink); color: #fff; font-weight: 600; } .now label { display: inline-flex; margin-top: 14px; }
+  .now .her { align-self: flex-end; flex: none; width: 104px; height: 122px; margin: 0 10px -22px 0; overflow: hidden; } .her .margo { width: 90px; height: 216px; margin: 6px auto 0; }
+  .now .switch { width: 44px; height: 26px; } .now .switch::after { width: 22px; height: 22px; } .now .switch:checked::after { transform: translateX(18px); } .now:not(.off) .switch:checked { background: var(--ink); }
+  .note { border: 1px solid var(--line-strong); border-radius: var(--r3); padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; } .note > div { flex: 1 1 260px; } .note .why { margin-top: 2px; }
+
+  /* What comes back: the words, and how often as a length. */
+  .times { display: grid; grid-template-columns: minmax(0, 1fr) 96px 64px; align-items: center; gap: 16px; padding: 11px 16px; } .times + .times { border-top: 1px solid var(--line); } .times b { display: block; font-weight: 500; font-size: 15px; overflow-wrap: anywhere; } .times small { font-size: 13px; color: var(--text-2); } .times > .t2 { font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+  .len { height: 6px; border-radius: 6px; background: var(--surface-2); overflow: hidden; } .len i { display: block; height: 100%; border-radius: 6px; background: var(--red); }
+  .none { border: 1px dashed var(--line-strong); border-radius: var(--r3); padding: 30px 24px; text-align: center; color: var(--text-2); }
+
+  .row .btn, .row .field { flex: none; } .row b { font-weight: 500; } .row img, .row > i { width: 24px; height: 24px; flex: none; border-radius: 5px; background: var(--surface-3); display: grid; place-items: center; font-style: normal; font-size: 12px; } .row img { background: none; } .app { justify-content: flex-start; min-height: 46px; } .app .lab { flex: 1; } .app .btn { min-height: 30px; font-size: 13px; }
+  button.app { width: 100%; border: 0; background: none; text-align: left; } button.app:hover { background: var(--surface-2); } #apps { max-height: 260px; overflow-y: auto; } #cx-picker:not([hidden]), #picker:not([hidden]) { border-top: 1px solid var(--line); } #excluded:not(:empty) { border-top: 1px solid var(--line); } #site-form { flex-wrap: nowrap; } #site-form .lab { flex: 1; } #sites:not(:empty) { border-bottom: 1px solid var(--line); } #cx-apps:not(:empty) { border-bottom: 1px solid var(--line); }
+  .keys { display: flex; gap: 4px; } .keys .kbd { min-width: 24px; padding: 5px 6px; text-align: center; }
+  select.field { min-height: 34px; } summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--text-2); padding: 0 0 10px; } .err { color: var(--red); font-size: 13px; max-width: 620px; margin: 0 auto; } .err:not(:empty) { margin-bottom: 14px; }
+
+  /* The three ways of correcting, each showing what one would see. */
+  .opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } .opt { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r3); cursor: pointer; overflow: hidden; position: relative; } .opt:hover { border-color: var(--line-strong); } .opt:has(:checked) { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); } .opt:has(:focus-visible) { outline: 2px solid var(--blue); outline-offset: 3px; }
+  .opt input { position: absolute; opacity: 0; } .opt > span { padding: 11px 13px 13px; font-weight: 600; line-height: 18px; } .opt small { display: block; margin-top: 3px; font-size: 13px; line-height: 17px; font-weight: 400; color: var(--text-2); }
+  .demo { display: grid; align-content: center; justify-items: center; gap: 8px; height: 104px; background: var(--surface-2); font-size: 15px; font-weight: 500; } .demo .tip { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 10px; border-radius: 8px; background: var(--float); box-shadow: 0 0 0 1px var(--line), 0 5px 12px -4px rgb(27 37 64 / .22); font-size: 13px; } .demo .icon { width: 14px; height: 14px; color: var(--text-2); } .opt:has(:checked) .demo { background: var(--pink); color: var(--ink); } .opt:has(:checked) .demo .tip { color: var(--text); }
+  .opt:has(:checked) .demo > span > .u { --k: #C92A3B; } .opt:has(:checked) .demo > span > ins { color: #0F5A37; }
+  .her-row { align-items: flex-end; padding-bottom: 0; } .her-row > * { margin-bottom: 10px; align-self: center; } .her-row .peek { align-self: flex-end; width: 44px; height: 54px; margin: 0; padding: 0; order: -1; } .her-row .peek .margo { width: 36px; height: 86px; margin: 6px auto 0; }
+  @media (max-width: 700px) { .opts { grid-template-columns: minmax(0, 1fr); } .opt { flex-direction: row; } .demo { width: 150px; flex: none; height: auto; min-height: 84px; } }
 </style></head>
-<body>
+<body><div class="drag" data-tauri-drag-region></div>
 <nav><span class="logo"><span id="mark"></span><span id="name">InMargin</span></span>
-  <button data-go="home" data-t="s_home"></button><button data-go="context" data-t="s_context"></button><button data-go="settings" data-t="d_settings"></button><small id="version"></small></nav>
+  <button data-go="home"><span data-i="home"></span><span data-t="s_home"></span></button><button data-go="writing"><span data-i="pen"></span><span data-t="s_writing"></span></button><button data-go="context"><span data-i="chat"></span><span data-t="s_context"></span></button><button data-go="blocked"><span data-i="shield"></span><span data-t="s_privacy"></span></button><button data-go="settings"><span data-i="settings"></span><span data-t="d_settings"></span></button>
+  <button class="who" id="who"><span class="face" id="initial"></span><span><b id="who-email"></b><small id="version"></small></span></button></nav>
 <main>
 <p class="err" id="error" role="alert"></p>
 <section id="home">
-  <div class="group now"><div><b id="now"></b><span class="t2 sm" id="now-sub"></span></div><span class="peek" id="her"></span><input type="checkbox" class="switch" id="on" data-label="s_reading"></div>
-  <div class="note" id="perm" hidden><div><b data-t="s_need_access"></b><p class="why" data-t="s_need_access_sub"></p></div><button class="btn pri" id="grant" data-t="s_open_access"></button></div>
-  <div class="note" id="sign-note" hidden><div><b data-t="s_not_signed"></b><p class="why" data-t="w_account_sub"></p></div><button class="btn pri" id="sign-in" data-t="sign_in"></button></div>
+  <div class="now" id="hero"><div class="say"><h1 id="now"></h1><p id="now-sub"></p><button class="btn" id="grant" data-t="s_open_access" hidden></button><button class="btn" id="sign-in" data-t="sign_in" hidden></button><label id="on-box"><input type="checkbox" class="switch" id="on" data-label="s_reading"></label></div><div class="her" id="her"></div></div>
   <div class="note" id="update-row" hidden><div><b id="update-title"></b><p class="why" data-t="s_update_note"></p></div><button class="btn pri" id="update" data-t="s_update_go"></button></div>
-  <div id="back-box"><h1 data-t="s_came_back"></h1><div class="group" id="back"></div><p class="why" id="back-none" data-t="s_came_none" hidden></p></div>
-  <div><button class="btn" id="web" data-t="s_browser"></button></div>
+  <div id="back-box"><div class="head"><h2 data-t="s_came_back"></h2><button class="link" id="web"><span data-t="s_browser"></span><span data-i="external"></span></button></div><div class="group" id="back" hidden></div><p class="none" id="back-none" data-t="s_came_none" hidden></p></div>
+</section>
+
+<section id="writing" hidden>
+  <div><h1 data-t="s_writing"></h1><p data-t="s_writing_sub"></p></div>
+  <div><h2 data-t="s_mode"></h2><div class="opts" id="modes" role="radiogroup" data-label="s_mode"></div></div>
+  <div><h2 data-t="s_in_corner"></h2><div class="group"><label class="row her-row"><span class="lab"><b data-t="margo"></b><span data-t="s_margo_sub"></span></span><input type="checkbox" class="switch" id="margo"><span class="peek" id="her-small"></span></label></div></div>
+  <div><h2 data-t="s_dictionary"></h2><div class="group"><div class="row"><span class="lab" data-t="s_dictionary_sub"></span><button class="btn" id="dictionary" data-t="s_open"></button></div></div></div>
+  <div><h2 data-t="s_shortcuts"></h2><div class="group" id="keys"></div></div>
 </section>
 
 <section id="context" hidden>
-  <div><h1><span data-t="s_cx_title"></span></h1><p class="why" data-t="s_cx_sub"></p></div>
-  <p id="cx-soon" data-t="s_cx_soon" hidden></p>
-  <div id="cx"><h2 data-t="s_cx_apps"></h2><div class="group"><div id="cx-apps"></div><div class="row"><button class="btn" id="cx-add" data-t="s_add_app" aria-expanded="false"></button></div><div id="cx-picker" hidden></div></div><p class="why" data-t="s_cx_note"></p>
-    <div class="group" id="reply-box"><label class="row"><span class="lab"><b data-t="s_reply"></b><span data-t="s_reply_sub"></span></span><input type="checkbox" class="switch" id="reply"></label></div></div>
-</section>
-
-<section id="settings" hidden>
-  <div><h2 data-t="s_mode"></h2><div class="opts" id="modes" role="radiogroup"></div></div>
-  <div class="group">
-    <label class="row"><span class="lab"><b data-t="margo"></b><span data-t="s_margo_sub"></span></span><input type="checkbox" class="switch" id="margo"></label>
-    <label class="row"><span class="lab" data-t="s_app_language"></span><select class="field" id="ui_language"><option value="" data-t="language_system"></option><option value="pt">Português</option><option value="en">English</option><option value="es">Español</option></select></label>
-    <label class="row"><span class="lab"><span class="big" data-t="s_native"></span><span data-t="s_native_sub"></span></span><select class="field" id="native_language"></select></label>
-    <label class="row"><span class="lab" data-t="s_hints"></span><select class="field" id="hint_language"><option value="native" data-t="s_hints_native"></option><option value="en">English</option></select></label>
-  </div>
-  <div class="group">
-    <label class="row"><span class="lab"><b data-t="s_keep"></b><span data-t="s_keep_sub"></span></span><select class="field" id="memory"><option value="all" data-t="s_keep_all"></option><option value="mistakes" data-t="s_keep_mistakes"></option><option value="off" data-t="s_keep_off"></option></select></label>
-    <div class="row"><span class="lab"><b data-t="s_blocked"></b><span id="blocked-sub"></span></span><button class="btn" data-go="blocked" data-t="s_edit"></button></div>
-    <div class="row"><span class="lab"><b data-t="s_dictionary"></b><span data-t="s_dictionary_sub"></span></span><button class="btn" id="dictionary" data-t="s_open"></button></div>
-    <label class="row"><span class="lab" data-t="s_login"></span><input type="checkbox" class="switch" id="launch_at_login"></label>
-    <div class="row"><span class="lab"><b data-t="s_account"></b><span id="email"></span></span><button class="btn" id="sign"></button></div>
-  </div>
-  <details id="advanced"><summary data-t="s_advanced"></summary><div class="group">
-    <label class="row"><span class="lab" data-t="s_api"></span><input class="field" id="api_url" placeholder="https://api.example.com" spellcheck="false"></label>
-    <label class="row"><span class="lab" data-t="s_auth"></span><input class="field" id="auth_url" placeholder="https://auth.example.com" spellcheck="false"></label>
-    <div id="keys"></div>
-  </div></details>
+  <div><h1 data-t="s_cx_title"></h1><p data-t="s_cx_sub"></p></div>
+  <p class="none" id="cx-soon" data-t="s_cx_soon" hidden></p>
+  <div id="cx"><h2 data-t="s_cx_apps"></h2><div class="group"><div id="cx-apps"></div><div class="row"><button class="btn" id="cx-add" data-t="s_add_app" aria-expanded="false"></button></div><div id="cx-picker" hidden></div></div><p class="why" data-t="s_cx_note"></p></div>
+  <div class="group" id="reply-box"><label class="row"><span class="lab"><b data-t="s_reply"></b><span data-t="s_reply_sub"></span></span><input type="checkbox" class="switch" id="reply"></label></div>
 </section>
 
 <section id="blocked" hidden>
-  <div><button class="btn gh" data-go="settings" data-t="back"></button><h1 data-t="s_blocked"></h1></div>
+  <div><h1 data-t="s_privacy"></h1><p data-t="s_privacy_sub"></p></div>
+  <div class="group"><label class="row"><span class="lab"><b data-t="s_keep"></b><span data-t="s_keep_sub"></span></span><select class="field" id="memory"><option value="all" data-t="s_keep_all"></option><option value="mistakes" data-t="s_keep_mistakes"></option><option value="off" data-t="s_keep_off"></option></select></label></div>
+  <div><div class="head"><h2 data-t="s_blocked"></h2></div><p class="why" id="blocked-sub"></p></div>
   <div><h2 data-t="s_sites"></h2><div class="group"><div id="sites"></div><form class="row" id="site-form"><input class="field lab" id="site" placeholder="docs.google.com" data-label="s_sites" spellcheck="false" autocapitalize="off"><button class="btn" data-t="add"></button></form></div><p class="why" data-t="s_site_note"></p></div>
   <div><h2 data-t="s_apps"></h2><div class="group"><div class="row"><button class="btn" id="add" aria-expanded="false" data-t="s_add_app"></button></div><div id="picker" hidden></div><div id="excluded"></div></div></div>
+</section>
+
+<section id="settings" hidden>
+  <div><h1 data-t="d_settings"></h1><p data-t="s_settings_sub"></p></div>
+  <div><h2 data-t="s_languages"></h2><div class="group">
+    <label class="row"><span class="lab"><b data-t="s_native"></b><span data-t="s_native_sub"></span></span><select class="field" id="native_language"></select></label>
+    <label class="row"><span class="lab"><b data-t="s_hints"></b></span><select class="field" id="hint_language"><option value="native" data-t="s_hints_native"></option><option value="en">English</option></select></label>
+    <label class="row"><span class="lab"><b data-t="s_app_language"></b></span><select class="field" id="ui_language"><option value="" data-t="language_system"></option><option value="pt">Português</option><option value="en">English</option><option value="es">Español</option></select></label>
+  </div></div>
+  <div><h2 data-t="s_system"></h2><div class="group"><label class="row"><span class="lab"><b data-t="s_login"></b></span><input type="checkbox" class="switch" id="launch_at_login"></label></div></div>
+  <div><h2 data-t="s_account"></h2><div class="group"><div class="row"><span class="lab"><b id="email"></b></span><button class="btn" id="sign"></button></div></div></div>
+  <details id="advanced"><summary data-t="s_advanced"></summary><div class="group">
+    <label class="row"><span class="lab" data-t="s_api"></span><input class="field" id="api_url" placeholder="https://api.example.com" spellcheck="false"></label>
+    <label class="row"><span class="lab" data-t="s_auth"></span><input class="field" id="auth_url" placeholder="https://auth.example.com" spellcheck="false"></label>
+  </div></details>
 </section>
 </main>
 <script src="gen/strings.js"></script><script src="gen/shapes.js"></script><script src="common.js"></script>
@@ -76,23 +102,30 @@
   const save = (settings) => change("save_settings", { settings });
   function go(page) {
     for (const x of document.querySelectorAll("section")) x.hidden = x.id !== page;
-    for (const b of document.querySelectorAll("nav button")) b.toggleAttribute("aria-current", b.dataset.go === (page === "blocked" ? "settings" : page));
+    for (const b of document.querySelectorAll("nav button")) b.toggleAttribute("aria-current", b.dataset.go === page);
     document.querySelector("main").scrollTop = 0;
     if (page === "home") showBack();
     if (page === "context") showContext();
   }
   for (const b of document.querySelectorAll("[data-go]")) b.onclick = () => go(b.dataset.go);
 
-  const icon = (a) => (a.icon ? `<img src="${a.icon}" alt="">` : `<i aria-hidden="true">${esc(a.name[0]?.toUpperCase())}</i>`);
-  const MODES = ["fix", "hint", "auto"];
-  const modes = () => { $("modes").innerHTML = MODES.map((m) => `<label class="opt"><input type="radio" name="mode" value="${m}"${s.mode === m ? " checked" : ""}><span>${t(`s_mode_${m}`)}<small>${t(`s_mode_${m}_sub`)}</small></span>${m === "auto" ? `<span class="chip">${t("s_new")}</span>` : ""}</label>`).join(""); };
+  // What one would see in each way of correcting.
+  const DEMO = {
+    fix: `<span>depend <span class="u on">of</span></span><span class="tip"><del>of</del><ins>on</ins></span>`,
+    hint: `<span>depend <span class="u on">of</span></span><span class="tip">of → ?</span>`,
+    auto: `<span>depend <ins>on</ins></span><span class="tip">${icon("undo")}<del>of</del></span>`,
+  };
+  const modes = () => { $("modes").innerHTML = MODES.map((m) => `<label class="opt"><input type="radio" name="mode" value="${m}"${s.mode === m ? " checked" : ""}><span class="demo" aria-hidden="true">${DEMO[m]}</span><span>${t(`s_mode_${m}`)}<small>${t(`s_mode_${m}_sub`)}</small></span></label>`).join(""); };
   $("modes").onchange = (e) => save({ mode: e.target.value });
 
   async function showBack() {
+    const who = () => JSON.stringify([s?.signed_in, s?.email, s?.api_url]), asked = who();
     const list = await invoke("patterns").catch(() => null);
-    if (!list) return;
+    if (!list || asked !== who()) return;
     $("back").hidden = !list.length; $("back-none").hidden = !!list.length;
-    $("back").innerHTML = list.map((p) => `<div class="row"><span class="lab"><b>${diff(p.original, p.fix)}</b><span>${t(`c_${p.category}`)}</span></span><span class="t2">${tn("p_times", p.count)}</span></div>`).join("");
+    const most = Math.max(...list.map((p) => p.count));
+    $("back").innerHTML = list.map((p) => `<div class="times"><span><b>${diff(p.original, p.fix)}</b><small>${t(`c_${p.category}` in STRINGS.en ? `c_${p.category}` : "c_other")}</small></span><span class="len"><i></i></span><span class="t2">${tn("p_times", p.count)}</span></div>`).join("");
+    $("back").querySelectorAll(".len i").forEach((e, i) => { e.style.width = `${(100 * list[i].count) / most}%`; });
   }
 
   // A list to add an app from: every app open or installed, by name.
@@ -108,7 +141,7 @@
       const all = await invoke("other_apps").catch(() => []);
       const draw = () => {
         const q = find.value.trim().toLowerCase();
-        list.innerHTML = all.filter((a) => a.name.toLowerCase().includes(q)).map((a) => `<button class="row app" data-id="${esc(a.id)}">${icon(a)}<span class="lab">${esc(a.name)}</span></button>`).join("") || `<p class="row t2">${t("s_find_none")}</p>`;
+        list.innerHTML = all.filter((a) => a.name.toLowerCase().includes(q)).map((a) => `<button class="row app" data-id="${esc(a.id)}">${appIcon(a)}<span class="lab">${esc(a.name)}</span></button>`).join("") || `<p class="row t2">${t("s_find_none")}</p>`;
       };
       find.oninput = draw; draw();
       list.onclick = (e) => { const a = all.find((a) => a.id === e.target.closest("button")?.dataset.id); if (a) { open(false); chosen(a); } };
@@ -121,7 +154,7 @@
     $("cx").hidden = !s.can_read_around; $("cx-soon").hidden = s.can_read_around;
     if (!s.can_read_around) return;
     const apps = await invoke("context_apps").catch(() => []);
-    $("cx-apps").innerHTML = apps.map((a) => `<label class="row app">${icon(a)}<span class="lab">${esc(a.name)}</span><input type="checkbox" class="switch" data-id="${esc(a.id)}" data-name="${esc(a.name)}"${s.context_apps.includes(a.id) ? " checked" : ""}></label>`).join("") || `<p class="row t2">${t("s_cx_none")}</p>`;
+    $("cx-apps").innerHTML = apps.map((a) => `<label class="row app">${appIcon(a)}<span class="lab">${esc(a.name)}</span><input type="checkbox" class="switch" data-id="${esc(a.id)}" data-name="${esc(a.name)}"${s.context_apps.includes(a.id) ? " checked" : ""}></label>`).join("") || `<p class="row t2">${t("s_cx_none")}</p>`;
   }
   $("cx-apps").onchange = (e) => change("context_app", { bundle: e.target.dataset.id, name: e.target.dataset.name, on: e.target.checked });
 
@@ -131,7 +164,7 @@
   }
   async function showExcluded() {
     const apps = await invoke("excluded_apps");
-    $("excluded").innerHTML = apps.map((a) => `<div class="row app">${icon(a)}<span class="lab">${esc(a.name)}</span><button class="btn" data-id="${esc(a.id)}" aria-label="${esc(`${t("remove")} ${a.name}`)}">${t("remove")}</button></div>`).join("");
+    $("excluded").innerHTML = apps.map((a) => `<div class="row app">${appIcon(a)}<span class="lab">${esc(a.name)}</span><button class="btn" data-id="${esc(a.id)}" aria-label="${esc(`${t("remove")} ${a.name}`)}">${t("remove")}</button></div>`).join("");
     $("blocked-sub").textContent = t("s_blocked_sub", { apps: apps.length, sites: s.excluded_sites.length });
   }
   // Not a double click's second one: the list has moved, it would remove the next app.
@@ -143,27 +176,32 @@
   const when = (key, value, draw) => { const v = JSON.stringify([LOCALE, value]); if (shown[key] !== v) { shown[key] = v; draw(); } };
   async function refresh() {
     s = await state();
-    $("name").textContent = s.name; $("version").textContent = s.version;
-    $("perm").hidden = s.trusted; $("sign-note").hidden = s.signed_in; $("web").hidden = $("back-box").hidden = !s.signed_in;
+    $("name").textContent = s.name; $("version").textContent = `InMargin ${s.version}`;
+    
+    const need = s.paused ? "" : !s.trusted ? "grant" : !s.signed_in ? "sign-in" : "";   // what it can't start without
+    for (const id of ["grant", "sign-in"]) $(id).hidden = id !== need;
+    $("on-box").hidden = !!need;
+    $("web").hidden = $("back-box").hidden = !s.signed_in;
     $("update-row").hidden = !s.update; $("update-title").textContent = t("s_update", { version: s.update ?? "" });
-    const ready = s.trusted && s.signed_in;
-    $("now").textContent = s.paused ? t("s_paused") : s.focused ? t("s_reading") : ready ? t("s_waiting") : t("s_not_signed");
-    if (!s.trusted && !s.paused) $("now").textContent = t("s_need_access");
-    $("now-sub").textContent = s.paused ? t("s_paused_sub") : s.focused ? t("s_reading_in", { app: s.focused }) : "";
-    when("her", [s.margo, s.paused, !!s.focused], () => { $("her").hidden = !s.margo; $("her").innerHTML = MARGO[s.paused ? "sleep" : s.focused ? "read" : "look"]; });
+    const reading = s.focused && !s.paused;
+    $("now").textContent = t(s.paused ? "s_paused" : need === "grant" ? "s_need_access" : need ? "s_not_signed" : reading ? "s_reading" : "s_ready");
+    $("now-sub").textContent = reading ? t("s_reading_in", { app: s.focused }) : t(s.paused ? "s_paused_sub" : need === "grant" ? "s_need_access_sub" : need ? "w_account_sub" : "s_ready_sub");
+    $("hero").classList.toggle("off", s.paused);
+    when("her", [s.margo, s.paused, !!reading], () => { $("her").hidden = !s.margo; $("her").innerHTML = MARGO[s.paused ? "sleep" : reading ? "read" : "look"]; });
     $("on").checked = !s.paused;
     when("modes", s.mode, modes);
     when("sites", s.excluded_sites, () => { showSites(); showExcluded(); });
     when("excluded", s.excluded, showExcluded);
-    when("back", s.signed_in, showBack);
+    when("back", [s.signed_in, s.email, s.api_url], () => { $("back").hidden = true; $("back").innerHTML = ""; showBack(); });   // another account's never stay
     when("settings", [s.margo, s.ui_language, s.native_language, s.hint_language, s.memory, s.launch_at_login, s.api_url, s.auth_url, s.reply], () => {
       for (const k of ["margo", "launch_at_login", "reply"]) $(k).checked = s[k];
       for (const k of ["ui_language", "native_language", "memory", "api_url", "auth_url"]) $(k).value = s[k];
       $("hint_language").value = s.hint_language === "en" && !s.native_language.startsWith("en") ? "en" : "native";
-      $("keys").innerHTML = [["⌃⌥I", t("s_key_open")], ["⌃⌥→", t("s_key_next")], ["⌃⌥↩", t("s_key_fix")], ["⌃⌥⌫", t("s_key_ignore")]].map(([k, what]) => `<div class="row"><span class="lab">${what}</span><span class="kbd">${keys(k)}</span></div>`).join("");
+      $("keys").innerHTML = [["⌃⌥I", t("s_key_open")], ["⌃⌥→", t("s_key_next")], ["⌃⌥↩", t("s_key_fix")], ["⌃⌥⌫", t("s_key_ignore")]].map(([k, what]) => `<div class="row"><span class="lab">${what}</span><span class="keys">${kbds(k)}</span></div>`).join("");
     });
     $("reply").disabled = !s.context_apps.length;
     $("email").textContent = s.signed_in ? s.email ?? "" : t("m_not_signed");
+    $("who-email").textContent = s.signed_in ? s.email ?? t("m_signed") : t("m_not_signed"); $("initial").textContent = (s.signed_in && s.email?.[0] || "?").toUpperCase();
     $("sign").textContent = t(s.signed_in ? "sign_out" : "sign_in");
     if (s.last_error) $("error").textContent = t("s_last_error", { error: s.last_error });
   }
@@ -172,6 +210,7 @@
   for (const k of ["ui_language", "memory", "api_url", "auth_url"]) $(k).onchange = (e) => save({ [k]: e.target.value });
   const languages = () => save({ native_language: $("native_language").value, hint_language: $("hint_language").value === "native" ? $("native_language").value : "en" });
   $("native_language").onchange = $("hint_language").onchange = languages;
+  $("who").onclick = () => go("settings");
   $("grant").onclick = () => invoke("request_permission");
   $("web").onclick = () => invoke("open_portal");
   $("dictionary").onclick = () => invoke("open_dictionary");
@@ -186,6 +225,7 @@
   };
   $("sign-in").onclick = (e) => signIn(e.currentTarget);
   $("sign").onclick = (e) => (s.signed_in ? change("sign_out") : signIn(e.currentTarget));
-  listen("settings", refresh);
-  state().then(() => { localize(); go("home"); return refresh(); }); setInterval(refresh, 1000);
+  $("her-small").innerHTML = MARGO.found;
+  listen("settings", refresh); listen("go", (e) => go(e.payload));
+  state().then(() => { localize(); go(document.getElementById(location.hash.slice(1))?.matches("section") ? location.hash.slice(1) : "home"); return refresh(); }); setInterval(refresh, 1000);
 </script></body></html>

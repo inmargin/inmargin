@@ -8,4 +8,15 @@ window.MARGO = {
  "look": "<svg class=\"margo look\" viewBox=\"0 0 100 240\" aria-hidden=\"true\"><g class=\"body\"><rect x=\"10\" y=\"8\" width=\"80\" height=\"330\" rx=\"40\" fill=\"#C92A3B\"/><g class=\"eyes\"><circle cx=\"34\" cy=\"62\" r=\"14\" fill=\"#fff\"/><circle class=\"pupil\" data-x=\"34\" cx=\"34\" cy=\"63\" r=\"7.5\" fill=\"#1B2540\"/><circle cx=\"66\" cy=\"62\" r=\"14\" fill=\"#fff\"/><circle class=\"pupil\" data-x=\"66\" cx=\"66\" cy=\"63\" r=\"7.5\" fill=\"#1B2540\"/></g><path d=\"M42 96q8 6 16 0\" fill=\"none\" stroke=\"#fff\" stroke-width=\"5.5\" stroke-linecap=\"round\"/></g></svg>"
 };
 window.MARK = "<svg class=\"mark\" viewBox=\"0 0 32 32\" aria-hidden=\"true\"><rect class=\"margin\" x=\"4\" y=\"4\" width=\"5\" height=\"24\" rx=\"2.5\"/><rect x=\"14\" y=\"8\" width=\"15\" height=\"5.5\" rx=\"2.75\"/><rect x=\"14\" y=\"18.5\" width=\"10\" height=\"5.5\" rx=\"2.75\"/></svg>";
+window.ICONS = {
+ "home": "<path d=\"M3 10.5 12 3l9 7.5\"/><path d=\"M5 9.5V20h14V9.5\"/>",
+ "pen": "<path d=\"M4 20h4L19 9l-4-4L4 16v4z\"/><path d=\"m14 6 4 4\"/>",
+ "chat": "<path d=\"M20 15a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z\"/><path d=\"M8.5 9h7\"/><path d=\"M8.5 12.5h4\"/>",
+ "shield": "<path d=\"M12 3 5 6v5.5c0 4.4 2.9 7.8 7 9.5 4.1-1.7 7-5.1 7-9.5V6z\"/><path d=\"m9 12 2.2 2.2 4-4.2\"/>",
+ "settings": "<path d=\"M4 6h10\"/><path d=\"M18 6h2\"/><circle cx=\"16\" cy=\"6\" r=\"2\"/><path d=\"M4 12h2\"/><path d=\"M10 12h10\"/><circle cx=\"8\" cy=\"12\" r=\"2\"/><path d=\"M4 18h10\"/><path d=\"M18 18h2\"/><circle cx=\"16\" cy=\"18\" r=\"2\"/>",
+ "external": "<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>",
+ "undo": "<path d=\"M4 9h10a5 5 0 0 1 0 10h-4\"/><path d=\"M8 5 4 9l4 4\"/>",
+ "plus": "<path d=\"M12 5v14\"/><path d=\"M5 12h14\"/>",
+ "right": "<path d=\"m9 18 6-6-6-6\"/>"
+};
 window.TAGS = {"en":"en-US","pt":"pt-BR","es":"es-419"};

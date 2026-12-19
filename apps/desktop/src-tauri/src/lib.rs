@@ -8,6 +8,7 @@ mod dictionary;
 mod engine;
 mod i18n;
 mod oauth;
+mod tray;
 mod update;
 
 use engine::{Card, CardMode, Shared};
@@ -16,7 +17,7 @@ use serde::Serialize;
 use std::time::Duration;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
@@ -150,15 +151,28 @@ pub struct View {
     last_error: Option<String>,
     last_check: Option<(String, u64)>,
     focused: Option<String>,
+    /// How many things there are to see in the field.
+    open: usize,
+    /// The app they were in.
+    front: Option<Front>,
     sent: usize,
     pending: usize,
+}
+
+#[derive(Serialize)]
+struct Front {
+    id: String,
+    name: String,
+    excluded: bool,
 }
 
 pub fn view(state: &Shared) -> View {
     let c = config::load();
     let memory = c.memory().to_string();
     let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let front = s.front.as_ref().map(|(_, id, name)| Front { excluded: c.excluded.contains(id), id: id.clone(), name: name.clone() });
     View {
+        front, open: s.current.as_ref().map_or(0, |c| c.field.open_issues().count()),
         version: env!("CARGO_PKG_VERSION").to_string(), update: update::available(),
         app: config::APP, name: config::NAME, dev: config::DEV, trusted: s.trusted, signed_in: c.refresh_token.is_some() || c.access_token.is_some(),
         email: c.email, paused: c.paused, launch_at_login: c.launch_at_login, remember: c.remember, memory,
@@ -669,6 +683,12 @@ async fn excluded_apps() -> Result<Vec<AppRow>, String> {
     tauri::async_runtime::spawn_blocking(list).await.map_err(|e| e.to_string())
 }
 
+/// An app's icon, to show it by.
+#[tauri::command]
+async fn app_icon(bundle: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || ax::find_apps(&[bundle]).pop().flatten().and_then(|a| AppRow::from(a).icon)).await.ok().flatten()
+}
+
 /// The apps that could join it.
 #[tauri::command]
 async fn other_apps() -> Result<Vec<AppRow>, String> {
@@ -682,9 +702,10 @@ async fn other_apps() -> Result<Vec<AppRow>, String> {
 /// Async: on Windows a synchronous command runs on the main thread, and making a window from there never returns
 /// (the panel's Settings froze the app).
 #[tauri::command]
-async fn open_settings(app: AppHandle, state: State<'_, Shared>) -> Result<(), String> {
+async fn open_settings(app: AppHandle, state: State<'_, Shared>, page: Option<String>) -> Result<(), String> {
     clear_card(&state);
-    show_settings(&app);
+    tray::hide(&app);
+    show_page(&app, page.as_deref());
     Ok(())
 }
 
@@ -771,6 +792,7 @@ fn card_height(app: AppHandle, state: State<Shared>, h: f64) {
 
 #[tauri::command]
 fn open_portal(app: AppHandle) {
+    tray::hide(&app);
     open_web(&app);
 }
 
@@ -785,6 +807,10 @@ pub fn open_web(app: &AppHandle) {
 }
 
 fn floating(app: &AppHandle, label: &str, page: &str, w: f64, h: f64) -> tauri::Result<tauri::WebviewWindow> {
+    frameless(app, label, page, w, h).focusable(false).build()
+}
+
+fn frameless<'a>(app: &'a AppHandle, label: &str, page: &str, w: f64, h: f64) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(page.into()))
         .title(config::NAME)
         .inner_size(w, h)
@@ -796,11 +822,9 @@ fn floating(app: &AppHandle, label: &str, page: &str, w: f64, h: f64) -> tauri::
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .focused(false)
-        .focusable(false)
         // A click on a window that isn't key is otherwise only "activate": the card's buttons would need two.
         .accept_first_mouse(true)
         .visible(false)
-        .build()
 }
 
 /// The card that offers a newer version, at the corner where the system shows its notifications (top right on a Mac,
@@ -865,16 +889,28 @@ fn finish_welcome(app: AppHandle) -> Result<(), String> {
 }
 
 pub fn show_settings(app: &AppHandle) {
+    show_page(app, None);
+}
+
+/// The window, on one of its pages (a section of index.html); where it was, without one.
+pub fn show_page(app: &AppHandle, page: Option<&str>) {
     if let Some(w) = app.get_webview_window("settings") {
+        if let Some(p) = page {
+            let _ = w.emit("go", p);
+        }
+        let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
         return;
     }
-    let _ = tauri::WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App("index.html".into()))
-        .title(config::NAME)
-        .inner_size(820.0, 640.0)
-        .min_inner_size(620.0, 480.0)
-        .build();
+    let url = format!("index.html#{}", page.unwrap_or("home"));
+    let b = tauri::WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App(url.into())).title(config::NAME).inner_size(860.0, 660.0).min_inner_size(640.0, 480.0);
+    // The page goes up to the top, under the window's buttons.
+    #[cfg(target_os = "macos")]
+    let b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(tauri::LogicalPosition::new(18.0, 22.0));
+    if let Err(e) = b.build() {
+        eprintln!("settings: {e}");
+    }
 }
 
 /// Every panic, with where it happened and a backtrace, appended to panic.log in the app's folder (the app keeps
@@ -936,6 +972,7 @@ pub fn run() {
             let badge = floating(&h, "badge", "badge.html", 34.0, 22.0)?;
             engine::non_activating(&badge);
             engine::non_activating(&card);
+            tray::build(&h)?;
 
             i18n::pick(&config::load().ui_language);
             let account = MenuItem::with_id(app, "account", i18n::t("m_not_signed"), false, None::<&str>)?;
@@ -956,6 +993,22 @@ pub fn run() {
                 .icon_as_template(true)
                 .tooltip(config::NAME)
                 .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|t, ev| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = ev {
+                        let app = t.app_handle();
+                        tray::icon_is_at(app, rect);
+                        let c = config::load();
+                        // Before it is set up, the panel would have nothing to say.
+                        if !c.onboarded {
+                            show_welcome(app);
+                        } else if !ax::is_trusted() || c.origin().is_none() {
+                            show_page(app, Some("home"));
+                        } else {
+                            tray::toggle(app);
+                        }
+                    }
+                })
                 .on_menu_event(|app, ev| match ev.id.as_ref() {
                     "open" => show_settings(app),
                     "web" => open_web(app),
@@ -1021,10 +1074,22 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_window_event(|w, ev| {
+            match ev {
+                // They clicked elsewhere.
+                tauri::WindowEvent::Focused(false) if w.label() == "tray" => tray::hide(w.app_handle()),
+                // Alt+F4: the panel is made once.
+                tauri::WindowEvent::CloseRequested { api, .. } if w.label() == "tray" => {
+                    api.prevent_close();
+                    tray::hide(w.app_handle());
+                }
+                _ => {}
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, sign_in, sign_out, request_permission, card_action, apply_rewrite, badge_click, close_card,
             card_height, open_portal, open_dictionary, card_nav, exclude_app, include_app, exclude_site, include_site, excluded_apps, other_apps, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update, later_update,
-            draft_reply, open_reply, pill_width, patterns, context_apps, context_app
+            draft_reply, open_reply, pill_width, patterns, context_apps, context_app, app_icon, tray::tray_height, tray::close_tray
         ])
         .run(tauri::generate_context!())
         .expect("error while running InMargin");

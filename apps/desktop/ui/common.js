@@ -12,6 +12,14 @@ const fill = (s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v
 const t = (key, vars) => fill(STRINGS[LOCALE][key] ?? key, vars);
 /** A text that depends on a count. Zero is plural in the three languages. */
 const tn = (key, count, vars) => fill(STRINGS[LOCALE][`${key}_${count !== 0 && new Intl.PluralRules(TAGS[LOCALE]).select(count) === "one" ? "one" : "other"}`], { count, ...vars });
+/** An icon of the design system, and a page's own (data-i says which). */
+const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+for (const e of document.querySelectorAll("[data-i]")) e.innerHTML = icon(e.dataset.i);
+/** An app's own icon, or its first letter. */
+const appIcon = (a) => (a.icon ? `<img src="${a.icon}" alt="">` : `<i aria-hidden="true">${esc(a.name[0]?.toUpperCase())}</i>`);
+/** A shortcut, each key on its own. */
+const kbds = (k) => (WIN ? keys(k).split("+") : [...k]).map((x) => `<kbd class="kbd">${x}</kbd>`).join("");
+const MODES = ["fix", "hint", "auto"];
 /** Fills a page: data-t is an element's text, data-label its name for who can't see it, data-ph a placeholder. */
 function localize() {
   document.documentElement.lang = TAGS[LOCALE];
