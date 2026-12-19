@@ -31,6 +31,58 @@
       }
     },
     "schemas": {
+      "Term": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "term": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "term",
+          "created_at"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ]
+      },
+      "AddTerm": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "[\\p{L}\\p{N}]/u",
+            "description": "A word, or a few. Found in a text whatever its capitals",
+            "example": "Hompp"
+          }
+        },
+        "required": [
+          "term"
+        ]
+      },
       "CheckResult": {
         "type": "object",
         "properties": {
@@ -51,6 +103,14 @@
               "null"
             ],
             "description": "The whole text as a fluent writer would say it, when it reads unnaturally; null when it is fine"
+          },
+          "tone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the text sounds to who reads it, in a few words of the hints' language",
+            "example": "Direct, a little impatient"
           },
           "model": {
             "type": "string"
@@ -137,24 +197,10 @@
           "punctuation",
           "tone",
           "clarity",
+          "context",
           "other"
         ],
-        "description": "What kind of mistake it is"
-      },
-      "Error": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "error",
-          "message"
-        ]
+        "description": "What kind of mistake it is. context: right on its own, but it disagrees with the conversation around it (only when a check came with one)"
       },
       "CheckRequest": {
         "type": "object",
@@ -202,6 +248,14 @@
             "maxLength": 16,
             "example": "pt-BR",
             "description": "Language of hints and explanations for text in another language than the writer's own; text in their own language gets hints in it. Default English"
+          },
+          "context": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 6000,
+            "description": "The conversation the text answers, as it is on screen, oldest first: used to notice a wrong date, name or fact, never stored"
           }
         },
         "required": [
@@ -662,6 +716,88 @@
           "examples"
         ]
       },
+      "ReplyResult": {
+        "type": "object",
+        "properties": {
+          "replies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "intent": {
+                  "type": "string",
+                  "description": "What this answer says, in a few words of the writer's first language",
+                  "example": "Sim, mando na quarta"
+                },
+                "text": {
+                  "type": "string",
+                  "description": "The answer, in the conversation's language"
+                }
+              },
+              "required": [
+                "intent",
+                "text"
+              ]
+            },
+            "description": "One with an intent, else up to three"
+          },
+          "own_texts": {
+            "type": "integer",
+            "description": "How many of the writer's own texts it was written to sound like (0 without the memory:read scope)"
+          },
+          "model": {
+            "type": "string"
+          },
+          "took_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "replies",
+          "own_texts",
+          "model",
+          "took_ms"
+        ]
+      },
+      "ReplyRequest": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 6000,
+            "description": "The messages to answer, as they are on screen, oldest first. Never stored"
+          },
+          "intent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000,
+            "description": "What the writer wants to say, in any language. Without it, three different answers are offered"
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "native_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 2,
+            "maxLength": 16,
+            "example": "pt-BR",
+            "description": "The writer's first language: what each answer means is told in it"
+          }
+        },
+        "required": [
+          "conversation"
+        ]
+      },
       "RewriteResult": {
         "type": "object",
         "properties": {
@@ -718,6 +854,129 @@
     "parameters": {}
   },
   "paths": {
+    "/v1/dictionary": {
+      "post": {
+        "operationId": "addDictionary",
+        "tags": [
+          "writing"
+        ],
+        "summary": "Add a term to the dictionary",
+        "description": "Idempotent: a term already there, whatever its capitals, is answered as it is.",
+        "security": [
+          {
+            "oauth2": [
+              "memory:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:write"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddTerm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The term",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Term"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listDictionary",
+        "tags": [
+          "writing"
+        ],
+        "summary": "The writer's dictionary, in alphabetical order",
+        "description": "Names and terms no check flags and no rewrite changes, in any language.",
+        "security": [
+          {
+            "oauth2": [
+              "memory:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Every term",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Term"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/check": {
       "post": {
         "operationId": "check",
@@ -1062,6 +1321,72 @@
         }
       }
     },
+    "/v1/dictionary/{id}": {
+      "delete": {
+        "operationId": "deleteDictionary",
+        "tags": [
+          "writing"
+        ],
+        "summary": "Remove a term from the dictionary",
+        "description": "It is checked again from then on.",
+        "security": [
+          {
+            "oauth2": [
+              "memory:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "memory:write"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/samples/{id}": {
       "delete": {
         "operationId": "deleteSample",
@@ -1374,7 +1699,7 @@
               "$ref": "#/components/schemas/Category"
             },
             "required": false,
-            "description": "What kind of mistake it is",
+            "description": "What kind of mistake it is. context: right on its own, but it disagrees with the conversation around it (only when a check came with one)",
             "name": "category",
             "in": "query"
           },
@@ -1512,7 +1837,7 @@
               "$ref": "#/components/schemas/Category"
             },
             "required": false,
-            "description": "What kind of mistake it is",
+            "description": "What kind of mistake it is. context: right on its own, but it disagrees with the conversation around it (only when a check came with one)",
             "name": "category",
             "in": "query"
           },
@@ -1596,6 +1921,88 @@
           },
           "403": {
             "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reply": {
+      "post": {
+        "operationId": "reply",
+        "tags": [
+          "writing"
+        ],
+        "summary": "Draft an answer to a conversation",
+        "description": "Nothing is stored, and nothing is sent: the writer decides. With the memory:read scope it is written to sound like the writer's own texts.",
+        "security": [
+          {
+            "oauth2": [
+              "check"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "check"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One or more answers to choose from",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplyResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Today's checks are used up (the server's CHECK_DAILY_LIMIT); they come back at midnight UTC",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No language model is configured, or it failed",
             "content": {
               "application/json": {
                 "schema": {

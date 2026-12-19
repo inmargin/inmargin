@@ -1,0 +1,101 @@
+/* InMargin: design tokens, for the site, the web app, the sign-in pages and the desktop app.
+   The theme is the system's. To force one: data-theme="light" or "dark" on <html>, or on any element.
+   No light-dark(): the desktop app runs on the web view of macOS 14.0, which doesn't have it.
+   src/ui.test.ts checks that the two dark blocks agree and that every text can be read on what it sits on. */
+
+:root {
+  --sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --write: "Newsreader", ui-serif, Georgia, serif;   /* only for what the person wrote */
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --r1: 5px; --r2: 8px; --r3: 12px; --r4: 16px;      /* a key · a button, a field · a group · a card, a window */
+
+  /* Margô and the colour fields of the site and the pieces: the same in both themes. */
+  --margo: #C92A3B; --ink: #1B2540;
+  --pink: #FFC4D2; --sky: #BFE3FF; --mint: #C6F0D8; --sun: #FFE27A; --lilac: #D9CCFF;
+}
+
+:root, [data-theme="light"] {
+  --bg: #F8F9FB;   /* The page and the window */
+  --surface: #FFFFFF;   /* Cards, lists, fields */
+  --surface-2: #EFF1F5;   /* Support: side bar, hover, track */
+  --surface-3: #E3E6ED;   /* Pressed */
+  --float: #FFFFFF;   /* What floats over another app */
+  --line: #DFE3EA;   /* Dividers, card borders */
+  --line-strong: #C2C8D4;   /* Button and field borders */
+  --text: #1B2540;   /* Text */
+  --text-2: #566079;   /* Support text */
+  --text-3: #626B83;   /* Placeholder, off */
+  --primary: #1B2540;   /* Main button */
+  --primary-hover: #2E3A5C;
+  --on-primary: #FFFFFF;
+  --red: #C92A3B;   /* Wrong, and the margin */
+  --red-soft: #FCECEE;
+  --blue: #2B5FD0;   /* Right, could read better; focus */
+  --blue-soft: #EAF0FD;
+  --ok: #17784A;   /* The corrected words */
+  --ok-soft: #E4F3EA;
+  --ok-fill: #17784A;   /* A switch that is on */
+  --badge: #C92A3B;   /* The count */
+  --on-badge: #FFFFFF;
+  --desk: #CDD7E6;   /* The desktop behind a picture of the app */
+  --shadow: 0 0 0 1px rgb(27 37 64 / .08), 0 4px 10px -2px rgb(27 37 64 / .08), 0 22px 46px -12px rgb(27 37 64 / .26);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111318;
+    --surface: #1A1D24;
+    --surface-2: #242832;
+    --surface-3: #2F3440;
+    --float: #22262F;
+    --line: #2E333E;
+    --line-strong: #474E5D;
+    --text: #EEF1F6;
+    --text-2: #A7AFBF;
+    --text-3: #98A1B3;
+    --primary: #EEF1F6;
+    --primary-hover: #D5DAE4;
+    --on-primary: #1B2540;
+    --red: #FF7683;
+    --red-soft: #3D1F25;
+    --blue: #86A8FF;
+    --blue-soft: #1F2A47;
+    --ok: #5CCB98;
+    --ok-soft: #1A3328;
+    --ok-fill: #2E9A66;
+    --badge: #D8384A;
+    --on-badge: #FFFFFF;
+    --desk: #1D2534;
+    --shadow: 0 0 0 1px rgb(0 0 0 / .6), inset 0 1px 0 rgb(255 255 255 / .07), 0 22px 50px -12px rgb(0 0 0 / .8);
+    color-scheme: dark;
+  }
+}
+
+[data-theme="dark"] {
+  --bg: #111318;
+  --surface: #1A1D24;
+  --surface-2: #242832;
+  --surface-3: #2F3440;
+  --float: #22262F;
+  --line: #2E333E;
+  --line-strong: #474E5D;
+  --text: #EEF1F6;
+  --text-2: #A7AFBF;
+  --text-3: #98A1B3;
+  --primary: #EEF1F6;
+  --primary-hover: #D5DAE4;
+  --on-primary: #1B2540;
+  --red: #FF7683;
+  --red-soft: #3D1F25;
+  --blue: #86A8FF;
+  --blue-soft: #1F2A47;
+  --ok: #5CCB98;
+  --ok-soft: #1A3328;
+  --ok-fill: #2E9A66;
+  --badge: #D8384A;
+  --on-badge: #FFFFFF;
+  --desk: #1D2534;
+  --shadow: 0 0 0 1px rgb(0 0 0 / .6), inset 0 1px 0 rgb(255 255 255 / .07), 0 22px 50px -12px rgb(0 0 0 / .8);
+  color-scheme: dark;
+}

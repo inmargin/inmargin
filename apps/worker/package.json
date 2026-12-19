@@ -12,6 +12,7 @@
   "dependencies": {
     "@inmargin/checker": "workspace:*",
     "@inmargin/db": "workspace:*",
+    "@inmargin/i18n": "workspace:*",
     "bullmq": "6.3.10",
     "drizzle-orm": "0.45.3",
     "ioredis": "6.0.0"

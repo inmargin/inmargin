@@ -4,8 +4,11 @@
 mod api;
 mod config;
 mod debug;
+mod dictionary;
 mod engine;
+mod i18n;
 mod oauth;
+mod tray;
 mod update;
 
 use engine::{Card, CardMode, Shared};
@@ -14,7 +17,7 @@ use serde::Serialize;
 use std::time::Duration;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
@@ -39,16 +42,16 @@ static UPDATE_ITEM: std::sync::OnceLock<MenuItem<tauri::Wry>> = std::sync::OnceL
 pub fn show_update(_app: &AppHandle, version: Option<&str>) {
     if let Some(item) = UPDATE_ITEM.get() {
         let _ = item.set_text(match version {
-            Some(v) => format!("Update to {v} and restart"),
-            None => "Check for updates".to_string(),
+            Some(v) => i18n::tf("m_update_to", &[("version", v)]),
+            None => i18n::t("m_update"),
         });
         let _ = item.set_enabled(true);
     }
 }
 
-pub fn show_update_progress(_app: &AppHandle, version: &str) {
+pub fn show_update_progress(_app: &AppHandle, _version: &str) {
     if let Some(item) = UPDATE_ITEM.get() {
-        let _ = item.set_text(format!("Installing {version}…"));
+        let _ = item.set_text(i18n::t("s_updating"));
         let _ = item.set_enabled(false);
     }
 }
@@ -61,16 +64,17 @@ pub fn show_account(c: &config::Config) {
     static SHOWN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
     let signed_in = c.refresh_token.is_some() || c.access_token.is_some();
     let text = match (signed_in, c.email.as_deref()) {
-        (false, _) => "Not signed in".to_string(),
-        (true, Some(e)) => format!("Signed in as {e}"),
-        (true, None) => "Signed in".to_string(),
+        (false, _) => i18n::t("m_not_signed"),
+        (true, Some(e)) => i18n::tf("w_signed", &[("email", e)]),
+        (true, None) => i18n::t("m_signed"),
     };
-    let mut shown = SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if *shown != text {
-        if let Some(item) = ACCOUNT_ITEM.get() {
-            let _ = item.set_text(&text);
-        }
-        *shown = text;
+    // Not held while the menu changes: that waits for the main thread, which may be here too.
+    let changed = {
+        let mut shown = SHOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::replace(&mut *shown, text.clone()) != text
+    };
+    if let Some(item) = ACCOUNT_ITEM.get().filter(|_| changed) {
+        let _ = item.set_text(&text);
     }
 }
 
@@ -82,15 +86,31 @@ pub fn show_paused(app: &AppHandle, paused: bool) {
             let _ = tray.set_icon(Some(icon));
             let _ = tray.set_icon_as_template(true);
         }
-        let _ = tray.set_tooltip(Some(if paused { format!("{} is paused", config::NAME) } else { config::NAME.to_string() }));
+        let _ = tray.set_tooltip(Some(if paused { format!("{}: {}", config::NAME, i18n::t("s_paused")) } else { config::NAME.to_string() }));
     }
     if let Some(item) = PAUSE_ITEM.get() {
-        let _ = item.set_text(if paused { format!("Resume {}", config::NAME) } else { format!("Pause {}", config::NAME) });
+        let _ = item.set_text(if paused { i18n::t("m_resume") } else { i18n::t("m_pause") });
     }
 }
 
-/// ⌃⌥ and: I opens the issue at the caret (or goes to the next), → and ← move between issues, ↩ shows the answer and
-/// then applies it, ⌫ ignores it.
+/// The menu's other lines, which only change with the language.
+static WORDS: std::sync::OnceLock<[(MenuItem<tauri::Wry>, &str); 4]> = std::sync::OnceLock::new();
+
+/// The menu in the language the settings say.
+fn relabel(app: &AppHandle) {
+    let c = config::load();
+    i18n::pick(&c.ui_language);
+    for (item, key) in WORDS.get().into_iter().flatten() {
+        let _ = item.set_text(i18n::t(key));
+    }
+    show_update(app, update::available().as_deref());
+    show_paused(app, c.paused);
+    show_account(&c);
+    let _ = app.emit("settings", ());
+}
+
+/// ⌃⌥ and: I opens the issue at the caret (or goes to the next), → and ← move between issues, ↩ applies the fix (with
+/// a hint first, it shows the answer, then applies it), ⌫ ignores it.
 const SHORTCUTS: [(&str, tauri_plugin_global_shortcut::Code); 5] = {
     use tauri_plugin_global_shortcut::Code;
     [("open", Code::KeyI), ("next", Code::ArrowRight), ("prev", Code::ArrowLeft), ("primary", Code::Enter), ("ignore", Code::Backspace)]
@@ -110,28 +130,55 @@ pub struct View {
     launch_at_login: bool,
     remember: bool,
     memory: String,
+    mode: String,
+    margo: bool,
+    ui_language: String,
+    locale: &'static str,
+    /// Reading the conversation around a field works on this system.
+    can_read_around: bool,
+    context_apps: Vec<String>,
+    reply: bool,
+    onboarded: bool,
     api_url: String,
     auth_url: String,
     native_language: String,
     hint_language: String,
     excluded: Vec<String>,
+    excluded_sites: Vec<String>,
+    /// The same, as people write them ("münchen.de"), to show.
+    excluded_site_names: Vec<String>,
     idle_reason: String,
     last_error: Option<String>,
     last_check: Option<(String, u64)>,
     focused: Option<String>,
+    /// How many things there are to see in the field.
+    open: usize,
+    /// The app they were in.
+    front: Option<Front>,
     sent: usize,
     pending: usize,
+}
+
+#[derive(Serialize)]
+struct Front {
+    id: String,
+    name: String,
+    excluded: bool,
 }
 
 pub fn view(state: &Shared) -> View {
     let c = config::load();
     let memory = c.memory().to_string();
     let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let front = s.front.as_ref().map(|(_, id, name)| Front { excluded: c.excluded.contains(id), id: id.clone(), name: name.clone() });
     View {
+        front, open: s.current.as_ref().map_or(0, |c| c.field.open_issues().count()),
         version: env!("CARGO_PKG_VERSION").to_string(), update: update::available(),
         app: config::APP, name: config::NAME, dev: config::DEV, trusted: s.trusted, signed_in: c.refresh_token.is_some() || c.access_token.is_some(),
-        email: c.email, paused: c.paused, launch_at_login: c.launch_at_login, remember: c.remember, memory, api_url: c.api_url, auth_url: c.auth_url,
-        native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded,
+        email: c.email, paused: c.paused, launch_at_login: c.launch_at_login, remember: c.remember, memory,
+        mode: c.mode, margo: c.margo, ui_language: c.ui_language, locale: i18n::locale(), can_read_around: cfg!(target_os = "macos"),
+        context_apps: c.context_apps.into_keys().collect(), reply: c.reply, onboarded: c.onboarded, api_url: c.api_url, auth_url: c.auth_url,
+        native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded, excluded_site_names: c.excluded_sites.iter().map(|s| inmargin_core::site::shown(s)).collect(), excluded_sites: c.excluded_sites,
         idle_reason: s.idle_reason.clone(), last_error: s.last_error.clone(), last_check: s.last_check.clone(),
         focused: s.current.as_ref().map(|c| ax::name_of(c.focus.pid)), sent: s.sent, pending: api::pending(),
     }
@@ -149,11 +196,17 @@ pub struct Settings {
     native_language: Option<String>,
     hint_language: Option<String>,
     excluded: Option<Vec<String>>,
+    excluded_sites: Option<Vec<String>>,
     paused: Option<bool>,
     launch_at_login: Option<bool>,
     remember: Option<bool>,
     memory: Option<String>,
     target_language: Option<String>,
+    mode: Option<String>,
+    margo: Option<bool>,
+    ui_language: Option<String>,
+    reply: Option<bool>,
+    context_apps: Option<std::collections::BTreeMap<String, String>>,
 }
 
 pub fn save(s: Settings) -> Result<(), String> {
@@ -167,6 +220,10 @@ fn apply(c: &mut config::Config, s: Settings) {
     if let Some(v) = s.native_language { c.native_language = v; }
     if let Some(v) = s.hint_language { c.hint_language = v; }
     if let Some(v) = s.excluded { c.excluded = v.into_iter().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).collect(); }
+    if let Some(v) = s.excluded_sites {
+        c.excluded_sites.clear();
+        for site in v { c.exclude_site(&site); }
+    }
     if let Some(v) = s.paused { c.paused = v; }
     if let Some(v) = s.launch_at_login { c.launch_at_login = v; }
     if let Some(v) = s.remember { c.remember = v; }
@@ -175,6 +232,11 @@ fn apply(c: &mut config::Config, s: Settings) {
         c.memory = v;
     }
     if let Some(v) = s.target_language { c.target_language = v; }
+    if let Some(v) = s.mode.filter(|m| ["fix", "hint", "auto"].contains(&m.as_str())) { c.mode = v; }
+    if let Some(v) = s.margo { c.margo = v; }
+    if let Some(v) = s.ui_language.filter(|l| ["", "en", "pt", "es"].contains(&l.as_str())) { c.ui_language = v; }
+    if let Some(v) = s.reply { c.reply = v; }
+    if let Some(v) = s.context_apps { c.context_apps = v; }
     // Tokens of one server mean nothing to another.
     if server_changed {
         c.sign_out();
@@ -184,7 +246,13 @@ fn apply(c: &mut config::Config, s: Settings) {
 #[tauri::command]
 fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
     let login = settings.launch_at_login;
+    let language = settings.ui_language.is_some();
     save(settings)?;
+    if language {
+        relabel(&app);
+    } else {
+        let _ = app.emit("settings", ());
+    }
     login.map_or(Ok(()), |on| open_at_login(&app, on))
 }
 
@@ -235,7 +303,7 @@ fn request_permission(app: AppHandle) {
     let _ = app;
 }
 
-/// What the writer did on the card: reveal the fix, apply it, or dismiss the issue.
+/// What the writer did on the card: reveal the fix, apply it, dismiss the issue, or add its words to the dictionary.
 pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<(), String> {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // Working through the issues with a pinned card (a click, the shortcuts): after one, on to the next.
@@ -270,6 +338,32 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
             drop(s);
             refocus_current(state);
         }
+        "dictionary" => {
+            let term = inmargin_core::dictionary::term_of(&c.field.issues()[n]).ok_or("not a name or a term")?;
+            let origin = c.origin.clone();
+            drop(s);
+            tauri::async_runtime::block_on(dictionary::add(state, &origin, &term)).map_err(|e| e.to_string())?;
+            refocus_current(state);
+        }
+        "undo" => {
+            // A fix made by itself: the words as they were written, and not marked again.
+            let (start, end, fix, original) = c.field.undo_of(n).ok_or("that fix is gone")?;
+            let (el, pid, id) = (c.el.clone(), c.focus.pid, c.focus.id);
+            s.card = None;
+            s.applying = true;
+            drop(s);
+            refocus(pid);
+            let done = el.replace(start, end, &fix, &original);
+            let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            s.applying = false;
+            if done.is_ok() {
+                if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
+                    c.field.undo(n);
+                }
+            }
+            drop(s);
+            done.map_err(|e| format!("{} didn't take the change ({e})", ax::bundle_of(pid)))?;
+        }
         "accept" => {
             // Written into the field first; the issue counts as applied only once the field took it.
             let (start, end, original, fix) = c.field.fix_of(n).ok_or("that issue is gone")?;
@@ -300,8 +394,8 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
     Ok(())
 }
 
-/// The global shortcuts, by name: `open` (the issue at the caret, or the next one), `next`, `prev`, `primary` (show
-/// the answer; pressed again, apply it), `ignore`.
+/// The global shortcuts, by name: `open` (the issue at the caret, or the next one), `next`, `prev`, `primary` (apply the
+/// fix; with a hint first, show the answer, and apply it when pressed again), `ignore`.
 pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), String> {
     let current = {
         let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -312,8 +406,9 @@ pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), Strin
         ("open", None) | ("next", None) | ("prev", None) => engine::nav(state, 0),
         ("open", Some(_)) | ("next", Some(_)) => engine::nav(state, 1),
         ("prev", Some(_)) => engine::nav(state, -1),
-        ("primary", Some((n, inmargin_core::Action::Revealed))) => return act(app, state, n, "accept"),
-        ("primary", Some((n, _))) => return act(app, state, n, "reveal"),
+        ("primary", Some((n, inmargin_core::Action::None))) if config::load().mode == "hint" => return act(app, state, n, "reveal"),
+        ("primary", Some((n, inmargin_core::Action::Accepted))) => return act(app, state, n, "undo"),
+        ("primary", Some((n, _))) => return act(app, state, n, "accept"),
         ("ignore", Some((n, _))) => return act(app, state, n, "dismiss"),
         ("primary", None) | ("ignore", None) => return Err("no issue open: ⌃⌥I opens one".into()),
         _ => return Err(format!("unknown shortcut {name}")),
@@ -421,6 +516,55 @@ async fn use_version(app: AppHandle, state: State<'_, Shared>, text: String, tar
     tauri::async_runtime::spawn_blocking(move || use_text(&app, &st, &text, &target)).await.map_err(|e| e.to_string())?
 }
 
+#[derive(serde::Serialize)]
+pub struct Draft {
+    /// What it was written for, as a version's.
+    target: String,
+    #[serde(flatten)]
+    replies: api::Replies,
+}
+
+/// Answers to the conversation above the field: three to choose from, or the one the writer asked for (`intent`, or what
+/// the field already says). Only where the person switched it on; nothing is written until they choose.
+pub async fn draft(state: &Shared, intent: Option<String>) -> Result<Draft, String> {
+    let (el, origin, target, bundle, said) = {
+        let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let c = s.current.as_ref().filter(|c| engine::can_reply(&s, c)).ok_or("not switched on here")?;
+        let said = intent.or_else(|| Some(c.field.text().trim().to_string()).filter(|t| !t.is_empty()));
+        (c.el.clone(), c.origin.clone(), engine::target(c), c.focus.bundle.clone(), said)
+    };
+    let talk = tauri::async_runtime::spawn_blocking(move || el.conversation()).await.map_err(|e| e.to_string())?.ok_or("no conversation")?;
+    let replies = api::reply(&origin, &talk, said.as_deref(), &bundle).await.map_err(|e| e.to_string())?;
+    Ok(Draft { target, replies })
+}
+
+#[tauri::command]
+async fn draft_reply(state: State<'_, Shared>, intent: Option<String>) -> Result<Draft, String> {
+    draft(state.inner(), intent).await
+}
+
+/// From the panel to the answers.
+#[tauri::command]
+fn open_reply(state: State<Shared>) {
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(frame) = s.current.as_ref().and_then(|c| c.focus.frame) {
+        s.card = Some(Card::reply(frame));
+    }
+}
+
+/// How wide the corner's button is, once its page drew it.
+#[tauri::command]
+fn pill_width(state: State<Shared>, w: f64) {
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pill = Some(w.clamp(40.0, 320.0));
+}
+
+/// The mistakes that repeat most, for the window's first page. None when signed out.
+#[tauri::command]
+async fn patterns() -> Result<Vec<api::Pattern>, String> {
+    let Some(origin) = config::load().origin() else { return Ok(Vec::new()) };
+    api::patterns(&origin).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn page_error(state: State<Shared>, page: String, msg: String) {
     eprintln!("page {page}: {msg}");
@@ -446,8 +590,32 @@ fn exclude_app(state: State<Shared>, bundle: String, name: String) -> Result<(),
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let pid = s.current.as_ref().filter(|c| c.focus.bundle == bundle).map(|c| c.focus.pid);
     if let (Some(card), Some(pid)) = (s.card.take(), pid) {
-        s.notice = Some(engine::Notice::paused(&bundle, &name, pid, card.anchor));
+        s.notice = Some(engine::Notice::paused(&bundle, &name, None, pid, card.anchor));
     }
+    Ok(())
+}
+
+/// The site joins the never-read list, in every browser: "Pause on this site" in a browser's panel, or the settings
+/// (what was typed there: "docs.google.com", or an address). Says which site it took.
+#[tauri::command]
+fn exclude_site(state: State<Shared>, site: String) -> Result<String, String> {
+    let mut taken = None;
+    config::update(|c| taken = c.exclude_site(&site)).map_err(|e| e.to_string())?;
+    let taken = taken.ok_or_else(|| format!("\"{}\" isn't a site. Type one like docs.google.com.", site.trim()))?;
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let on = s.current.as_ref().filter(|c| c.site.as_deref() == Some(taken.as_str())).map(|c| (c.focus.bundle.clone(), c.focus.pid));
+    if let (Some(card), Some((bundle, pid))) = (s.card.as_ref().map(|c| c.anchor), on) {
+        s.card = None;
+        s.notice = Some(engine::Notice::paused(&bundle, &ax::name_of(pid), Some(&taken), pid, card));
+    }
+    Ok(taken)
+}
+
+/// Reads on that site again.
+#[tauri::command]
+fn include_site(state: State<Shared>, site: String) -> Result<(), String> {
+    config::update(|c| c.include_site(&site)).map_err(|e| e.to_string())?;
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notice = None;
     Ok(())
 }
 
@@ -464,6 +632,35 @@ struct AppRow {
     id: String,
     name: String,
     icon: Option<String>,
+}
+
+/// Where people talk: offered first, when they are on this computer.
+const TALK: [&str; 12] = [
+    "com.tinyspeck.slackmacgap", "com.apple.mail", "net.whatsapp.WhatsApp", "com.apple.MobileSMS", "com.microsoft.teams2", "com.microsoft.Outlook",
+    "com.hnc.Discord", "ru.keepcoder.Telegram", "com.tdesktop.Telegram", "com.readdle.SparkDesktop", "com.superhuman.electron", "org.whispersystems.signal-desktop",
+];
+
+/// The apps whose conversation may be read, and the ones it could be: chat and mail apps on this computer.
+#[tauri::command]
+async fn context_apps() -> Result<Vec<AppRow>, String> {
+    let list = || {
+        let c = config::load();
+        let mut ids: Vec<String> = c.context_apps.keys().cloned().collect();
+        ids.extend(TALK.iter().map(|id| id.to_string()).filter(|id| !c.context_apps.contains_key(id)));
+        ids.retain(|id| !c.excluded.contains(id));
+        let found = ax::find_apps(&ids);
+        ids.into_iter().zip(found).filter_map(|(id, a)| a.map(AppRow::from).or_else(|| c.context_apps.get(&id).map(|name| AppRow { name: name.clone(), id, icon: None }))).collect()
+    };
+    tauri::async_runtime::spawn_blocking(list).await.map_err(|e| e.to_string())
+}
+
+/// Lets the conversation above a field of this app be read, or not any more.
+#[tauri::command]
+fn context_app(bundle: String, name: String, on: bool) -> Result<(), String> {
+    config::update(|c| {
+        if on { c.context_apps.insert(bundle, name); } else { c.context_apps.remove(&bundle); }
+    })
+    .map_err(|e| e.to_string())
 }
 
 impl From<ax::App> for AppRow {
@@ -486,6 +683,12 @@ async fn excluded_apps() -> Result<Vec<AppRow>, String> {
     tauri::async_runtime::spawn_blocking(list).await.map_err(|e| e.to_string())
 }
 
+/// An app's icon, to show it by.
+#[tauri::command]
+async fn app_icon(bundle: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || ax::find_apps(&[bundle]).pop().flatten().and_then(|a| AppRow::from(a).icon)).await.ok().flatten()
+}
+
 /// The apps that could join it.
 #[tauri::command]
 async fn other_apps() -> Result<Vec<AppRow>, String> {
@@ -496,10 +699,14 @@ async fn other_apps() -> Result<Vec<AppRow>, String> {
     tauri::async_runtime::spawn_blocking(list).await.map_err(|e| e.to_string())
 }
 
+/// Async: on Windows a synchronous command runs on the main thread, and making a window from there never returns
+/// (the panel's Settings froze the app).
 #[tauri::command]
-fn open_settings(app: AppHandle, state: State<Shared>) {
+async fn open_settings(app: AppHandle, state: State<'_, Shared>, page: Option<String>) -> Result<(), String> {
     clear_card(&state);
-    show_settings(&app);
+    tray::hide(&app);
+    show_page(&app, page.as_deref());
+    Ok(())
 }
 
 fn anyhow_issue(len: usize, n: usize) -> Result<(), String> {
@@ -552,10 +759,10 @@ async fn apply_rewrite(app: AppHandle, state: State<'_, Shared>) -> Result<(), S
 
 pub fn toggle_panel(state: &Shared) {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if s.card.as_ref().is_some_and(|c| c.mode == CardMode::Panel) {
+    if s.card.as_ref().is_some_and(|c| c.mode != CardMode::Issue) {
         s.card = None;
-    } else if let Some(frame) = s.current.as_ref().and_then(|c| c.focus.frame) {
-        s.card = Some(Card::panel(frame));
+    } else if let Some((frame, empty)) = s.current.as_ref().and_then(|c| Some((c.focus.frame?, c.field.text().trim().is_empty() && engine::can_reply(&s, c)))) {
+        s.card = Some(if empty { Card::reply(frame) } else { Card::panel(frame) });
     }
 }
 
@@ -585,7 +792,13 @@ fn card_height(app: AppHandle, state: State<Shared>, h: f64) {
 
 #[tauri::command]
 fn open_portal(app: AppHandle) {
+    tray::hide(&app);
     open_web(&app);
+}
+
+#[tauri::command]
+fn open_dictionary(app: AppHandle) {
+    let _ = app.opener().open_url(format!("{}/dictionary", config::load().web_url()), None::<&str>);
 }
 
 /// The web app, in the browser: what was sent, the mistakes that come back, agents.
@@ -594,6 +807,10 @@ pub fn open_web(app: &AppHandle) {
 }
 
 fn floating(app: &AppHandle, label: &str, page: &str, w: f64, h: f64) -> tauri::Result<tauri::WebviewWindow> {
+    frameless(app, label, page, w, h).focusable(false).build()
+}
+
+fn frameless<'a>(app: &'a AppHandle, label: &str, page: &str, w: f64, h: f64) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(page.into()))
         .title(config::NAME)
         .inner_size(w, h)
@@ -605,11 +822,9 @@ fn floating(app: &AppHandle, label: &str, page: &str, w: f64, h: f64) -> tauri::
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .focused(false)
-        .focusable(false)
         // A click on a window that isn't key is otherwise only "activate": the card's buttons would need two.
         .accept_first_mouse(true)
         .visible(false)
-        .build()
 }
 
 /// The card that offers a newer version, at the corner where the system shows its notifications (top right on a Mac,
@@ -643,16 +858,9 @@ fn later_update(app: AppHandle) {
     }
 }
 
-/// The system's popover material, corners and shadow.
+/// The system's shadow, around what the page paints: its corners are the page's.
 #[cfg(target_os = "macos")]
 fn popover(w: &tauri::WebviewWindow) {
-    let _ = w.set_effects(tauri::utils::config::WindowEffectsConfig {
-        effects: vec![tauri::window::Effect::Popover],
-        state: Some(tauri::window::EffectState::Active),
-        radius: Some(12.0),
-        color: None,
-        ..Default::default()
-    });
     let _ = w.set_shadow(true);
 }
 
@@ -664,8 +872,8 @@ pub fn show_welcome(app: &AppHandle) {
         return;
     }
     let _ = tauri::WebviewWindowBuilder::new(app, "welcome", tauri::WebviewUrl::App("welcome.html".into()))
-        .title(format!("Welcome to {}", config::NAME))
-        .inner_size(560.0, 560.0)
+        .title(config::NAME)
+        .inner_size(600.0, 640.0)
         .resizable(false)
         .center()
         .build();
@@ -681,16 +889,28 @@ fn finish_welcome(app: AppHandle) -> Result<(), String> {
 }
 
 pub fn show_settings(app: &AppHandle) {
+    show_page(app, None);
+}
+
+/// The window, on one of its pages (a section of index.html); where it was, without one.
+pub fn show_page(app: &AppHandle, page: Option<&str>) {
     if let Some(w) = app.get_webview_window("settings") {
+        if let Some(p) = page {
+            let _ = w.emit("go", p);
+        }
+        let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
         return;
     }
-    let _ = tauri::WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App("index.html".into()))
-        .title(config::NAME)
-        .inner_size(440.0, 720.0)
-        .resizable(false)
-        .build();
+    let url = format!("index.html#{}", page.unwrap_or("home"));
+    let b = tauri::WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App(url.into())).title(config::NAME).inner_size(860.0, 660.0).min_inner_size(640.0, 480.0);
+    // The page goes up to the top, under the window's buttons.
+    #[cfg(target_os = "macos")]
+    let b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true).traffic_light_position(tauri::LogicalPosition::new(18.0, 22.0));
+    if let Err(e) = b.build() {
+        eprintln!("settings: {e}");
+    }
 }
 
 /// Every panic, with where it happened and a backtrace, appended to panic.log in the app's folder (the app keeps
@@ -752,24 +972,43 @@ pub fn run() {
             let badge = floating(&h, "badge", "badge.html", 34.0, 22.0)?;
             engine::non_activating(&badge);
             engine::non_activating(&card);
+            tray::build(&h)?;
 
-            let account = MenuItem::with_id(app, "account", "Not signed in", false, None::<&str>)?;
+            i18n::pick(&config::load().ui_language);
+            let account = MenuItem::with_id(app, "account", i18n::t("m_not_signed"), false, None::<&str>)?;
             let _ = ACCOUNT_ITEM.set(account.clone());
-            let web = MenuItem::with_id(app, "web", "Open in browser", true, None::<&str>)?;
-            let open = MenuItem::with_id(app, "open", "Settings…", true, None::<&str>)?;
-            let welcome = MenuItem::with_id(app, "welcome", "Welcome tour", true, None::<&str>)?;
-            let upd = MenuItem::with_id(app, "update", "Check for updates", !config::DEV, None::<&str>)?;
+            let web = MenuItem::with_id(app, "web", i18n::t("m_web"), true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", i18n::t("m_open"), true, None::<&str>)?;
+            let welcome = MenuItem::with_id(app, "welcome", i18n::t("m_welcome"), true, None::<&str>)?;
+            let upd = MenuItem::with_id(app, "update", i18n::t("m_update"), !config::DEV, None::<&str>)?;
             let _ = UPDATE_ITEM.set(upd.clone());
-            let pause = MenuItem::with_id(app, "pause", format!("Pause {}", config::NAME), true, None::<&str>)?;
+            let pause = MenuItem::with_id(app, "pause", i18n::t("m_pause"), true, None::<&str>)?;
             let _ = PAUSE_ITEM.set(pause.clone());
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&account, &web, &PredefinedMenuItem::separator(app)?, &open, &welcome, &upd, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
+            let quit = MenuItem::with_id(app, "quit", i18n::t("m_quit"), true, None::<&str>)?;
+            let _ = WORDS.set([(open.clone(), "m_open"), (web.clone(), "m_web"), (welcome.clone(), "m_welcome"), (quit.clone(), "m_quit")]);
+            let menu = Menu::with_items(app, &[&account, &PredefinedMenuItem::separator(app)?, &open, &web, &welcome, &upd, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
             #[allow(deprecated)]
             TrayIconBuilder::with_id("main")
                 .icon(Image::from_bytes(TRAY)?)
                 .icon_as_template(true)
                 .tooltip(config::NAME)
                 .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|t, ev| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = ev {
+                        let app = t.app_handle();
+                        tray::icon_is_at(app, rect);
+                        let c = config::load();
+                        // Before it is set up, the panel would have nothing to say.
+                        if !c.onboarded {
+                            show_welcome(app);
+                        } else if !ax::is_trusted() || c.origin().is_none() {
+                            show_page(app, Some("home"));
+                        } else {
+                            tray::toggle(app);
+                        }
+                    }
+                })
                 .on_menu_event(|app, ev| match ev.id.as_ref() {
                     "open" => show_settings(app),
                     "web" => open_web(app),
@@ -835,9 +1074,22 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_window_event(|w, ev| {
+            match ev {
+                // They clicked elsewhere.
+                tauri::WindowEvent::Focused(false) if w.label() == "tray" => tray::hide(w.app_handle()),
+                // Alt+F4: the panel is made once.
+                tauri::WindowEvent::CloseRequested { api, .. } if w.label() == "tray" => {
+                    api.prevent_close();
+                    tray::hide(w.app_handle());
+                }
+                _ => {}
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, sign_in, sign_out, request_permission, card_action, apply_rewrite, badge_click, close_card,
-            card_height, open_portal, card_nav, exclude_app, include_app, excluded_apps, other_apps, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update, later_update
+            card_height, open_portal, open_dictionary, card_nav, exclude_app, include_app, exclude_site, include_site, excluded_apps, other_apps, open_settings, apply_all, version, use_version, page_error, finish_welcome, install_update, check_update, later_update,
+            draft_reply, open_reply, pill_width, patterns, context_apps, context_app, app_icon, tray::tray_height, tray::close_tray
         ])
         .run(tauri::generate_context!())
         .expect("error while running InMargin");

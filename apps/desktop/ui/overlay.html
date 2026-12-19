@@ -1,26 +1,24 @@
 <!doctype html>
-<html><head><meta charset="utf-8">
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="gen/design.css">
 <style>
   html, body { margin: 0; background: transparent; overflow: hidden; width: 100vw; height: 100vh; }
-  /* A solid pencil line under the words, a pencil per kind. Hovered: the words tinted. */
-  .mark { position: absolute; pointer-events: none; border-radius: 3px; --c: #d93a49; transition: background-color .12s; }
-  .mark.words { --c: #3b6fe0; } .mark.clarity { --c: #1f9d6b; } .mark.tone { --c: #8e4ec6; }
-  .mark::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 1px; background: var(--c); }
-  /* Not wrong, could read better: amber, whatever its kind. */
-  .mark.suggestion { --c: #e0a100; }
-  .mark.hovered { background: color-mix(in srgb, var(--c) 16%, transparent); }
-  @media (prefers-reduced-motion: reduce) { .mark { transition: none; } }
+  /* Red is wrong, blue could read better; dotted was fixed by itself and can be undone. Pointed at: the words tinted. */
+  .m { position: absolute; pointer-events: none; border-radius: 3px; --c: var(--red); transition: background-color .12s; }
+  .m.suggestion { --c: var(--blue); } .m.auto { --c: var(--ok); }
+  .m::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 1px; background: var(--c); }
+  .m.auto::after { height: 0; border-bottom: 2px dotted var(--c); background: none; border-radius: 0; }
+  .m.hovered { background: color-mix(in srgb, var(--c) 16%, transparent); }
 </style></head>
 <body><div id="marks"></div>
-<script src="common.js"></script>
+<script src="gen/strings.js"></script><script src="gen/shapes.js"></script><script src="common.js"></script>
 <script>
-  // Positions through element.style: the page's CSP (hashed by Tauri) drops inline style="" attributes.
+  // Positions through element.style: the page's CSP (hashed by Tauri) drops inline style attributes.
   const box = document.getElementById("marks");
   listen("paint", ({ payload: p }) => {
     box.replaceChildren();
     for (const m of p.marks) for (const r of m.rects) {
       const d = document.createElement("div");
-      d.className = `mark ${group(m.category, m.severity)} ${m.severity}${m.hovered ? " hovered" : ""}`;
+      d.className = `m ${m.severity}${m.auto ? " auto" : ""}${m.hovered ? " hovered" : ""}`;
       Object.assign(d.style, { left: `${r.x - p.frame.x}px`, top: `${r.y - p.frame.y}px`, width: `${Math.max(4, Math.ceil(r.w))}px`, height: `${r.h}px` });
       box.appendChild(d);
     }

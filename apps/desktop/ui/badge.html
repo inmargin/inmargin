@@ -1,56 +1,56 @@
 <!doctype html>
-<html><head><meta charset="utf-8">
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="gen/design.css">
 <style>
-  html, body { margin: 0; background: transparent; overflow: hidden; }
-  /* The window is wider than the badge: a two-digit count grows to the left, the right edge stays on the field's. */
-  body { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: flex-end; }
-  button { all: unset; display: block; margin-right: 1px; cursor: default; opacity: 0; transform: scale(.6); transform-origin: center;
-    transition: opacity .18s, transform .18s; }
-  button.on { opacity: 1; transform: scale(1); }
-  button.on:hover { transform: scale(1.08); }
-  button.settled { opacity: .4; }
-  svg { display: block; overflow: visible; }
-  .spin { transform-box: view-box; transform-origin: 9px 9px; animation: spin .7s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { button { transition: none; } .spin { animation: none; } }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  /* The window is wider than the count: two digits grow to the left, the right edge stays on the field's. */
+  body { display: flex; align-items: center; justify-content: flex-end; }
+  body.her { align-items: flex-start; justify-content: center; }
+  button { all: unset; display: block; cursor: default; }
+  .n { margin-right: 1px; box-shadow: 0 0 0 1.5px var(--float); min-width: 19px; height: 19px; padding: 0 5px; font-size: 12px; font-family: var(--sans); }
+  .n svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  .n.settled { opacity: .4; transition: opacity .4s; } .n.soft { background: var(--blue); color: var(--surface); } .n.off { background: var(--text-2); color: var(--surface); }
+  .n.wait { background: var(--float); color: var(--blue); } .n.wait svg { animation: spin .7s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+  /* Margo stands on the field's lower edge: the window cuts her there. */
+  .m { position: relative; padding-top: 2px; animation: up .22s ease-out; } @keyframes up { from { transform: translateY(100%); } }
+  .m svg { width: 24px; height: 57.6px; }
+  .m b { position: absolute; left: 0; right: 0; top: 33px; text-align: center; color: #fff; font: 600 12px/16px var(--sans); opacity: 0; transition: opacity .12s; } .m:hover b { opacity: 1; }
+  .p { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 99px; background: var(--float); border: 1px solid var(--line-strong); color: var(--text); font: 500 12.5px/1 var(--sans); white-space: nowrap; }
+  .p:hover { background: var(--surface-2); }
+  @media (prefers-reduced-motion: reduce) { .m { animation: none; } }
 </style></head>
-<body><button id="b" aria-label="InMargin"></button>
-<script src="common.js"></script>
+<body><button id="b"></button>
+<script src="gen/strings.js"></script><script src="gen/shapes.js"></script><script src="common.js"></script>
 <script>
-  // One SVG, so the ring, the disc and what is on it share a center: a count, a spinner while checking, a check mark
-  // that fades once the text reads well, "!" when the check failed. A click opens the panel.
-  const b = document.getElementById("b");
-  const COLOR = { issues: "#d93a49", soft: "#e0a100", ok: "#1f9d6b", failed: "#6b7385" };
-  const disc = (w, fill, inner) => `<svg width="${w + 2}" height="20" viewBox="-1 -1 ${w + 2} 20">
-      <rect x="0" y="0" width="${w}" height="18" rx="9" fill="${fill}" stroke="#fff" stroke-width="1.5"/>${inner}</svg>`;
-  const shapes = {
-    check: '<path d="M5.4 9.2 7.9 11.6 12.6 6.6" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
-    bang: '<path d="M9 4.8v4.9" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/><circle cx="9" cy="12.8" r="1.1" fill="#fff"/>',
-  };
-  const count = (n, w) => `<text x="${w / 2}" y="9.6" text-anchor="middle" dominant-baseline="middle" fill="#fff"
-      font-family="ui-rounded, -apple-system, system-ui" font-size="11" font-weight="650">${n}</text>`;
-  let settle;
+  // Margo, when the text has something to say and the person wants her around: her face says what, pointing at her shows
+  // how many. Without her, the count. In an empty message field, the offer to help answer. A click opens the panel.
+  const b = document.getElementById("b"), HER = { found: "found", worry: "worry", good: "good" };
+  const TICK = '<svg viewBox="0 0 16 16"><path d="M3 8.5 6.5 12 13 4.5"/></svg>', WAIT = '<svg viewBox="0 0 16 16"><path d="M8 2a6 6 0 1 1-6 6"/></svg>';
+  let settle, shown = "", last = null;
   press(b, () => invoke("badge_click"));
-  listen("paint", ({ payload: p }) => {
-    // Only suggestions (nothing wrong, could read better): an amber check mark; a click still shows them.
-    const soft = p.open && p.soft;
-    const state = p.status === "checking" ? "checking" : p.status === "failed" ? "failed" : p.open ? "issues" : p.status === "checked" ? "ok" : "idle";
+  function draw(p) {
+    last = p;
+    const c = p.corner, n = p.open > 9 ? "9+" : String(p.open), key = [c, n, p.soft, LOCALE].join();
+    if (key === shown) return;   // not again: she would jump
+    const was = shown.split(",")[0];
+    shown = key;
     clearTimeout(settle);
-    b.className = state === "idle" ? "" : "on";
-    if (state === "issues" && soft) {
-      b.innerHTML = disc(18, COLOR.soft, shapes.check);
-    } else if (state === "issues") {
-      const label = p.open > 9 ? "9+" : String(p.open), w = label.length > 1 ? 24 : 18;
-      b.innerHTML = disc(w, soft ? COLOR.soft : COLOR.issues, count(label, w));
-    } else if (state === "ok") {
-      b.innerHTML = disc(18, COLOR.ok, shapes.check);
-      settle = setTimeout(() => b.classList.add("settled"), 1800);
-    } else if (state === "failed") {
-      b.innerHTML = disc(18, COLOR.failed, shapes.bang);
-    } else if (state === "checking") {
-      b.innerHTML = `<svg width="20" height="20" viewBox="-1 -1 20 20"><circle cx="9" cy="9" r="9" fill="#fff" fill-opacity=".92"/>
-        <g class="spin"><path d="M9 3.5a5.5 5.5 0 1 1-5.5 5.5" fill="none" stroke="#3b6fe0" stroke-width="1.8" stroke-linecap="round"/></g></svg>`;
-    } else b.innerHTML = "";
-    b.title = { issues: soft ? `Reads fine. ${p.open} could read better: click to see.` : `${p.open} to look at. Click to see them.`, ok: "Reads well", failed: "Couldn't check this text. Open InMargin's settings to see why.", checking: "Checking…", idle: "" }[state];
-  });
+    document.body.className = HER[c] ? "her" : "";
+    const says = { count: tn("d_look", p.open), found: tn("d_look", p.open), worry: tn("d_look", p.open), ok: t("d_good"), good: t("d_good"), failed: t("d_failed"), checking: t("d_checking"), reply: t("d_reply") }[c] ?? "";
+    b.title = says; b.setAttribute("aria-label", says);
+    if (HER[c]) {
+      if (HER[was] && b.firstElementChild) b.firstElementChild.outerHTML = MARGO[HER[c]];
+      else { b.className = "m"; b.innerHTML = `${MARGO[HER[c]]}<b></b>`; }
+      b.lastElementChild.textContent = p.open ? n : "";
+    } else if (c === "reply") {
+      b.className = "p"; b.textContent = says;
+      requestAnimationFrame(() => invoke("pill_width", { w: Math.ceil(b.getBoundingClientRect().width) + 2 }));
+    } else {
+      b.className = `count n${c === "ok" ? " ok" : c === "failed" ? " off" : c === "checking" ? " wait" : p.soft ? " soft" : ""}`;
+      b.innerHTML = c === "count" ? n : c === "ok" ? TICK : c === "failed" ? "!" : c === "checking" ? WAIT : "";
+      if (c === "ok") settle = setTimeout(() => b.classList.add("settled"), 1800);
+    }
+  }
+  listen("paint", ({ payload }) => draw(payload));
+  listen("settings", () => state().then(() => last && draw(last)));
+  state();
 </script></body></html>

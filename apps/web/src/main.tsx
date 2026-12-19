@@ -1,39 +1,39 @@
+import { LOCALE_NAMES, LOCALES, type Key, type Locale } from "@inmargin/i18n";
+import { Logo, Margo, watchPointer } from "@inmargin/ui";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Agents } from "./Agents";
 import { api } from "./api";
 import { completeSignIn, signedIn, signIn, signOut } from "./auth";
-import { languageName } from "./kinds";
+import { Dictionary } from "./Dictionary";
+import { Home } from "./Home";
+import { setLocale, useT } from "./i18n";
 import { Mistakes, Pattern } from "./Mistakes";
-import { Overview } from "./Overview";
 import { link, navigate, usePath } from "./router";
 import { Writing } from "./Writing";
+import "@inmargin/ui/styles.css";
 import "./styles.css";
 
 function Callback() {
-  const [error, setError] = useState<string | null>(null);
+  const { t } = useT(), [error, setError] = useState<string | null>(null);
   useEffect(() => { completeSignIn().then((to) => navigate(to), (e: Error) => setError(e.message)); }, []);
-  return <div className="center">{error ? <><p className="error">{error}</p><button onClick={() => signIn("/")}>Sign in again</button></> : <p className="muted">Signing in…</p>}</div>;
+  return <div className="center">{error ? <><p className="error" role="alert">{error}</p><button className="btn pri" onClick={() => signIn("/")}>{t("p_sign_again")}</button></> : <p className="t2">{t("p_signing")}</p>}</div>;
 }
 
 function Welcome() {
-  return (
-    <div className="center welcome">
-      <h1 className="wordmark">InMargin</h1>
-      <p>What you wrote, what you got wrong, and what keeps coming back.</p>
-      <button className="primary" onClick={() => signIn()}>Sign in</button>
-    </div>
-  );
+  const { t } = useT();
+  return <div className="center"><Margo /><h1><Logo /></h1><p>{t("p_welcome")}</p><button className="btn pri" onClick={() => signIn()}>{t("sign_in")}</button><Language /></div>;
 }
 
-const PAGES = [
-  { path: "/", name: "Overview" },
-  { path: "/writing", name: "Writing" },
-  { path: "/mistakes", name: "Mistakes" },
-  { path: "/agents", name: "Agents" },
-];
+const Language = () => {
+  const { t, locale } = useT();
+  return <select className="field lang" aria-label={t("language")} value={locale} onChange={(e) => setLocale(e.target.value as Locale)}>{LOCALES.map((l) => <option key={l} value={l}>{LOCALE_NAMES[l]}</option>)}</select>;
+};
+
+const PAGES: [string, Key][] = [["/", "p_home"], ["/writing", "p_writing"], ["/mistakes", "p_mistakes"], ["/dictionary", "p_dictionary"], ["/agents", "p_agents"]];
 
 function App() {
+  const { t, languageName } = useT();
   const full = usePath();
   const [path, search] = full.split("?") as [string, string | undefined];
   const params = new URLSearchParams(search);
@@ -43,7 +43,6 @@ function App() {
     if (!signedIn() || path.startsWith("/callback")) return;
     api.stats().then((s) => setLanguages(s.by_language.map((l) => l.language ?? "und").filter((l) => l !== "und")), () => {});
   }, [path]);
-
   if (path.startsWith("/callback")) return <Callback />;
   if (!signedIn()) return <Welcome />;
 
@@ -51,30 +50,21 @@ function App() {
   const to = (p: string, l = lang) => (l ? `${p}${p.includes("?") ? "&" : "?"}lang=${l}` : p);
   const section = path === "/" ? "/" : `/${path.split("/")[1]}`;
   const pattern = path.match(/^\/mistakes\/(.+)$/)?.[1];
-  let page;
-  if (section === "/writing") page = <Writing lang={lang} q={params.get("q") ?? ""} to={to} />;
-  else if (pattern) page = <Pattern patternKey={decodeURIComponent(pattern)} lang={lang} to={to} />;
-  else if (section === "/mistakes") page = <Mistakes lang={lang} to={to} />;
-  else if (section === "/agents") page = <Agents />;
-  else page = <Overview lang={lang} to={to} />;
-
+  const page = section === "/writing" ? <Writing lang={lang} q={params.get("q") ?? ""} to={to} />
+    : pattern ? <Pattern patternKey={decodeURIComponent(pattern)} lang={lang} to={to} />
+    : section === "/mistakes" ? <Mistakes lang={lang} to={to} />
+    : section === "/dictionary" ? <Dictionary /> : section === "/agents" ? <Agents /> : <Home lang={lang} to={to} />;
   return (
     <div className="shell">
       <nav className="side">
-        <a className="wordmark" {...link(to("/"))}>InMargin</a>
-        <ul>
-          {PAGES.map((p) => (
-            <li key={p.path}><a className={section === p.path ? "on" : ""} aria-current={section === p.path ? "page" : undefined} {...link(to(p.path))}>{p.name}</a></li>
-          ))}
-        </ul>
-        <button className="quiet signout" onClick={() => signOut()}>Sign out</button>
+        <a className="home-link" aria-label="InMargin" {...link(to("/"))}><Logo /></a>
+        <ul>{PAGES.map(([p, name]) => <li key={p} className={p === "/dictionary" ? "apart" : ""}><a aria-current={section === p ? "page" : undefined} {...link(to(p))}>{t(name)}</a></li>)}</ul>
+        <div className="foot"><Language /><button className="btn gh" onClick={() => signOut()}>{t("sign_out")}</button></div>
       </nav>
       <main>
-        {section !== "/agents" && languages.length > 1 && (
-          <div className="langs" role="group" aria-label="Language">
-            {[undefined, ...languages].map((l) => (
-              <a key={l ?? "all"} className={l === lang ? "on" : ""} {...link(to(path + (params.get("q") ? `?q=${encodeURIComponent(params.get("q")!)}` : ""), l ?? ""))}>{l ? languageName(l) : "All languages"}</a>
-            ))}
+        {section !== "/agents" && section !== "/dictionary" && languages.length > 1 && (
+          <div className="seg langs" role="group" aria-label={t("language")}>
+            {[undefined, ...languages].map((l) => <a key={l ?? "all"} aria-current={l === lang ? "true" : undefined} {...link(to(path + (params.get("q") ? `?q=${encodeURIComponent(params.get("q")!)}` : ""), l ?? ""))}>{l ? languageName(l) : t("p_all_languages")}</a>)}
           </div>
         )}
         {page}
@@ -83,4 +73,5 @@ function App() {
   );
 }
 
+watchPointer();
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);

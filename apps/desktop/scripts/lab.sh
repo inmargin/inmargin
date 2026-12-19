@@ -20,4 +20,5 @@ codesign -s - --force "$APP" >/dev/null 2>&1 || true
 pkill -f "inmargin Lab.app/Contents/MacOS" || true
 while pgrep -f "inmargin Lab.app/Contents/MacOS" >/dev/null; do sleep 0.2; done
 open "$APP"
+curl -sf --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:41717/sent >/dev/null   # its door is open
 echo "✓ lab: $APP (http://127.0.0.1:41717)"

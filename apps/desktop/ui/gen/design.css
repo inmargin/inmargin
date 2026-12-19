@@ -1,0 +1,181 @@
+/* Made by scripts/ui.ts from packages/ui: change it there. */
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: normal;
+  font-display: block;
+  font-weight: 400 700;
+  src: url(./instrument-sans-latin-ext-wght-normal.woff2) format('woff2-variations');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: normal;
+  font-display: block;
+  font-weight: 400 700;
+  src: url(./instrument-sans-latin-wght-normal.woff2) format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+/* InMargin: design tokens, for the site, the web app, the sign-in pages and the desktop app.
+   The theme is the system's. To force one: data-theme="light" or "dark" on <html>, or on any element.
+   No light-dark(): the desktop app runs on the web view of macOS 14.0, which doesn't have it.
+   src/ui.test.ts checks that the two dark blocks agree and that every text can be read on what it sits on. */
+
+:root {
+  --sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --write: "Newsreader", ui-serif, Georgia, serif;   /* only for what the person wrote */
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --r1: 5px; --r2: 8px; --r3: 12px; --r4: 16px;      /* a key · a button, a field · a group · a card, a window */
+
+  /* Margô and the colour fields of the site and the pieces: the same in both themes. */
+  --margo: #C92A3B; --ink: #1B2540;
+  --pink: #FFC4D2; --sky: #BFE3FF; --mint: #C6F0D8; --sun: #FFE27A; --lilac: #D9CCFF;
+}
+
+:root, [data-theme="light"] {
+  --bg: #F8F9FB;   /* The page and the window */
+  --surface: #FFFFFF;   /* Cards, lists, fields */
+  --surface-2: #EFF1F5;   /* Support: side bar, hover, track */
+  --surface-3: #E3E6ED;   /* Pressed */
+  --float: #FFFFFF;   /* What floats over another app */
+  --line: #DFE3EA;   /* Dividers, card borders */
+  --line-strong: #C2C8D4;   /* Button and field borders */
+  --text: #1B2540;   /* Text */
+  --text-2: #566079;   /* Support text */
+  --text-3: #626B83;   /* Placeholder, off */
+  --primary: #1B2540;   /* Main button */
+  --primary-hover: #2E3A5C;
+  --on-primary: #FFFFFF;
+  --red: #C92A3B;   /* Wrong, and the margin */
+  --red-soft: #FCECEE;
+  --blue: #2B5FD0;   /* Right, could read better; focus */
+  --blue-soft: #EAF0FD;
+  --ok: #17784A;   /* The corrected words */
+  --ok-soft: #E4F3EA;
+  --ok-fill: #17784A;   /* A switch that is on */
+  --badge: #C92A3B;   /* The count */
+  --on-badge: #FFFFFF;
+  --desk: #CDD7E6;   /* The desktop behind a picture of the app */
+  --shadow: 0 0 0 1px rgb(27 37 64 / .08), 0 4px 10px -2px rgb(27 37 64 / .08), 0 22px 46px -12px rgb(27 37 64 / .26);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111318;
+    --surface: #1A1D24;
+    --surface-2: #242832;
+    --surface-3: #2F3440;
+    --float: #22262F;
+    --line: #2E333E;
+    --line-strong: #474E5D;
+    --text: #EEF1F6;
+    --text-2: #A7AFBF;
+    --text-3: #98A1B3;
+    --primary: #EEF1F6;
+    --primary-hover: #D5DAE4;
+    --on-primary: #1B2540;
+    --red: #FF7683;
+    --red-soft: #3D1F25;
+    --blue: #86A8FF;
+    --blue-soft: #1F2A47;
+    --ok: #5CCB98;
+    --ok-soft: #1A3328;
+    --ok-fill: #2E9A66;
+    --badge: #D8384A;
+    --on-badge: #FFFFFF;
+    --desk: #1D2534;
+    --shadow: 0 0 0 1px rgb(0 0 0 / .6), inset 0 1px 0 rgb(255 255 255 / .07), 0 22px 50px -12px rgb(0 0 0 / .8);
+    color-scheme: dark;
+  }
+}
+
+[data-theme="dark"] {
+  --bg: #111318;
+  --surface: #1A1D24;
+  --surface-2: #242832;
+  --surface-3: #2F3440;
+  --float: #22262F;
+  --line: #2E333E;
+  --line-strong: #474E5D;
+  --text: #EEF1F6;
+  --text-2: #A7AFBF;
+  --text-3: #98A1B3;
+  --primary: #EEF1F6;
+  --primary-hover: #D5DAE4;
+  --on-primary: #1B2540;
+  --red: #FF7683;
+  --red-soft: #3D1F25;
+  --blue: #86A8FF;
+  --blue-soft: #1F2A47;
+  --ok: #5CCB98;
+  --ok-soft: #1A3328;
+  --ok-fill: #2E9A66;
+  --badge: #D8384A;
+  --on-badge: #FFFFFF;
+  --desk: #1D2534;
+  --shadow: 0 0 0 1px rgb(0 0 0 / .6), inset 0 1px 0 rgb(255 255 255 / .07), 0 22px 50px -12px rgb(0 0 0 / .8);
+  color-scheme: dark;
+}
+/* InMargin: components, made only of tokens. Class names are short and shared by the React apps and the desktop app's
+   plain pages. Nothing that holds text has a fixed width: the longest of the three languages decides. */
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+button, select, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+button { cursor: pointer; }
+b, strong { font-weight: 600; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.t2 { color: var(--text-2); } .sm { font-size: 13px; line-height: 18px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The mark: the margin, and two lines. */
+.logo { display: inline-flex; align-items: center; gap: .34em; font-weight: 600; letter-spacing: -.035em; line-height: 1; color: inherit; text-decoration: none; }
+.mark { width: 1.25em; height: 1.25em; fill: currentColor; flex: none; } .mark .margin { fill: var(--red); } .mark.mono .margin { fill: currentColor; }
+
+.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r2);
+  background: var(--surface); color: var(--text); font-size: 14px; font-weight: 500; line-height: 18px; white-space: nowrap; text-decoration: none; }
+.btn:hover { background: var(--surface-2); } .btn:active { background: var(--surface-3); } .btn:disabled { opacity: .45; cursor: default; }
+.btn.pri { background: var(--primary); border-color: var(--primary); color: var(--on-primary); font-weight: 600; } .btn.pri:hover { background: var(--primary-hover); }
+.btn.gh { border-color: transparent; background: none; color: var(--text-2); padding: 0 8px; } .btn.gh:hover { color: var(--text); background: var(--surface-2); }
+.seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); overflow-x: auto; max-width: 100%; }
+.seg > * { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; border-radius: 7px; min-height: 30px; padding: 0 11px; font-size: 14px; font-weight: 500;
+  color: var(--text-2); white-space: nowrap; text-decoration: none; }
+.seg > [aria-pressed="true"], .seg > [aria-current] { background: var(--float); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); }
+.switch { appearance: none; flex: none; width: 36px; height: 22px; margin: 0; border-radius: 22px; background: var(--line-strong); position: relative; cursor: pointer; }
+.switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .11s; }
+.switch:checked { background: var(--ok-fill); } .switch:checked::after { transform: translateX(14px); } .switch:disabled { opacity: .45; cursor: default; }
+.field { width: 100%; min-height: 36px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: var(--r2); background: var(--surface); color: var(--text); font-size: 14px; }
+textarea.field { padding: 11px 13px; line-height: 1.45; resize: vertical; } select.field { width: auto; max-width: 100%; }
+.field::placeholder { color: var(--text-3); opacity: 1; } .field:focus-visible { outline-offset: -1px; }
+.kbd { font: 500 12px/1 var(--sans); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--r1); padding: 3px 6px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 9px; border-radius: 99px; background: var(--surface-2); font-size: 13px; color: var(--text-2); }
+.group { border: 1px solid var(--line); border-radius: var(--r3); background: var(--surface); }
+.row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 50px; padding: 8px 14px; } .row + .row { border-top: 1px solid var(--line); }
+.row > .lab { flex: 1 1 160px; } .row .lab > span { display: block; font-size: 13px; line-height: 18px; color: var(--text-2); }
+
+/* Red is wrong, blue could read better: the only two underlines. Green only for the corrected words. */
+.u { --k: var(--red); --ks: var(--red-soft); border-radius: 3px; text-decoration: none; background: none; color: inherit; box-shadow: 0 .11em 0 0 var(--k); } .u.soft { --k: var(--blue); --ks: var(--blue-soft); } .u.on { background: var(--ks); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex: none; } .dot.soft { background: var(--blue); }
+del { color: var(--red); text-decoration-thickness: 1.5px; } ins { color: var(--ok); text-decoration: none; font-weight: 600; }
+.count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 7px; border: 0; border-radius: 99px; background: var(--badge); color: var(--on-badge); font-size: 13px; line-height: 1; font-weight: 600; }
+.count.ok { background: var(--ok-fill); }
+
+/* The note: the margin, and what is said in it. */
+.note-card { display: grid; grid-template-columns: minmax(150px, 32%) minmax(0, 1fr); border-radius: var(--r3); overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
+.note-card > .margin { background: var(--margo); color: #fff; padding: 20px; display: flex; flex-direction: column; justify-content: center; gap: 12px; font-size: 17px; line-height: 1.3; font-weight: 500; }
+.note-card > .margin button { align-self: flex-start; min-height: 36px; padding: 0 13px; border-radius: var(--r2); border: 1px solid rgb(255 255 255 / .6); background: none; color: #fff; font-weight: 600; font-size: 14px; }
+.note-card > .margin :focus-visible { outline-color: #fff; }
+.note-card > .page { padding: 22px 24px; }
+@media (max-width: 640px) { .note-card { grid-template-columns: minmax(0, 1fr); } .note-card > .page { order: -1; } }
+
+/* Margô (margo.ts): the margin with eyes. Her body goes on below what is seen of her: whoever places her cuts it. */
+.margo { display: block; overflow: visible; }
+.margo .body { transform-box: fill-box; transform-origin: 50% 100%; animation: margo-sway 4s ease-in-out infinite; }
+.margo .eyes { transform-box: fill-box; transform-origin: 50% 50%; animation: margo-blink 4.6s infinite; }
+.margo.read .pupil { animation: margo-read 1.5s steps(5) infinite; }
+@keyframes margo-sway { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(3deg) scaleY(1.02); } }
+@keyframes margo-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.08); } }
+@keyframes margo-read { from { transform: translateX(-5px); } to { transform: translateX(5px); } }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+.peek { display: block; overflow: hidden; padding: 0 .3em; } .peek > .margo { height: 100%; margin: 0 auto; }

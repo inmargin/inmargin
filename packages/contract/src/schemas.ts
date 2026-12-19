@@ -18,9 +18,9 @@ const datetime = () => z.string().datetime({ offset: true });
 
 export const CATEGORIES = [
   "grammar", "preposition", "article", "verb_tense", "word_choice", "collocation", "word_order",
-  "false_friend", "spelling", "punctuation", "tone", "clarity", "other",
+  "false_friend", "spelling", "punctuation", "tone", "clarity", "context", "other",
 ] as const;
-export const Category = z.enum(CATEGORIES).openapi("Category", { description: "What kind of mistake it is" });
+export const Category = z.enum(CATEGORIES).openapi("Category", { description: "What kind of mistake it is. context: right on its own, but it disagrees with the conversation around it (only when a check came with one)" });
 
 /** Offsets are UTF-16 code units, as JavaScript strings and the macOS Accessibility API count them. */
 export const Issue = z.object({
@@ -42,12 +42,14 @@ export const CheckRequest = z.object({
   app: z.string().max(200).nullish().openapi({ description: "Where it is being written: a bundle id or a site", example: "com.tinyspeck.slackmacgap" }),
   native_language: Language.nullish().openapi({ description: "The writer's first language; shapes hints and the mistakes looked for" }),
   hint_language: Language.nullish().openapi({ description: "Language of hints and explanations for text in another language than the writer's own; text in their own language gets hints in it. Default English" }),
+  context: z.string().max(6_000).nullish().openapi({ description: "The conversation the text answers, as it is on screen, oldest first: used to notice a wrong date, name or fact, never stored" }),
 }).openapi("CheckRequest");
 
 export const CheckResult = z.object({
   language: z.string().openapi({ description: "The text's language (ISO 639-1)", example: "en" }),
   issues: z.array(Issue),
   rewrite: z.string().nullable().openapi({ description: "The whole text as a fluent writer would say it, when it reads unnaturally; null when it is fine" }),
+  tone: z.string().nullable().optional().openapi({ description: "How the text sounds to who reads it, in a few words of the hints' language", example: "Direct, a little impatient" }),
   model: z.string(),
   took_ms: z.number().int(),
 }).openapi("CheckResult");
@@ -60,6 +62,23 @@ export const RewriteRequest = z.object({
 }).openapi("RewriteRequest");
 
 export const RewriteResult = z.object({ text: z.string(), model: z.string(), took_ms: z.number().int() }).openapi("RewriteResult");
+
+export const ReplyRequest = z.object({
+  conversation: z.string().min(1).max(6_000).openapi({ description: "The messages to answer, as they are on screen, oldest first. Never stored" }),
+  intent: z.string().max(1_000).nullish().openapi({ description: "What the writer wants to say, in any language. Without it, three different answers are offered" }),
+  app: z.string().max(200).nullish(),
+  native_language: Language.nullish().openapi({ description: "The writer's first language: what each answer means is told in it" }),
+}).openapi("ReplyRequest");
+
+export const ReplyResult = z.object({
+  replies: z.array(z.object({
+    intent: z.string().openapi({ description: "What this answer says, in a few words of the writer's first language", example: "Sim, mando na quarta" }),
+    text: z.string().openapi({ description: "The answer, in the conversation's language" }),
+  })).openapi({ description: "One with an intent, else up to three" }),
+  own_texts: z.number().int().openapi({ description: "How many of the writer's own texts it was written to sound like (0 without the memory:read scope)" }),
+  model: z.string(),
+  took_ms: z.number().int(),
+}).openapi("ReplyResult");
 
 export const ACTIONS = ["none", "revealed", "accepted", "dismissed"] as const;
 export const Action = z.enum(ACTIONS).openapi("Action", {
@@ -125,6 +144,14 @@ export const Stats = z.object({
   by_category: z.array(z.object({ category: Category, count: z.number().int() })),
   by_language: z.array(z.object({ language: z.string().nullable(), samples: z.number().int(), words: z.number().int(), issues: z.number().int() })),
 }).openapi("Stats");
+
+/** A name or a term the writer says is right: the checks leave it alone, in every app. */
+export const AddTerm = z.object({
+  term: z.string().trim().min(1).max(100).regex(/[\p{L}\p{N}]/u, "a term has a letter or a digit")
+    .openapi({ description: "A word, or a few. Found in a text whatever its capitals", example: "Hompp" }),
+}).openapi("AddTerm");
+
+export const Term = z.object({ id: z.string().uuid(), term: z.string(), created_at: datetime() }).openapi("Term");
 
 /** The writer says a suggestion is wrong: the signal to find where the checker goes wrong (kept, never shown back). */
 export const CreateFeedback = z.object({

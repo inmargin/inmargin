@@ -46,15 +46,16 @@ pub fn spawn(app: AppHandle, state: Shared) {
             let res = match (req.method().as_str(), path.as_str()) {
                 ("GET", "/state") => {
                     use tauri::Manager;
-                    let windows: serde_json::Map<String, serde_json::Value> = ["overlay", "badge", "card"]
+                    let windows: serde_json::Map<String, serde_json::Value> = ["overlay", "badge", "card", "tray", "settings"]
                         .iter()
                         .map(|l| (l.to_string(), serde_json::json!(app.get_webview_window(l).and_then(|w| engine::frame_of(&w)))))
                         .collect();
+                    let tray_view = crate::view(&state);
                     let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let cur = s.current.as_ref().map(|c| {
                         serde_json::json!({
                             "bundle": c.focus.bundle, "role": c.focus.role, "language": c.language, "frame": c.focus.frame, "selection": c.focus.selection,
-                            "text": c.field.text(), "target": engine::target(c), "status": c.field.status(), "issues": c.field.issues(), "rewrite": c.field.rewrite,
+                            "text": c.field.text(), "target": engine::target(c), "status": c.field.status(), "issues": c.field.issues(), "rewrite": c.field.rewrite, "tone": c.field.tone,
                             "rects": c.rects,
                         })
                     });
@@ -62,12 +63,23 @@ pub fn spawn(app: AppHandle, state: Shared) {
                         "trusted": s.trusted, "signed_in": s.signed_in, "paused": s.paused, "idle_reason": s.idle_reason,
                         "last_error": s.last_error, "last_check": s.last_check, "sent": s.sent, "pending": api::pending(),
                         "current": cur, "card": s.card, "notice": s.notice, "card_view": engine::card_view(&s), "paint": engine::paint_now(&s),
-                        "mouse": ax::mouse(), "windows": windows, "can_post": ax::can_post(), "screens": ax::screens(), "page_errors": s.page_errors,
+                        "mouse": ax::mouse(), "windows": windows, "can_post": ax::can_post(), "screens": ax::screens(), "page_errors": s.page_errors, "dictionary": s.dictionary(), "front": s.front, "tray_view": tray_view,
                     });
                     json(&out)
                 }
                 // Tests sign the app in as their own user: the person's session is kept aside, and /session/restore
                 // puts it back (scripts/e2e.ts does, at the end).
+                // The front app's focused element and the page it is on, as the capture policy would ask (whatever the
+                // settings say): how a browser's support for sites is checked (RK-35).
+                ("GET", "/page") => {
+                    let pid = ax::frontmost_pid().unwrap_or(0);
+                    let t = std::time::Instant::now();
+                    let found = ax::field(pid).map(|(f, el)| (f.role, el.page()));
+                    json(&serde_json::json!({
+                        "bundle": ax::bundle_of(pid), "browser": config::is_browser(&ax::bundle_of(pid)),
+                        "role": found.as_ref().map(|f| &f.0), "page": found.as_ref().map(|f| &f.1), "ms": t.elapsed().as_millis() as u64,
+                    }))
+                }
                 ("POST", "/session/restore") => {
                     let kept = SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
                     match kept {
@@ -132,6 +144,16 @@ pub fn spawn(app: AppHandle, state: Shared) {
                     match crate::act(&app, &state, n, b["action"].as_str().unwrap_or("")) { Ok(()) => json(&"ok"), Err(e) => err(400, &e) }
                 }
                 ("POST", "/rewrite") => match crate::use_rewrite(&app, &state) { Ok(()) => json(&"ok"), Err(e) => err(400, &e) },
+                // Answers to the conversation above the field, as the card asks for them; and that conversation, as read.
+                ("POST", "/reply") => match tauri::async_runtime::block_on(crate::draft(&state, b["intent"].as_str().map(String::from))) { Ok(d) => json(&d), Err(e) => err(400, &e) },
+                ("GET", "/conversation") => {
+                    let el = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().map(|c| c.el.clone());
+                    let t = std::time::Instant::now();
+                    match el { Some(el) => json(&serde_json::json!({ "text": el.conversation(), "ms": t.elapsed().as_millis() as u64 })), None => err(404, "no field") }
+                }
+                ("POST", "/welcome") => { crate::show_welcome(&app); json(&"ok") }
+                // A click on the icon in the menu bar.
+                ("POST", "/tray") => { crate::tray::toggle(&app); json(&"ok") }
                 ("POST", "/panel") => { crate::toggle_panel(&state); json(&"ok") }
                 // Runs JavaScript in one of our pages (a debugging aid: what does the overlay have?).
                 ("POST", "/eval") => {

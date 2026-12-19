@@ -10,7 +10,7 @@ export type User = {
   sent: (text: string, more?: Record<string, unknown>) => Promise<void>;
 };
 
-async function signUp(page: Page, email: string) {
+export async function signUp(page: Page, email: string) {
   await page.goto("/");
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("link", { name: /create|sign up/i }).click();
@@ -18,7 +18,7 @@ async function signUp(page: Page, email: string) {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button").click();
-  await expect(page.getByRole("link", { name: "Overview" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Home" })).toBeVisible();
 }
 
 export const test = base.extend<{ user: User }>({
