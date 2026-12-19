@@ -833,16 +833,9 @@ fn later_update(app: AppHandle) {
     }
 }
 
-/// The system's popover material, corners and shadow.
+/// The system's shadow, around what the page paints: its corners are the page's.
 #[cfg(target_os = "macos")]
 fn popover(w: &tauri::WebviewWindow) {
-    let _ = w.set_effects(tauri::utils::config::WindowEffectsConfig {
-        effects: vec![tauri::window::Effect::Popover],
-        state: Some(tauri::window::EffectState::Active),
-        radius: Some(12.0),
-        color: None,
-        ..Default::default()
-    });
     let _ = w.set_shadow(true);
 }
 

@@ -1166,6 +1166,8 @@ pub fn place(w: &tauri::WebviewWindow, r: Rect) {
             let f: NSRect = msg_send![main, frame];
             let frame = NSRect::new(NSPoint::new(r.x, f.size.height - r.y - r.h), NSSize::new(r.w.max(1.0), r.h.max(1.0)));
             let _: () = msg_send![ns as *mut AnyObject, setFrame: frame, display: true];
+            // Drawn around what the page painted last: asked again, since the page may have changed shape.
+            let _: () = msg_send![ns as *mut AnyObject, invalidateShadow];
         });
     }
     #[cfg(windows)]
