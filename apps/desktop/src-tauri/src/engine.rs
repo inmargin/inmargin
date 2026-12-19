@@ -1285,7 +1285,7 @@ pub fn reveal(w: &tauri::WebviewWindow) {
 }
 
 /// Hides one of our floating windows, as `reveal` showed it.
-fn conceal(w: &tauri::WebviewWindow) {
+pub fn conceal(w: &tauri::WebviewWindow) {
     #[cfg(windows)]
     if let Ok(h) = w.hwnd() {
         ax::hide(h.0 as isize);

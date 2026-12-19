@@ -996,8 +996,8 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|t, ev| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = ev {
-                        tray::icon_is_at(rect);
                         let app = t.app_handle();
+                        tray::icon_is_at(app, rect);
                         let c = config::load();
                         // Before it is set up, the panel would have nothing to say.
                         if !c.onboarded {
@@ -1075,9 +1075,15 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|w, ev| {
-            // They clicked elsewhere.
-            if w.label() == "tray" && matches!(ev, tauri::WindowEvent::Focused(false)) {
-                tray::hide(w.app_handle());
+            match ev {
+                // They clicked elsewhere.
+                tauri::WindowEvent::Focused(false) if w.label() == "tray" => tray::hide(w.app_handle()),
+                // Alt+F4: the panel is made once.
+                tauri::WindowEvent::CloseRequested { api, .. } if w.label() == "tray" => {
+                    api.prevent_close();
+                    tray::hide(w.app_handle());
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![

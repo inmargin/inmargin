@@ -30,7 +30,7 @@
 <script>
   // Under the icon in the menu bar: whether it is reading, how it corrects, the app one was in, and what keeps coming back.
   const $ = (id) => document.getElementById(id);
-  let s = null, face = "", shownApp = "";
+  let s = null, face = "", shownApp = "", whose = "";
   const fail = (e) => { $("error").hidden = !e; $("error").textContent = e ? String(e) : ""; fit(); };
   const change = (what, args) => invoke(what, args).then(() => { fail(); return refresh(); }).catch((e) => { fail(e); return refresh(); });
   const fit = () => requestAnimationFrame(() => invoke("tray_height", { h: Math.ceil($("all").getBoundingClientRect().height) }));
@@ -58,10 +58,15 @@
         invoke("app_icon", { bundle: id }).then((png) => { if (png && shownApp === id) $("app-icon").innerHTML = appIcon({ name, icon: png }); });
       }
     }
+    if (whose && whose !== who()) { $("back-box").hidden = true; $("back").innerHTML = ""; back(); }
     fit();
   }
+  // Whose mistakes these are: another account's are never shown, nor an answer that comes after the change.
+  const who = () => JSON.stringify([s.signed_in, s.email, s.api_url]);
   async function back() {
+    const asked = whose = who();
     const list = s.signed_in ? await invoke("patterns").catch(() => null) : [];
+    if (asked !== who()) return;
     if (list) { $("back-box").hidden = !list.length; $("back").innerHTML = list.slice(0, 3).map((p) => `<div class="back"><span>${diff(p.original, p.fix)}</span><span class="t2">${tn("p_times", p.count)}</span></div>`).join(""); }
     fit();
   }

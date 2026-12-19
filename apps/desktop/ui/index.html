@@ -18,7 +18,7 @@
 
   /* The first thing one sees: whether it is reading. */
   .now { position: relative; display: flex; align-items: center; gap: 20px; min-height: 148px; padding: 22px 24px; border-radius: var(--r4); background: var(--pink); color: var(--ink); overflow: hidden; }
-  .now.off { background: var(--surface-2); color: var(--text); } .now .say { flex: 1; } .now h1 { font-size: 27px; text-wrap: balance; } .now .say p { font-size: 15px; color: inherit; opacity: .86; } .now label { display: inline-flex; margin-top: 14px; }
+  .now.off { background: var(--surface-2); color: var(--text); } .now .say { flex: 1; } .now h1 { font-size: 27px; text-wrap: balance; } .now .say p { font-size: 15px; color: inherit; opacity: .86; } .now .btn { margin-top: 14px; min-height: 38px; padding: 0 16px; border-color: var(--ink); background: var(--ink); color: #fff; font-weight: 600; } .now label { display: inline-flex; margin-top: 14px; }
   .now .her { align-self: flex-end; flex: none; width: 104px; height: 122px; margin: 0 10px -22px 0; overflow: hidden; } .her .margo { width: 90px; height: 216px; margin: 6px auto 0; }
   .now .switch { width: 44px; height: 26px; } .now .switch::after { width: 22px; height: 22px; } .now .switch:checked::after { transform: translateX(18px); } .now:not(.off) .switch:checked { background: var(--ink); }
   .note { border: 1px solid var(--line-strong); border-radius: var(--r3); padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; } .note > div { flex: 1 1 260px; } .note .why { margin-top: 2px; }
@@ -48,9 +48,7 @@
 <main>
 <p class="err" id="error" role="alert"></p>
 <section id="home">
-  <div class="now" id="hero"><div class="say"><h1 id="now"></h1><p id="now-sub"></p><label><input type="checkbox" class="switch" id="on" data-label="s_reading"></label></div><div class="her" id="her"></div></div>
-  <div class="note" id="perm" hidden><div><b data-t="s_need_access"></b><p class="why" data-t="s_need_access_sub"></p></div><button class="btn pri" id="grant" data-t="s_open_access"></button></div>
-  <div class="note" id="sign-note" hidden><div><b data-t="s_not_signed"></b><p class="why" data-t="w_account_sub"></p></div><button class="btn pri" id="sign-in" data-t="sign_in"></button></div>
+  <div class="now" id="hero"><div class="say"><h1 id="now"></h1><p id="now-sub"></p><button class="btn" id="grant" data-t="s_open_access" hidden></button><button class="btn" id="sign-in" data-t="sign_in" hidden></button><label id="on-box"><input type="checkbox" class="switch" id="on" data-label="s_reading"></label></div><div class="her" id="her"></div></div>
   <div class="note" id="update-row" hidden><div><b id="update-title"></b><p class="why" data-t="s_update_note"></p></div><button class="btn pri" id="update" data-t="s_update_go"></button></div>
   <div id="back-box"><div class="head"><h2 data-t="s_came_back"></h2><button class="link" id="web"><span data-t="s_browser"></span><span data-i="external"></span></button></div><div class="group" id="back" hidden></div><p class="none" id="back-none" data-t="s_came_none" hidden></p></div>
 </section>
@@ -121,8 +119,9 @@
   $("modes").onchange = (e) => save({ mode: e.target.value });
 
   async function showBack() {
+    const who = () => JSON.stringify([s?.signed_in, s?.email, s?.api_url]), asked = who();
     const list = await invoke("patterns").catch(() => null);
-    if (!list) return;
+    if (!list || asked !== who()) return;
     $("back").hidden = !list.length; $("back-none").hidden = !!list.length;
     const most = Math.max(...list.map((p) => p.count));
     $("back").innerHTML = list.map((p) => `<div class="times"><span><b>${diff(p.original, p.fix)}</b><small>${t(`c_${p.category}` in STRINGS.en ? `c_${p.category}` : "c_other")}</small></span><span class="len"><i></i></span><span class="t2">${tn("p_times", p.count)}</span></div>`).join("");
@@ -178,18 +177,22 @@
   async function refresh() {
     s = await state();
     $("name").textContent = s.name; $("version").textContent = `InMargin ${s.version}`;
-    $("perm").hidden = s.trusted; $("sign-note").hidden = s.signed_in; $("web").hidden = $("back-box").hidden = !s.signed_in;
+    
+    const need = s.paused ? "" : !s.trusted ? "grant" : !s.signed_in ? "sign-in" : "";   // what it can't start without
+    for (const id of ["grant", "sign-in"]) $(id).hidden = id !== need;
+    $("on-box").hidden = !!need;
+    $("web").hidden = $("back-box").hidden = !s.signed_in;
     $("update-row").hidden = !s.update; $("update-title").textContent = t("s_update", { version: s.update ?? "" });
     const reading = s.focused && !s.paused;
-    $("now").textContent = t(s.paused ? "s_paused" : !s.trusted ? "s_need_access" : !s.signed_in ? "s_not_signed" : reading ? "s_reading" : "s_ready");
-    $("now-sub").textContent = s.paused ? t("s_paused_sub") : reading ? t("s_reading_in", { app: s.focused }) : s.trusted && s.signed_in ? t("s_ready_sub") : "";
+    $("now").textContent = t(s.paused ? "s_paused" : need === "grant" ? "s_need_access" : need ? "s_not_signed" : reading ? "s_reading" : "s_ready");
+    $("now-sub").textContent = reading ? t("s_reading_in", { app: s.focused }) : t(s.paused ? "s_paused_sub" : need === "grant" ? "s_need_access_sub" : need ? "w_account_sub" : "s_ready_sub");
     $("hero").classList.toggle("off", s.paused);
     when("her", [s.margo, s.paused, !!reading], () => { $("her").hidden = !s.margo; $("her").innerHTML = MARGO[s.paused ? "sleep" : reading ? "read" : "look"]; });
     $("on").checked = !s.paused;
     when("modes", s.mode, modes);
     when("sites", s.excluded_sites, () => { showSites(); showExcluded(); });
     when("excluded", s.excluded, showExcluded);
-    when("back", s.signed_in, showBack);
+    when("back", [s.signed_in, s.email, s.api_url], () => { $("back").hidden = true; $("back").innerHTML = ""; showBack(); });   // another account's never stay
     when("settings", [s.margo, s.ui_language, s.native_language, s.hint_language, s.memory, s.launch_at_login, s.api_url, s.auth_url, s.reply], () => {
       for (const k of ["margo", "launch_at_login", "reply"]) $(k).checked = s[k];
       for (const k of ["ui_language", "native_language", "memory", "api_url", "auth_url"]) $(k).value = s[k];
