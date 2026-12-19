@@ -195,6 +195,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Draft an answer to a conversation
+         * @description Nothing is stored, and nothing is sent: the writer decides. With the memory:read scope it is written to sound like the writer's own texts.
+         */
+        post: operations["reply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/rewrite": {
         parameters: {
             query?: never;
@@ -246,6 +266,11 @@ export interface components {
             issues: components["schemas"]["Issue"][];
             /** @description The whole text as a fluent writer would say it, when it reads unnaturally; null when it is fine */
             rewrite: string | null;
+            /**
+             * @description How the text sounds to who reads it, in a few words of the hints' language
+             * @example Direct, a little impatient
+             */
+            tone?: string | null;
             model: string;
             took_ms: number;
         };
@@ -279,10 +304,10 @@ export interface components {
             explanation: string;
         };
         /**
-         * @description What kind of mistake it is
+         * @description What kind of mistake it is. context: right on its own, but it disagrees with the conversation around it (only when a check came with one)
          * @enum {string}
          */
-        Category: "grammar" | "preposition" | "article" | "verb_tense" | "word_choice" | "collocation" | "word_order" | "false_friend" | "spelling" | "punctuation" | "tone" | "clarity" | "other";
+        Category: "grammar" | "preposition" | "article" | "verb_tense" | "word_choice" | "collocation" | "word_order" | "false_friend" | "spelling" | "punctuation" | "tone" | "clarity" | "context" | "other";
         CheckRequest: {
             text: string;
             /**
@@ -305,6 +330,8 @@ export interface components {
              * @example pt-BR
              */
             hint_language?: string | null;
+            /** @description The conversation the text answers, as it is on screen, oldest first: used to notice a wrong date, name or fact, never stored */
+            context?: string | null;
         };
         Feedback: {
             /** Format: uuid */
@@ -435,6 +462,34 @@ export interface components {
             last_seen: string;
             /** @description Recent sentences it was in */
             examples: string[];
+        };
+        ReplyResult: {
+            /** @description One with an intent, else up to three */
+            replies: {
+                /**
+                 * @description What this answer says, in a few words of the writer's first language
+                 * @example Sim, mando na quarta
+                 */
+                intent: string;
+                /** @description The answer, in the conversation's language */
+                text: string;
+            }[];
+            /** @description How many of the writer's own texts it was written to sound like (0 without the memory:read scope) */
+            own_texts: number;
+            model: string;
+            took_ms: number;
+        };
+        ReplyRequest: {
+            /** @description The messages to answer, as they are on screen, oldest first. Never stored */
+            conversation: string;
+            /** @description What the writer wants to say, in any language. Without it, three different answers are offered */
+            intent?: string | null;
+            app?: string | null;
+            /**
+             * @description The writer's first language: what each answer means is told in it
+             * @example pt-BR
+             */
+            native_language?: string | null;
         };
         RewriteResult: {
             text: string;
@@ -971,7 +1026,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string;
-                /** @description What kind of mistake it is */
+                /** @description What kind of mistake it is. context: right on its own, but it disagrees with the conversation around it (only when a check came with one) */
                 category?: components["schemas"]["Category"];
                 /** @description Only this pattern's occurrences (Pattern.key) */
                 pattern?: string;
@@ -1025,7 +1080,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                /** @description What kind of mistake it is */
+                /** @description What kind of mistake it is. context: right on its own, but it disagrees with the conversation around it (only when a check came with one) */
                 category?: components["schemas"]["Category"];
                 min_count?: number;
                 /** @description Only text in this language (ISO 639-1) */
@@ -1063,6 +1118,66 @@ export interface operations {
             };
             /** @description Token lacks a required scope */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    reply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplyRequest"];
+            };
+        };
+        responses: {
+            /** @description One or more answers to choose from */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplyResult"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Today's checks are used up (the server's CHECK_DAILY_LIMIT); they come back at midnight UTC */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No language model is configured, or it failed */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

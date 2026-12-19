@@ -151,6 +151,14 @@ await im.samples.delete(burst.id);
 const cascade = await db.select().from(sampleIssues).where(eq(sampleIssues.sampleId, burst.id));
 step("deleting a sample deletes its issues", cascade.length === 0 && (await db.select().from(samplesT).where(eq(samplesT.id, burst.id))).length === 0);
 
+const there = "Ana: Can you send the notes by Wednesday?", late = "Sure, I will send them on Thursday.";
+// Someone else, whose day of checks is whole.
+const talk = createClient({ baseUrl: API, token: await signUp(`smoke-talk+${Date.now()}@inmargin.dev`) });
+const alone = await talk.check({ text: late }), withIt = await talk.check({ text: late, context: there });
+step("a conversation shows a wrong day; without one nothing is said", !alone.issues.some((i) => i.category === "context") && withIt.issues.some((i) => i.category === "context" && i.fix === "by Wednesday"), withIt.tone);
+const drafts = await talk.reply({ conversation: there, native_language: "pt-BR" }), said = await talk.reply({ conversation: there, intent: "sim, na quarta" });
+step("an answer to choose from, or the one asked for", drafts.replies.length === 3 && said.replies.length === 1 && said.replies[0]!.intent === "sim, na quarta", drafts.replies.map((r) => r.intent));
+
 // 5. a daily limit (only when the api runs with CHECK_DAILY_LIMIT): a sample sent without issues once the day's checks
 // are used up is kept, never checked; one sent after they come back is.
 const probe = await fetch(`${API}/v1/check`, { method: "POST", headers: { authorization: `Bearer ${await signUp(`smoke3+${Date.now()}@inmargin.dev`).then((t) => (quotaToken = t))}`, "content-type": "application/json" }, body: JSON.stringify({ text: "hello there" }) });
