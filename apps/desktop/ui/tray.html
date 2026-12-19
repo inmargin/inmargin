@@ -62,7 +62,7 @@
     fit();
   }
   // Whose mistakes these are: another account's are never shown, nor an answer that comes after the change.
-  const who = () => JSON.stringify([s.signed_in, s.email, s.api_url]);
+  const who = () => JSON.stringify([s.signed_in, s.email, s.api_url, LOCALE]);
   async function back() {
     const asked = whose = who();
     const list = s.signed_in ? await invoke("patterns").catch(() => null) : [];
