@@ -41,12 +41,16 @@ const lang = (c: Context) => localeOf({ cookie: c.req.header("cookie"), accept: 
 async function call(c: Context, path: string, body: unknown) {
   const res = await auth.handler(new Request(`${AUTH_URL}/api/auth${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", cookie: c.req.header("cookie") ?? "", "accept-language": c.req.header("accept-language") ?? "", origin: AUTH_URL },
+    headers: {
+      "content-type": "application/json", cookie: c.req.header("cookie") ?? "", origin: AUTH_URL,
+      // The language the reset email is written in, and who is asking: better-auth's rate limits are per address.
+      "accept-language": c.req.header("accept-language") ?? "", "x-forwarded-for": c.req.header("x-forwarded-for") ?? "",
+    },
     body: JSON.stringify(body),
   }));
   for (const v of res.headers.getSetCookie()) c.header("set-cookie", v, { append: true });
   const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-  return { ok: res.ok, data };
+  return { ok: res.ok, status: res.status, data };
 }
 
 /** Where a flow goes next: the URL better-auth answered with, or the page itself again with an error. */
@@ -58,10 +62,8 @@ const next = (c: Context, r: { ok: boolean; data: Record<string, any> }, back: s
 /** The Mac app signs in through a loopback redirect: it listens on this port only while a sign-in is in flight. */
 const DESKTOP_REDIRECTS = ["http://127.0.0.1:41719/callback", "http://localhost:41719/callback"];
 
-/** The flow's signed query, as it came. Without what these pages add to it (`error`, `email`, the reset link's `token`):
- * those aren't signed, and a retry would be refused. */
-const OURS = ["error=", "email=", "token="];
-const query = (c: Context) => new URL(c.req.url).search.slice(1).split("&").filter((p) => p && !OURS.some((o) => p.startsWith(o))).join("&");
+/** The flow's signed query, as it came. Without the `error` added by `next`: it isn't signed, and a retry would be refused. */
+const query = (c: Context) => new URL(c.req.url).search.slice(1).split("&").filter((p) => !p.startsWith("error=")).join("&");
 
 /** The same for a person signing in. It expires 10 minutes after the page opened: then the flow starts again from what the
  * app asked for, which gives a new one. */
@@ -117,28 +119,31 @@ app.post("/sign-up", async (c) => {
 // "Forgot your password?": the email gets a link (better-auth's /reset-password/:token) that comes back to /reset-password
 // with a token. Without the flow it started in: that lives in the tab that asked (the web app keeps its PKCE verifier per
 // tab), and the email is often opened in another. With the new password set, the app is opened and signs in afresh.
+
+/** Back to signing in: the flow this came from, or the app when there is none (the sign-in page alone goes nowhere). */
+const signInHref = (q: string) => esc(q ? `/sign-in?${q}` : ORIGINS[0]!);
 app.get("/forgot-password", (c) => {
   const q = esc(query(c)), l = lang(c), { t } = translator(l);
   return c.html(page(l, "a_forgot_title", `
     <p class="t2">${t("a_forgot_help")}</p>
     <form method="post" action="/forgot-password?${q}">
-      <label>${t("a_email")} <input class="field" name="email" type="email" required autofocus autocomplete="email" value="${esc(c.req.query("email") ?? "")}"></label>
+      <label>${t("a_email")} <input class="field" name="email" type="email" required autofocus autocomplete="email"></label>
       <button class="btn pri">${t("a_send_link")}</button>
     </form>
-    <p class="t2 after"><a href="/sign-in?${q}">${t("a_back")}</a></p>`, c.req.query("error")));
+    <p class="t2 after"><a href="${signInHref(query(c))}">${t("a_back")}</a></p>`, c.req.query("error")));
 });
 
 app.post("/forgot-password", async (c) => {
   const f = await c.req.parseBody(), q = query(c), email = String(f.email ?? "").trim();
   const r = await call(c, "/request-password-reset", { email, redirectTo: `${AUTH_URL}/reset-password` });
   if (!r.ok) {
-    console.error("password reset:", r.data);
-    return c.redirect(`/forgot-password?${q}${q ? "&" : ""}error=MAIL_FAILED&email=${encodeURIComponent(email)}`);
+    if (r.status !== 429) console.error("password reset:", r.status, r.data);
+    return c.redirect(`/forgot-password?${q}${q ? "&" : ""}error=${r.status === 429 ? "TOO_MANY" : "MAIL_FAILED"}`);
   }
   const l = lang(c), { t } = translator(l);
   return c.html(page(l, "a_sent_title", `
     <p>${rich(l, "a_sent", { email })}</p>
-    <p class="t2 after"><a href="/sign-in?${esc(q)}">${t("a_back")}</a></p>`));
+    <p class="t2 after"><a href="${signInHref(q)}">${t("a_back")}</a></p>`));
 });
 
 app.get("/reset-password", (c) => {

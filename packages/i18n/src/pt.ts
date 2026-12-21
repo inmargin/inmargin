@@ -332,6 +332,7 @@ export const pt: Record<keyof typeof en, string> = {
   a_open: "Abrir o InMargin",
   a_e_token: "Este link expirou ou já foi usado. Peça um novo.",
   a_e_mail: "Não deu para enviar o e-mail. Tente de novo daqui a um minuto.",
+  a_e_wait: "Muitas tentativas. Espere um minuto e tente de novo.",
   mail_reset_subject: "Recupere sua senha do InMargin",
   mail_reset_body: "Alguém pediu para trocar a senha da sua conta do InMargin. Para criar uma nova, abra este link (ele vale por uma hora):",
   mail_reset_ignore: "Se não foi você, ignore este e-mail: sua senha continua a mesma.",

@@ -101,7 +101,8 @@ told lives in text files, [`packages/checker/prompts`](packages/checker/prompts)
 point `PROMPTS_DIR` there to change how strict it is, what it flags, or the voice of its hints, without forking.
 
 "Forgot your password?" emails a link through [Resend](https://resend.com): `RESEND_API_KEY` and `MAIL_FROM` (an address
-of a domain verified there) on the identity provider. Without them nothing is sent: the link is printed in its log.
+of a domain verified there) on the identity provider. Without them nothing is sent: a dev server prints the link in its
+log, a production one says the email couldn't be sent.
 
 ## Know how it is going
 

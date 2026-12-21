@@ -19,7 +19,7 @@ internal.get("/internal/signups", async (c) => {
   return c.json({ items: await signupsSince(since) });
 });
 
-// The emails a server without a mail account didn't send (mail.ts): how tests follow a reset link.
+// The emails a test server kept instead of sending them (MAIL_OUTBOX, mail.ts): how tests follow a reset link.
 internal.get("/internal/outbox", (c) => c.json({ items: outboxFor(c.req.query("to") ?? "") }));
 
 export function serveInternal() {

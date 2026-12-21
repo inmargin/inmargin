@@ -19,7 +19,7 @@ export const FONT = Bun.file(new URL(import.meta.resolve("@fontsource-variable/i
 export const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
 
 /** What went wrong, by the code it came with. Never the text in the address: that can say anything. */
-const ERRORS: Record<string, Key> = { INVALID_EMAIL_OR_PASSWORD: "a_e_wrong", USER_ALREADY_EXISTS: "a_e_exists", USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "a_e_exists", SIGNUPS_CLOSED: "a_e_closed", PASSWORD_TOO_SHORT: "a_e_short", INVALID_TOKEN: "a_e_token", MAIL_FAILED: "a_e_mail" };
+const ERRORS: Record<string, Key> = { INVALID_EMAIL_OR_PASSWORD: "a_e_wrong", USER_ALREADY_EXISTS: "a_e_exists", USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "a_e_exists", SIGNUPS_CLOSED: "a_e_closed", PASSWORD_TOO_SHORT: "a_e_short", INVALID_TOKEN: "a_e_token", MAIL_FAILED: "a_e_mail", TOO_MANY: "a_e_wait" };
 
 export function page(locale: Locale, title: Key, body: string, error?: string) {
   const { t, tag } = translator(locale);

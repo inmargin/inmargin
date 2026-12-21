@@ -55,6 +55,12 @@ export const auth = betterAuth({
     },
     resetPasswordTokenExpiresIn: 3600,
     revokeSessionsOnPasswordReset: true,
+    // Signed out everywhere means the apps too: their refresh tokens go (an access token they hold ends within the
+    // hour), and so do the other reset links still in the inbox.
+    onPasswordReset: async ({ user }) => {
+      await pool.query(`DELETE FROM "oauthRefreshToken" WHERE "userId" = $1`, [user.id]);
+      await pool.query(`DELETE FROM verification WHERE identifier LIKE 'reset-password:%' AND value = $1`, [user.id]);
+    },
   },
   // The OAuth token endpoint replaces better-auth's own /token.
   disabledPaths: ["/token"],

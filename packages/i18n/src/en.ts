@@ -332,6 +332,7 @@ export const en = {
   a_open: "Open InMargin",
   a_e_token: "This link has expired or was already used. Ask for a new one.",
   a_e_mail: "The email couldn't be sent. Try again in a minute.",
+  a_e_wait: "Too many tries. Wait a minute and try again.",
   mail_reset_subject: "Reset your InMargin password",
   mail_reset_body: "Someone asked to reset the password of your InMargin account. To choose a new one, open this link (it works for an hour):",
   mail_reset_ignore: "If it wasn't you, ignore this email: your password stays the same.",
