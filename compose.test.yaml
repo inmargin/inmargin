@@ -86,7 +86,7 @@ services:
     build: ./e2e
     network_mode: service:postgres
     ipc: host
-    environment: { CI: "1" }
+    environment: { CI: "1", INTERNAL_SECRET: test-only-internal }
 
   # A browser on the same localhost as the app, for `playwright-cli attach` or anything that speaks CDP (bin/verify up).
   browser:

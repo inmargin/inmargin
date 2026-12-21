@@ -5,7 +5,10 @@ import { CLAIMS, SCOPES } from "@inmargin/contract";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
+import { translator } from "@inmargin/i18n";
 import { Pool } from "pg";
+import { localeOf } from "./locale";
+import { sendMail } from "./mail";
 
 const env = (k: string, d?: string) => process.env[k] ?? d ?? (() => { throw new Error(`${k} is not set`); })();
 export const AUTH_URL = env("AUTH_URL", "http://localhost:41710");
@@ -43,7 +46,16 @@ export const auth = betterAuth({
   baseURL: AUTH_URL,
   secret: env("BETTER_AUTH_SECRET"),
   database: pool,
-  emailAndPassword: { enabled: true },
+  emailAndPassword: {
+    enabled: true,
+    // "Forgot your password?": a link by email, good for an hour and once. Setting a new password signs out everywhere.
+    sendResetPassword: async ({ user, url }, request) => {
+      const { t } = translator(localeOf({ cookie: request?.headers.get("cookie"), accept: request?.headers.get("accept-language") }));
+      await sendMail({ to: user.email, subject: t("mail_reset_subject"), paragraphs: [t("mail_reset_body"), url, t("mail_reset_ignore")] });
+    },
+    resetPasswordTokenExpiresIn: 3600,
+    revokeSessionsOnPasswordReset: true,
+  },
   // The OAuth token endpoint replaces better-auth's own /token.
   disabledPaths: ["/token"],
   // The portal calls the token endpoint from its own origin.

@@ -100,6 +100,9 @@ The model is any OpenAI-compatible API (`LLM_BASE_URL`, `LLM_MODEL`, a comma-sep
 told lives in text files, [`packages/checker/prompts`](packages/checker/prompts): put your own versions in a folder and
 point `PROMPTS_DIR` there to change how strict it is, what it flags, or the voice of its hints, without forking.
 
+"Forgot your password?" emails a link through [Resend](https://resend.com): `RESEND_API_KEY` and `MAIL_FROM` (an address
+of a domain verified there) on the identity provider. Without them nothing is sent: the link is printed in its log.
+
 ## Know how it is going
 
 All off unless you set it, on the worker. What leaves names nobody: a person is a number or a code, and never a word they wrote.
