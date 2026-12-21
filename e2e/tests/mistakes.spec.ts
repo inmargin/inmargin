@@ -1,16 +1,25 @@
 import { expect, test } from "../fixtures";
 
-test("the same mistake made twice is one that keeps coming back", async ({ page, user }) => {
-  await user.sent("I'm agree with the plan.");
+test("the same mistake on two days is one that keeps coming back", async ({ page, user }) => {
+  await user.sent("I'm agree with the plan.", { captured_at: new Date(Date.now() - 86_400_000).toISOString() });
   await user.sent("Yes, I'm agree. Can you explain me the rest?");
   await page.getByRole("link", { name: "Mistakes", exact: true }).click();
   await expect(page.locator(".pattern")).toHaveCount(2);
 
-  await page.getByLabel("Only the ones made more than once").check();
+  await page.getByLabel("Only the ones that came back another day").check();
   await expect(page.locator(".pattern")).toHaveCount(1);
   await expect(page.locator(".pattern .times")).toHaveText("2×");
   await page.locator(".pattern a").click();
   await expect(page.locator(".occurrences li")).toHaveCount(2);
+});
+
+test("twice on the same day is not a habit yet", async ({ page, user }) => {
+  await user.sent("I'm agree with the plan.");
+  await user.sent("Yes, I'm agree. Can you explain me the rest?");
+  await page.getByRole("link", { name: "Mistakes", exact: true }).click();
+  await expect(page.locator(".pattern")).toHaveCount(2);
+  await page.getByLabel("Only the ones that came back another day").check();
+  await expect(page.locator(".pattern")).toHaveCount(0);
 });
 
 test("a mistake's page counts every time it was made", async ({ page, user }) => {

@@ -1083,6 +1083,10 @@ export interface operations {
                 /** @description What kind of mistake it is. context: right on its own, but it disagrees with the conversation around it (only when a check came with one) */
                 category?: components["schemas"]["Category"];
                 min_count?: number;
+                /** @description Seen on at least this many different days (UTC) */
+                min_days?: number;
+                /** @description Only mistakes of this severity */
+                severity?: "error" | "suggestion";
                 /** @description Only text in this language (ISO 639-1) */
                 language?: string;
                 /** @description Captured at or after */

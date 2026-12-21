@@ -291,6 +291,11 @@ impl Field {
         Sent { text: self.text.clone(), issues: (fresh || acted).then_some(valid) }
     }
 
+    /// How long a pause in typing must last before a check.
+    pub fn pace(&mut self, debounce: Duration) {
+        self.debounce = debounce;
+    }
+
     /// The text to check, when a pause in typing calls for one. Marks it in flight.
     pub fn due(&mut self, now: Instant) -> Option<String> {
         if self.in_flight.is_some()

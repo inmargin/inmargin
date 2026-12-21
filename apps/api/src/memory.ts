@@ -134,10 +134,10 @@ export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue, redis: 
   });
 
   app.openapi(routes.listPatterns, async (c) => {
-    const { limit, category, min_count, from, to, language } = c.req.valid("query");
+    const { limit, category, min_count, min_days, severity, from, to, language } = c.req.valid("query");
     const ws = c.get("actor").workspace;
     const where = and(eq(sampleIssues.workspaceId, ws), ...range(sampleIssues.capturedAt, from, to), category ? eq(sampleIssues.category, category) : undefined,
-      language ? eq(sampleIssues.language, language) : undefined);
+      language ? eq(sampleIssues.language, language) : undefined, severity ? eq(sampleIssues.severity, severity) : undefined);
     const groups = await db.select({
       key: sampleIssues.patternKey,
       category: sql<string>`mode() within group (order by ${sampleIssues.category})`,
@@ -146,7 +146,7 @@ export function mountMemory(app: OpenAPIHono<Env>, db: Db, queue: Queue, redis: 
       revealed: sql<number>`count(*) filter (where ${sampleIssues.action} in ('revealed', 'accepted'))::int`,
       lastSeen: sql<Date>`max(${sampleIssues.capturedAt})`,
     }).from(sampleIssues).where(where).groupBy(sampleIssues.patternKey)
-      .having(sql`count(*) >= ${min_count}`).orderBy(sql`count(*) desc`, sql`max(${sampleIssues.capturedAt}) desc`).limit(limit);
+      .having(and(sql`count(*) >= ${min_count}`, sql`count(distinct (${sampleIssues.capturedAt} at time zone 'UTC')::date) >= ${min_days}`)).orderBy(sql`count(*) desc`, sql`max(${sampleIssues.capturedAt}) desc`).limit(limit);
     const keys = groups.map((g) => g.key);
     const recent = keys.length ? await db.select({ i: sampleIssues, text: samples.text }).from(sampleIssues)
       .innerJoin(samples, sameSample)

@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-pub const DEBOUNCE: Duration = Duration::from_millis(900);
 /// How long a check's answer is reused for the same text.
 const CACHE_FOR: Duration = Duration::from_secs(30 * 60);
 const TICK: Duration = Duration::from_millis(100);
@@ -191,6 +190,11 @@ pub struct State {
     /// What was last painted, to emit only changes.
     painted: String,
     carded: String,
+    /// The field whose check ⌃⌥I asked for: checked now, whatever its length or the `check` setting.
+    pub asked: Option<u64>,
+    /// Apps whose one-line fields were seen sending messages (WhatsApp's composer): a short text there is a message,
+    /// not a form's entry.
+    chats: std::collections::HashSet<String>,
 }
 
 pub type Shared = Arc<Mutex<State>>;
@@ -701,6 +705,9 @@ impl State {
             if let Some(sent) = sent {
                 self.card = None;
                 if worth_remembering(self, &sent, &role, now) {
+                    if TEXT_FIELDS.contains(&role.as_str()) {
+                        self.chats.insert(f.bundle.clone());
+                    }
                     out.push((sent, f.bundle.clone(), lang, origin.clone()));
                 }
             }
@@ -718,7 +725,8 @@ impl State {
             }
         }
         self.card = None;
-        let field = Field::new(&text, now - DEBOUNCE, DEBOUNCE);
+        let wait = config::pause_for(&self.cfg.check);
+        let field = Field::new(&text, now - wait, wait);
         self.current = Some(Current { language, focus: f, el, site, origin: origin.clone(), field, rects: Vec::new() });
         out
     }
@@ -833,8 +841,17 @@ fn follow(app: AppHandle, state: Shared) {
                 s.card = None;
             }
             let sent = s.observe(f, el, site, &origin, seen.2.clone(), now);
+            let asked = s.asked == Some(id);
+            let chat = s.current.as_ref().is_some_and(|c| s.chats.contains(&c.focus.bundle));
             let c = s.current.as_mut().unwrap();
-            let due = c.field.due(now);
+            // Checked after a pause, unless only ⌃⌥I asks; then a form's short entry, or numbers, aren't (⌃⌥I still can).
+            c.field.pace(if asked { Duration::ZERO } else { config::pause_for(&cfg.check) });
+            let one_line = TEXT_FIELDS.contains(&c.focus.role.as_str()) && !chat;
+            let wanted = asked || (cfg.check != "shortcut" && inmargin_core::text::checkable(c.field.text(), one_line));
+            let due = if wanted { c.field.due(now) } else { None };
+            if due.is_some() && asked {
+                s.asked = None;
+            }
             // Already checked lately (the same words, here or in another field): the answer again, no call.
             let cached = due.as_ref().filter(|_| !around).and_then(|t| s.cache.get(t).filter(|(at, ..)| at.elapsed() < CACHE_FOR).map(|(_, i, r, tone)| (i.clone(), r.clone(), tone.clone())));
             let version = s.dictionary_version;
@@ -993,6 +1010,17 @@ fn hover(app: &AppHandle, state: &Shared) {
 
 /// Moves the card to the next (+1) or previous (-1) open issue, pinned; with no card, opens the one at the caret, or
 /// the first. Shortcuts and the card's arrows.
+/// Asks for a check of the field now, when its text wasn't checked yet. Whether it did.
+pub fn ask(state: &Shared) -> bool {
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(c) = s.current.as_ref() else { return false };
+    if c.field.status() != Status::Typing || c.field.issues().iter().any(Issue::open) {
+        return false;
+    }
+    s.asked = Some(c.focus.id);
+    true
+}
+
 pub fn nav(state: &Shared, dir: i32) {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(c) = s.current.as_ref() else { return };

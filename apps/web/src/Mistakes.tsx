@@ -4,13 +4,13 @@ import { Diff } from "@inmargin/ui";
 import { useState } from "react";
 import { api } from "./api";
 import { useT } from "./i18n";
-import { ACTION, categoryName, useLoad, usePages, when } from "./kinds";
+import { ACTION, categoryName, REPEATED, useLoad, usePages, when } from "./kinds";
 import { link } from "./router";
 
 export function Mistakes({ lang, to }: { lang?: string; to: (p: string) => string }) {
   const tr = useT(), { t } = tr;
   const [only, setOnly] = useState<string | null>(null), [repeated, setRepeated] = useState(false);
-  const { data, error } = useLoad(() => api.patterns.list({ language: lang, limit: 200, min_count: repeated ? 2 : 1 }), `${lang ?? ""} ${repeated}`);
+  const { data, error } = useLoad(() => api.patterns.list({ language: lang, limit: 200, ...(repeated ? REPEATED : {}) }), `${lang ?? ""} ${repeated}`);
   const kinds = [...new Set(data?.items.map((p) => p.category))], pick = only && kinds.includes(only as never) ? only : null;
   const shown = data?.items.filter((p) => !pick || p.category === pick);
   return (

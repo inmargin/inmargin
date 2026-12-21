@@ -47,8 +47,31 @@ pub fn words(s: &str) -> usize {
     s.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count()
 }
 
+/** Whether a field's text is worth a check: words, mostly letters (not a number, a date, a code, an address), and in a
+ * form's one-line field (a name, an age, a city) a phrase at least. */
+pub fn checkable(s: &str, one_line: bool) -> bool {
+    let (mut letters, mut shown) = (0usize, 0usize);
+    for c in s.chars().filter(|c| !c.is_whitespace()) {
+        shown += 1;
+        letters += c.is_alphabetic() as usize;
+    }
+    words(s) >= if one_line { 4 } else { 2 } && letters * 10 >= shown * 7
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn what_is_worth_a_check() {
+        assert!(checkable("I'm agree with you", false));
+        assert!(checkable("depend of you", false), "a message box: two words are enough");
+        assert!(!checkable("32 anos", true), "an age in a form");
+        assert!(!checkable("Rua Augusta 1500", true), "an address");
+        assert!(!checkable("12/03/1990 14:00 - 15:30", false), "numbers");
+        assert!(!checkable("ABC-1234 ok", false));
+        assert!(checkable("can you send it tomorow", true), "a sentence, even in one line");
+        assert!(checkable("vc viu o email?", true));
+    }
     use super::*;
 
     #[test]

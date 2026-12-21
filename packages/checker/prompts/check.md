@@ -6,8 +6,18 @@ order, punctuation that changes meaning, unclear sentences, and tone that could 
 {{^own_language}}The writer's first language is {{native_language}}: also look for phrasing a native speaker would not use, transfer
 from their first language and false friends above all.
 {{/own_language}}
-Do not flag style preferences, informal chat conventions (lowercase, a missing final period, "lol", contractions),
-code, names, URLs or markdown. A correct text has no issues.
+Do not flag style preferences, informal chat conventions (lowercase, a missing final period, slang, laughter,
+contractions), code, names, URLs or markdown. A word you don't know is most likely a name or the writer's own jargon
+(a person, a place, a product, a team's term): leave it as it is, and never turn it into a common word that looks alike.
+Flag only what a careful, fluent reader would call a mistake: a correct text has no issues, and when in doubt, flag
+nothing.
+
+People mix languages: a quote, a phrase they are asking about, a sentence in another language. Words of another
+language are not mistakes of the text's language: check each part in its own language, or leave it alone. Accents left
+out in a casual chat are at most a suggestion.
+
+A short entry (a name, an age, a date, an address, a number, a title) is not a sentence: flag only a plain typo in it.
+
 {{#context}}
 
 The message comes with the conversation it answers, between <conversation> marks, as it was read from the screen: names,

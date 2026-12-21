@@ -131,6 +131,7 @@ pub struct View {
     remember: bool,
     memory: String,
     mode: String,
+    check: String,
     margo: bool,
     ui_language: String,
     locale: &'static str,
@@ -176,7 +177,7 @@ pub fn view(state: &Shared) -> View {
         version: env!("CARGO_PKG_VERSION").to_string(), update: update::available(),
         app: config::APP, name: config::NAME, dev: config::DEV, trusted: s.trusted, signed_in: c.refresh_token.is_some() || c.access_token.is_some(),
         email: c.email, paused: c.paused, launch_at_login: c.launch_at_login, remember: c.remember, memory,
-        mode: c.mode, margo: c.margo, ui_language: c.ui_language, locale: i18n::locale(), can_read_around: cfg!(target_os = "macos"),
+        mode: c.mode, check: c.check, margo: c.margo, ui_language: c.ui_language, locale: i18n::locale(), can_read_around: cfg!(target_os = "macos"),
         context_apps: c.context_apps.into_keys().collect(), reply: c.reply, onboarded: c.onboarded, api_url: c.api_url, auth_url: c.auth_url,
         native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded, excluded_site_names: c.excluded_sites.iter().map(|s| inmargin_core::site::shown(s)).collect(), excluded_sites: c.excluded_sites,
         idle_reason: s.idle_reason.clone(), last_error: s.last_error.clone(), last_check: s.last_check.clone(),
@@ -203,6 +204,7 @@ pub struct Settings {
     memory: Option<String>,
     target_language: Option<String>,
     mode: Option<String>,
+    check: Option<String>,
     margo: Option<bool>,
     ui_language: Option<String>,
     reply: Option<bool>,
@@ -233,6 +235,7 @@ fn apply(c: &mut config::Config, s: Settings) {
     }
     if let Some(v) = s.target_language { c.target_language = v; }
     if let Some(v) = s.mode.filter(|m| ["fix", "hint", "auto"].contains(&m.as_str())) { c.mode = v; }
+    if let Some(v) = s.check.filter(|m| ["pause", "later", "shortcut"].contains(&m.as_str())) { c.check = v; }
     if let Some(v) = s.margo { c.margo = v; }
     if let Some(v) = s.ui_language.filter(|l| ["", "en", "pt", "es"].contains(&l.as_str())) { c.ui_language = v; }
     if let Some(v) = s.reply { c.reply = v; }
@@ -394,7 +397,7 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
     Ok(())
 }
 
-/// The global shortcuts, by name: `open` (the issue at the caret, or the next one), `next`, `prev`, `primary` (apply the
+/// The global shortcuts, by name: `open` (checks a text not checked yet; else the issue at the caret, or the next one), `next`, `prev`, `primary` (apply the
 /// fix; with a hint first, show the answer, and apply it when pressed again), `ignore`.
 pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), String> {
     let current = {
@@ -403,6 +406,8 @@ pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), Strin
         card.and_then(|n| s.current.as_ref().and_then(|c| c.field.issues().get(n).map(|i| (n, i.action))))
     };
     match (name, current) {
+        // A text not checked yet (only ⌃⌥I checks, or it was too short to check by itself): checked now.
+        ("open", None) if engine::ask(state) => {}
         ("open", None) | ("next", None) | ("prev", None) => engine::nav(state, 0),
         ("open", Some(_)) | ("next", Some(_)) => engine::nav(state, 1),
         ("prev", Some(_)) => engine::nav(state, -1),

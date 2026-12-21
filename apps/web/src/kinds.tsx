@@ -42,3 +42,6 @@ export function usePages<T>(ask: (cursor?: string) => Promise<{ items: T[]; next
 }
 
 export const More = ({ to, children }: { to: string; children: string }) => <a className="more" {...link(to)}>{children} →</a>;
+
+/** What counts as coming back: a plain mistake, on two different days (twice in one message, or a test, isn't a habit). */
+export const REPEATED = { min_count: 2, min_days: 2, severity: "error" } as const;

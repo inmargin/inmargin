@@ -99,7 +99,7 @@ pub async fn patterns(origin: &config::Origin) -> anyhow::Result<Vec<Pattern>> {
         items: Vec<Pattern>,
     }
     let s = oauth::session_for(origin).await?;
-    let r: Items = answer(oauth::http().get(format!("{}/v1/patterns?limit=5&min_count=2", s.api_url)).bearer_auth(&s.token).timeout(Duration::from_secs(15))).await?;
+    let r: Items = answer(oauth::http().get(format!("{}/v1/patterns?limit=5&min_count=2&min_days=2&severity=error", s.api_url)).bearer_auth(&s.token).timeout(Duration::from_secs(15))).await?;
     Ok(r.items)
 }
 

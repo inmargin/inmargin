@@ -445,6 +445,29 @@ if (FIELDS.includes("native")) {
   await lab("/reset");
 }
 
+// ── When it checks: only when asked (⌃⌥I) if the person wants so; and numbers, never by themselves.
+if (FIELDS.includes("native")) {
+  console.log("\n── only when asked");
+  const typed = async (text: string) => {
+    await lab("/reset"); await focusLab();
+    await until(() => door("/state"), (s) => s.current?.text === "", 4000);
+    await lab(`/type?f=native&text=${encodeURIComponent(text)}`);
+    await until(() => door("/state"), (s) => same(s.current?.text, text), 4000);
+    await Bun.sleep(2500);   // nothing to wait for: it must not be checked by itself
+    return door("/state");
+  };
+  await door("/settings", { check: "shortcut" });
+  let s = await typed(`It will depend of the review ${RUN} asked`);
+  step("with only ⌃⌥I, a pause in typing checks nothing", s.current?.status === "typing" && s.paint.open === 0, s.current?.status);
+  await door("/shortcut", { name: "open" });
+  s = await until(() => door("/state"), (s) => s.current?.status === "checked" && s.paint.open >= 1, 15000);
+  step("…and ⌃⌥I checks it", s.current?.status === "checked" && s.paint.open >= 1, s.current?.status);
+  await door("/settings", { check: "pause" });
+  s = await typed(`Room 12, 2027-03-12 14:00-15:30, #${RUN}`);
+  step("dates and numbers aren't checked by themselves", s.current?.status === "typing", s.current?.status);
+  await lab("/reset");
+}
+
 // ── The other ways: the fix at once, Margo in the corner, fixed by itself and undone, and the conversation above the field.
 if (FIELDS.includes("native") && process.env.TARGET !== "windows") {
   console.log("\n── one click, Margo, by itself, the conversation");
