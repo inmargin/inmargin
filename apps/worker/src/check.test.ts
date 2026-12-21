@@ -1,7 +1,7 @@
 // Against the dev database (DATABASE_URL), with a checker the test holds back: the sample changes while the "model"
 // is thinking. Synthetic rows, removed after.
 import { afterAll, expect, test } from "bun:test";
-import { connect, sampleIssues, samples } from "@inmargin/db";
+import { connect, dictionaryTerms, sampleIssues, samples } from "@inmargin/db";
 import type * as checker from "@inmargin/checker";
 import { eq } from "drizzle-orm";
 
@@ -21,7 +21,7 @@ function held() {
   const check = async (i: checker.CheckInput): Promise<checker.CheckOutput> => {
     started();
     await gate;
-    return { language: "en", issues: [{ start: 3, end: 15, original: "depends of t", fix: "depends on t", category: "preposition", severity: "error", hint: "h", explanation: "e" }], rewrite: null, model: "held", took_ms: 0 };
+    return { language: "en", issues: [{ start: 3, end: 15, original: "depends of t", fix: "depends on t", category: "preposition", severity: "error", hint: "h", explanation: "e" }], rewrite: null, tone: null, model: "held", took_ms: 0 };
   };
   return { check, release, asked };
 }
@@ -30,7 +30,23 @@ const insert = async (id: string) => (await db.insert(samples).values({
   id, workspaceId: WS, owner: "t", text, source: "typing", words: 9, capturedAt: new Date(), checkedAt: null,
 }).returning())[0]!;
 
-afterAll(async () => { if (URL) await db.delete(samples).where(eq(samples.workspaceId, WS)); });
+afterAll(async () => {
+  if (!URL) return;
+  await db.delete(samples).where(eq(samples.workspaceId, WS));
+  await db.delete(dictionaryTerms).where(eq(dictionaryTerms.workspaceId, WS));
+});
+
+test.skipIf(!URL)("the checker gets the sample's own workspace's dictionary", async () => {
+  const s = await insert(crypto.randomUUID());
+  await db.insert(dictionaryTerms).values([{ workspaceId: WS, owner: "t", term: "Hompp", key: "hompp" }, { workspaceId: `${WS}-other`, owner: "t", term: "Other", key: "other" }]);
+  let got: string[] | undefined;
+  await checkSample(db, { sample: s.id, workspace: WS, revision: s.revision, budget: true }, async (i) => {
+    got = i.dictionary;
+    return { language: "en", issues: [], rewrite: null, tone: null, model: "m", took_ms: 0 };
+  });
+  await db.delete(dictionaryTerms).where(eq(dictionaryTerms.workspaceId, `${WS}-other`));
+  expect(got).toEqual(["Hompp"]);
+});
 
 test.skipIf(!URL)("an answer for a sample deleted and sent again meanwhile writes nothing to the new one", async () => {
   const id = crypto.randomUUID();

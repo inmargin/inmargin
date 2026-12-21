@@ -5,7 +5,7 @@
 //! windows. Offsets are UTF-16 code units of the text the TextPattern reads; providers count "characters" their own
 //! way (a `\r\n`, an emoji), so a position is found by moving and then checked against the text before it.
 #![allow(non_upper_case_globals)]
-use super::{Field, Focus, Rect, Secure};
+use super::{Field, Focus, Page, Rect, Secure};
 use std::cell::RefCell;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -424,6 +424,20 @@ pub fn bring_to_front(bundle: &str) -> bool {
 
 // ---- Keyboard and mouse ----
 
+/// The languages the person prefers, best first ("pt-BR", "en-US").
+pub fn languages() -> Vec<String> {
+    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    let (mut n, mut len) = (0u32, 0u32);
+    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut n, None, &mut len) }.is_err() {
+        return Vec::new();
+    }
+    let mut buf = vec![0u16; len as usize];
+    if unsafe { GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut n, Some(PWSTR(buf.as_mut_ptr())), &mut len) }.is_err() {
+        return Vec::new();
+    }
+    String::from_utf16_lossy(&buf).split('\0').filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
 pub fn is_trusted() -> bool {
     // No permission to ask for: UI Automation is open to any app at the same integrity level.
     true
@@ -437,6 +451,25 @@ pub fn can_post() -> bool {
 
 pub fn request_post() -> bool {
     true
+}
+
+/// Whose window is at this point. A window that lets clicks through (the overlay) isn't seen.
+pub fn window_owner_at(x: f64, y: f64) -> Option<i32> {
+    aware();
+    // The page inside one of our windows is WebView2's own: its top window says whose it is. Our floating ones don't count.
+    let h = unsafe { GetAncestor(WindowFromPoint(physical_point(x, y)), GA_ROOT) };
+    let floats = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE.0 != 0;
+    (!h.is_invalid() && !floats).then(|| pid_of_window(h))
+}
+
+/// How long since a key or the mouse was last used.
+pub fn idle() -> Duration {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut i = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if !unsafe { GetLastInputInfo(&mut i) }.as_bool() {
+        return Duration::ZERO;
+    }
+    Duration::from_millis(unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(i.dwTime) as u64)
 }
 
 /// The mouse, in logical pixels.
@@ -1005,6 +1038,37 @@ impl Element {
         Vec::new()
     }
 
+    /// The page the element is on: the outermost document above it (a field in a frame belongs to the page around it)
+    /// and its value, which browsers make the page's address (Chromium's ValuePattern; Firefox's through MSAA).
+    /// Asks only the element's ancestors, never its value.
+    pub fn page(&self) -> Page {
+        let Some(a) = uia() else { return Page::Unknown };
+        let Ok(w) = (unsafe { a.ControlViewWalker() }) else { return Page::Unknown };
+        let Ok(root) = (unsafe { a.GetRootElement() }) else { return Page::Unknown };
+        let value = |e: &IUIAutomationElement| -> Option<String> {
+            let v = unsafe { e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }.ok().and_then(|p| unsafe { p.CurrentValue() }.ok());
+            let l = || unsafe { e.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId) }.ok().and_then(|p| unsafe { p.CurrentValue() }.ok());
+            [v, l()].into_iter().flatten().map(|b| b.to_string()).find(|u| u.contains("://"))
+        };
+        let mut cur = Some(self.el.clone());
+        let mut doc: Option<Option<String>> = None;
+        for _ in 0..80 {
+            let Some(e) = cur else { break };
+            if unsafe { a.CompareElements(&e, &root) }.map(|b| b.as_bool()).unwrap_or(false) {
+                break;
+            }
+            if unsafe { e.CurrentControlType() }.ok() == Some(UIA_DocumentControlTypeId) {
+                doc = Some(value(&e));
+            }
+            cur = unsafe { w.GetParentElement(&e) }.ok();
+        }
+        match doc {
+            None => Page::NotWeb,
+            Some(Some(u)) => Page::Url(u),
+            Some(None) => Page::Unknown,
+        }
+    }
+
     /// The element's subtree, a few levels deep (diagnostics).
     pub fn tree(&self, depth: usize) -> serde_json::Value {
         fn walk(w: &IUIAutomationTreeWalker, el: &IUIAutomationElement, depth: usize) -> serde_json::Value {
@@ -1059,7 +1123,14 @@ impl Element {
     pub fn replace(&self, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
         let Some(before) = self.text() else { return Err("no text".into()) };
         let (start, end) = crate::relocate(&before, start, end, original).ok_or("the words to fix aren't in the field anymore")?;
-        self.write(before, start, end, original, with)
+        self.write(before, start, end, original, with, true)
+    }
+
+    /// The same for a fix nobody asked for (nothing here uses the clipboard).
+    pub fn replace_quietly(&self, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
+        let Some(before) = self.text() else { return Err("no text".into()) };
+        let (start, end) = crate::relocate(&before, start, end, original).ok_or("the words to fix aren't in the field anymore")?;
+        self.write(before, start, end, original, with, false)
     }
 
     /// Replaces the whole text, only if it is exactly `current` now (a version was written for it; anything typed
@@ -1070,7 +1141,7 @@ impl Element {
             return Err("the field's text changed".into());
         }
         let len = u16len(&before);
-        self.write(before, 0, len, current, with)
+        self.write(before, 0, len, current, with, true)
     }
 
     /// Whether this element still has the keyboard focus: typing is used only then (two fields of one app share a
@@ -1081,7 +1152,19 @@ impl Element {
         unsafe { a.CompareElements(&f, &self.el) }.is_ok_and(|b| b.as_bool()) && frontmost_pid() == Some(self.pid)
     }
 
-    fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str) -> Result<(), String> {
+    fn selected_is(&self, original: &str) -> bool {
+        self.selected_text().is_some_and(|t| crate::loose(&t) == crate::loose(original))
+    }
+
+    /// Waits (briefly) for the app to show `original` selected; whoever writes still looks by itself.
+    fn wait_selected(&self, original: &str) {
+        let until = Instant::now() + Duration::from_millis(500);
+        while !self.selected_is(original) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn write(&self, before: String, start: usize, end: usize, original: &str, with: &str, _by_hand: bool) -> Result<(), String> {
         let expected = splice(&before, start, end, with);
         let wait_for = |ms: u64| {
             for _ in 0..(ms / 30).max(1) {
@@ -1099,10 +1182,12 @@ impl Element {
         });
         tried.push(format!("select:{selected}"));
         if selected {
+            // Chromium says yes to a selection and shows it a moment later (about 20 ms): until then it is the old one.
+            self.wait_selected(original);
             crate::write_delay();
             // The last look before writing: the same text, and the words still selected. Anything else (typed, moved
             // meanwhile) stops here, without trying another way.
-            if !self.text().is_some_and(|t| Self::same(&t, &before)) || !self.selected_text().is_some_and(|t| crate::loose(&t) == crate::loose(original)) {
+            if !self.text().is_some_and(|t| Self::same(&t, &before)) || !self.selected_is(original) {
                 return Err("the field changed before the fix was written".into());
             }
             if let Some(h) = self.native_edit() {
@@ -1144,6 +1229,18 @@ impl Element {
     }
 
     /// Replaces the whole text.
+    /// Puts the caret back after a fix nobody asked for.
+    pub fn caret_to(&self, at: usize) {
+        if let Some(r) = self.range(at, at) {
+            let _ = unsafe { r.Select() };
+        }
+    }
+
+    /// The conversation around the field: not read on Windows yet.
+    pub fn conversation(&self) -> Option<String> {
+        None
+    }
+
     pub fn set_text(&self, text: &str) -> Result<(), String> {
         let now = self.text().unwrap_or_default();
         self.replace_all(&now, text)

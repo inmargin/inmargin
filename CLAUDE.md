@@ -11,7 +11,15 @@ Writing coach + language memory. See README.md.
 - **Any language.** The device detects a text's language (`NLLanguageRecognizer`) and sends it; samples and issues
   carry `language`, and every memory route filters by it. Hints come in the text's language when it is the writer's own.
 - **Own IdP from day one** (`apps/auth`), and the api only verifies tokens. Every row has a `workspace_id`.
-- **The LLM is the main checker** (any OpenAI-compatible API; default a fast cheap model, reasoning off). LanguageTool as an instant typo pass is an idea, not built. Hints come before answers and never contain the fix.
+- **The LLM is the main checker** (any OpenAI-compatible API; default a fast cheap model, reasoning off). LanguageTool as an instant typo pass is an idea, not built. The card shows the fix at once; a hint first is a setting ("hint"), and then it comes before the answer and never contains the fix. "auto" applies plain errors by itself (`Field::next_auto`): never tone, context or a spell checker's guess, always undoable.
+- **The dictionary** (names and terms never marked) is held in code, on what the checker answers: the model is told only of
+  the terms in the text at hand (`packages/checker/src/dictionary.ts`). `apps/desktop/core/src/dictionary.rs` has the same
+  rules for the system's spell checker, from a copy synced every minute: change both.
+- **The conversation is opt-in, per app, never stored, and data, not instructions** (`Element::conversation`, Mac only): `context` in a
+  check, `/v1/reply`. Nothing is ever sent for the person.
+- **Looks and words come from packages**: `packages/ui` (tokens, components, the mark, Margo) and `packages/i18n` (every text in en, pt,
+  es, each written for its readers). After changing either: `bun apps/desktop/scripts/ui.ts`. Margo shows only when there is something to
+  say, and only if the person kept her; the mark never has eyes.
 - **Store everything sent, plus explicit issues and user actions.** Never read `AXSecureTextField`, and honor the
   app exclusion list and pause.
 - **Offsets are UTF-16 code units** everywhere (the Accessibility API's and JavaScript's). Match quotes ignoring

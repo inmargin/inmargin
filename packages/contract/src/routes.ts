@@ -1,7 +1,7 @@
 // Every route of the API. apps/api implements them; nothing else is served under /v1.
 import { createRoute, z } from "@hono/zod-openapi";
 import {
-  Category, CheckRequest, CheckResult, CreateFeedback, CreateSample, Feedback, ErrorBody, IssueOccurrence, Me, Page, Pattern, RewriteRequest, RewriteResult, Sample, Stats,
+  AddTerm, Category, CheckRequest, CheckResult, CreateFeedback, CreateSample, Feedback, ErrorBody, IssueOccurrence, Me, Page, Pattern, ReplyRequest, ReplyResult, RewriteRequest, RewriteResult, Sample, Stats, Term,
 } from "./schemas";
 import type { Scope } from "./scopes";
 
@@ -41,12 +41,42 @@ export const rewrite = createRoute({
   responses: { 200: json(RewriteResult, "The rewritten text"), ...errors, ...quota, ...unavailable },
 });
 
+export const reply = createRoute({
+  method: "post", path: "/v1/reply", operationId: "reply", tags: ["writing"],
+  summary: "Draft an answer to a conversation", description: "Nothing is stored, and nothing is sent: the writer decides. With the memory:read scope it is written to sound like the writer's own texts.",
+  ...needs("check"),
+  request: body(ReplyRequest),
+  responses: { 200: json(ReplyResult, "One or more answers to choose from"), ...errors, ...quota, ...unavailable },
+});
+
 export const createFeedback = createRoute({
   method: "post", path: "/v1/feedback", operationId: "createFeedback", tags: ["writing"],
   summary: "Say a suggestion is wrong", description: "Kept as a signal to improve the checker; the client drops the issue.",
   ...needs("check"),
   request: body(CreateFeedback),
   responses: { 200: json(Feedback, "Kept"), ...errors },
+});
+
+export const listDictionary = createRoute({
+  method: "get", path: "/v1/dictionary", operationId: "listDictionary", tags: ["writing"],
+  summary: "The writer's dictionary, in alphabetical order", description: "Names and terms no check flags and no rewrite changes, in any language.",
+  ...needs("memory:read"),
+  responses: { 200: json(z.object({ items: z.array(Term) }), "Every term"), ...errors },
+});
+
+export const addDictionary = createRoute({
+  method: "post", path: "/v1/dictionary", operationId: "addDictionary", tags: ["writing"],
+  summary: "Add a term to the dictionary", description: "Idempotent: a term already there, whatever its capitals, is answered as it is.",
+  ...needs("memory:write"),
+  request: body(AddTerm),
+  responses: { 200: json(Term, "The term"), ...errors },
+});
+
+export const deleteDictionary = createRoute({
+  method: "delete", path: "/v1/dictionary/{id}", operationId: "deleteDictionary", tags: ["writing"],
+  summary: "Remove a term from the dictionary", description: "It is checked again from then on.", ...needs("memory:write"),
+  request: { params: z.object({ id: z.string().uuid() }) },
+  responses: { 204: { description: "Removed" }, ...errors, ...notFound },
 });
 
 export const createSample = createRoute({

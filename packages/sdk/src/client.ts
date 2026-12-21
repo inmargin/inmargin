@@ -8,6 +8,14 @@ type Schemas = components["schemas"];
 export const operationsOf = (call: Call) => ({
   /** Find mistakes in a text. Nothing is stored. Each issue has a hint that does not give the answer, and the fix. */
   check: (body: Schemas["CheckRequest"]) => call<Schemas["CheckResult"]>("POST", `/v1/check`, "json", undefined, body),
+  dictionary: {
+    /** Add a term to the dictionary. Idempotent: a term already there, whatever its capitals, is answered as it is. */
+    add: (body: Schemas["AddTerm"]) => call<Schemas["Term"]>("POST", `/v1/dictionary`, "json", undefined, body),
+    /** Remove a term from the dictionary. It is checked again from then on. */
+    delete: (id: string) => call<void>("DELETE", `/v1/dictionary/${encodeURIComponent(id)}`, "none"),
+    /** The writer's dictionary, in alphabetical order. Names and terms no check flags and no rewrite changes, in any language. */
+    list: () => call<operations["listDictionary"]["responses"][200]["content"]["application/json"]>("GET", `/v1/dictionary`, "json"),
+  },
   feedback: {
     /** Say a suggestion is wrong. Kept as a signal to improve the checker; the client drops the issue. */
     create: (body: Schemas["CreateFeedback"]) => call<Schemas["Feedback"]>("POST", `/v1/feedback`, "json", undefined, body),
@@ -22,6 +30,8 @@ export const operationsOf = (call: Call) => ({
     /** Mistakes that repeat, most frequent first */
     list: (query?: NonNullable<operations["listPatterns"]["parameters"]["query"]>) => call<operations["listPatterns"]["responses"][200]["content"]["application/json"]>("GET", `/v1/patterns`, "json", query),
   },
+  /** Draft an answer to a conversation. Nothing is stored, and nothing is sent: the writer decides. With the memory:read scope it is written to sound like the writer's own texts. */
+  reply: (body: Schemas["ReplyRequest"]) => call<Schemas["ReplyResult"]>("POST", `/v1/reply`, "json", undefined, body),
   /** Rewrite a text in a tone. Nothing is stored; send the result as a sample (source rewrite) if it is used. */
   rewrite: (body: Schemas["RewriteRequest"]) => call<Schemas["RewriteResult"]>("POST", `/v1/rewrite`, "json", undefined, body),
   samples: {

@@ -1,0 +1,86 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>InMargin</title><link rel="stylesheet" href="gen/design.css">
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; font: 14px/1.4 var(--sans); color: var(--text); -webkit-user-select: none; cursor: default; }
+  /* Not the body's own background: that one fills the whole window, corners and all. */
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--float); border-radius: 14px; }
+  html.win body::before { border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-strong); }
+  [hidden] { display: none !important; } p { margin: 0; text-wrap: pretty; }
+  .now { position: relative; display: flex; align-items: center; gap: 12px; margin: 8px 8px 0; min-height: 76px; padding: 12px 14px; border-radius: 9px; background: var(--pink); color: var(--ink); overflow: hidden; }
+  .now.off { background: var(--surface-2); color: var(--text); } .now > div { flex: 1; } .now b { display: block; font-size: 16px; line-height: 20px; letter-spacing: -.01em; } .now span { display: block; font-size: 13px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; } .now.off span { color: var(--text-2); }
+  .now .her { flex: none; align-self: flex-end; width: 40px; height: 58px; margin: 0 2px -12px 0; padding: 0; overflow: hidden; } .her .margo { width: 34px; height: 82px; margin: 4px auto 0; }
+  .sec { padding: 12px 16px; } .sec + .sec { border-top: 1px solid var(--line); } .up[hidden] + .sec { border-top: 0; } .sec h2 { display: flex; justify-content: space-between; align-items: center; margin: 0 0 8px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-2); }
+  .seg { display: flex; } .seg > * { min-height: 30px; padding: 0 6px; font-size: 13px; } .why { margin-top: 7px; font-size: 13px; line-height: 18px; color: var(--text-2); }
+  .here { display: flex; align-items: center; gap: 11px; } .here > span:nth-child(2) { flex: 1; } .here b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .here small { display: block; font-size: 13px; line-height: 18px; color: var(--text-2); }
+  .here img, .here i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; font-style: normal; font-size: 13px; font-weight: 600; } .here i { background: var(--surface-3); }
+  .back { display: flex; gap: 12px; align-items: baseline; padding: 4px 0; } .back > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .back .t2 { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .link { border: 0; background: none; padding: 0; font-weight: 500; color: var(--text-2); } .link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+  .foot { display: flex; gap: 8px; padding: 10px 12px 12px; } .foot .btn { flex: 1 1 0; } .up { display: flex; align-items: center; gap: 12px; } .up b { flex: 1; } .err { color: var(--red); font-size: 13px; }
+</style></head>
+<body><div id="all">
+  <div class="now" id="now"><div><b id="what"></b><span id="where"></span></div><div class="her" id="her" hidden></div><input type="checkbox" class="switch" id="on" data-label="s_reading"></div>
+  <div class="sec up" id="up" hidden><b id="up-title"></b><button class="btn pri" id="update" data-t="s_update_go"></button></div>
+  <div class="sec" id="mode-box"><h2 data-t="s_mode"></h2><div class="seg" id="modes"></div><p class="why" id="mode-why"></p></div>
+  <label class="sec here" id="here" hidden><span id="app-icon"></span><span><b id="app-name"></b><small id="app-off" data-t="s_read_off"></small></span><input type="checkbox" class="switch" id="app-on"></label>
+  <div class="sec" id="back-box" hidden><h2><span data-t="s_came_back"></span><button class="link" id="web" data-t="s_see_all"></button></h2><div id="back"></div></div>
+  <p class="sec err" id="error" role="alert" hidden></p>
+  <div class="sec foot"><button class="btn" id="open" data-t="m_open"></button><button class="btn" id="settings" data-t="d_settings"></button></div>
+</div>
+<script src="gen/strings.js"></script><script src="gen/shapes.js"></script><script src="common.js"></script>
+<script>
+  // Under the icon in the menu bar: whether it is reading, how it corrects, the app one was in, and what keeps coming back.
+  const $ = (id) => document.getElementById(id);
+  let s = null, face = "", shownApp = "", whose = "";
+  const fail = (e) => { $("error").hidden = !e; $("error").textContent = e ? String(e) : ""; fit(); };
+  const change = (what, args) => invoke(what, args).then(() => { fail(); return refresh(); }).catch((e) => { fail(e); return refresh(); });
+  const fit = () => requestAnimationFrame(() => invoke("tray_height", { h: Math.ceil($("all").getBoundingClientRect().height) }));
+  const go = (page) => invoke("open_settings", { page });
+
+  async function refresh() {
+    s = await state();
+    const reading = s.focused && !s.paused;
+    $("now").classList.toggle("off", s.paused);
+    $("what").textContent = t(s.paused ? "s_paused" : reading ? "s_reading" : "s_ready");
+    $("where").textContent = s.paused ? t("s_paused_sub") : reading ? [t("s_reading_in", { app: s.focused }), s.open ? tn("d_look", s.open) : ""].filter(Boolean).join(" · ") : t("s_ready_sub");
+    const now = !s.margo ? "" : s.paused ? "sleep" : s.open && reading ? "found" : reading ? "read" : "look";
+    if (now !== face) { face = now; $("her").hidden = !now; $("her").innerHTML = MARGO[now] ?? ""; }
+    $("on").checked = !s.paused;
+    $("up").hidden = !s.update; $("up-title").textContent = t("s_update", { version: s.update ?? "" });
+    const modes = MODES.map((m) => `<button data-m="${m}" aria-pressed="${s.mode === m}">${t(`s_short_${m}`)}</button>`).join("");
+    if ($("modes").dataset.is !== modes) { $("modes").innerHTML = modes; $("modes").dataset.is = modes; }
+    $("mode-why").textContent = t(`s_mode_${s.mode}_sub`);
+    $("here").hidden = !s.front || s.paused;
+    if (s.front) {
+      $("app-name").textContent = t("s_read_in", { app: s.front.name }); $("app-on").checked = !s.front.excluded; $("app-off").hidden = !s.front.excluded;
+      if (shownApp !== s.front.id) {
+        const { id, name } = s.front;
+        shownApp = id; $("app-icon").innerHTML = appIcon({ name });
+        invoke("app_icon", { bundle: id }).then((png) => { if (png && shownApp === id) $("app-icon").innerHTML = appIcon({ name, icon: png }); });
+      }
+    }
+    if (whose && whose !== who()) { $("back-box").hidden = true; $("back").innerHTML = ""; back(); }
+    fit();
+  }
+  // Whose mistakes these are: another account's are never shown, nor an answer that comes after the change.
+  const who = () => JSON.stringify([s.signed_in, s.email, s.api_url, LOCALE]);
+  async function back() {
+    const asked = whose = who();
+    const list = s.signed_in ? await invoke("patterns").catch(() => null) : [];
+    if (asked !== who()) return;
+    if (list) { $("back-box").hidden = !list.length; $("back").innerHTML = list.slice(0, 3).map((p) => `<div class="back"><span>${diff(p.original, p.fix)}</span><span class="t2">${tn("p_times", p.count)}</span></div>`).join(""); }
+    fit();
+  }
+  $("on").onchange = (e) => change("save_settings", { settings: { paused: !e.target.checked } });
+  $("modes").onclick = (e) => { const m = e.target.closest("button")?.dataset.m; if (m) change("save_settings", { settings: { mode: m } }); };
+  $("app-on").onchange = (e) => change(e.target.checked ? "include_app" : "exclude_app", { bundle: s.front.id, name: s.front.name });
+  $("web").onclick = () => invoke("open_portal");
+  $("open").onclick = () => go("home"); $("settings").onclick = () => go("settings");
+  $("update").onclick = async () => {
+    $("update").textContent = t("s_updating"); $("update").disabled = true;
+    try { await invoke("install_update"); } catch (e) { fail(e); $("update").textContent = t("s_update_go"); $("update").disabled = false; }
+  };
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") invoke("close_tray"); });
+  listen("tray", () => { fail(); refresh().then(back); }); listen("settings", refresh);
+  setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 1000);
+  document.fonts.ready.then(refresh).then(back);
+</script></body></html>

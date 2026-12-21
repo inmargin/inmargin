@@ -13,6 +13,8 @@ COPY packages/db/package.json packages/db/
 COPY packages/sdk/package.json packages/sdk/
 COPY packages/cli/package.json packages/cli/
 COPY packages/checker/package.json packages/checker/
+COPY packages/ui/package.json packages/ui/
+COPY packages/i18n/package.json packages/i18n/
 COPY apps/auth/package.json apps/auth/
 COPY apps/api/package.json apps/api/
 COPY apps/worker/package.json apps/worker/
@@ -39,6 +41,8 @@ COPY packages/db/package.json packages/db/
 COPY packages/sdk/package.json packages/sdk/
 COPY packages/cli/package.json packages/cli/
 COPY packages/checker/package.json packages/checker/
+COPY packages/ui/package.json packages/ui/
+COPY packages/i18n/package.json packages/i18n/
 COPY apps/auth/package.json apps/auth/
 COPY apps/api/package.json apps/api/
 COPY apps/worker/package.json apps/worker/

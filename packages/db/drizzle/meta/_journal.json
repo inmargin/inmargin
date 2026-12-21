@@ -36,6 +36,13 @@
       "when": 1796221427610,
       "tag": "0004_sample_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797443593131,
+      "tag": "0005_dictionary",
+      "breakpoints": true
     }
   ]
 }

@@ -65,3 +65,14 @@ export const feedback = pgTable("feedback", {
   model: text("model"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("feedback_created").on(t.createdAt.desc())]);
+
+/** The writer's dictionary: names and terms that are right as written, in any language. `key` is the term without its
+ * capitals and quote styles (checker's termKey): the same term is there once. */
+export const dictionaryTerms = pgTable("dictionary_terms", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: text("workspace_id").notNull(),
+  owner: text("owner").notNull(),
+  term: text("term").notNull(),
+  key: text("key").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [unique("dictionary_terms_workspace_key").on(t.workspaceId, t.key)]);

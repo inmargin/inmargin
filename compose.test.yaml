@@ -16,6 +16,15 @@ x-app: &app
     WEB_ORIGINS: http://localhost:41712
     LLM_PROVIDER: fake
     CHECK_DAILY_LIMIT: "5"
+    # The smoke test listens here, as the measurement service and as Telegram.
+    INTERNAL_SECRET: test-only-internal
+    MEASUREMENT_URL: http://localhost:41729/measured
+    MEASUREMENT_KEY: fake
+    MEASUREMENT_EVERY_MS: "2000"
+    TELEGRAM_API: http://localhost:41729/telegram
+    TELEGRAM_BOT_TOKEN: fake
+    TELEGRAM_CHAT_ID: "1"
+    TEAM_EVERY_MS: "1000"
 
 services:
   postgres:
@@ -60,6 +69,11 @@ services:
     command: bun apps/web/serve.ts
     healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:41712/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
     depends_on: { postgres: { condition: service_healthy } }
+  site:
+    <<: *app
+    command: bun apps/site/serve.ts
+    healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:41715/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
+    depends_on: { postgres: { condition: service_healthy } }
 
   # The tests themselves, run one at a time by bin/verify.
   smoke:
@@ -93,9 +107,9 @@ x-verify:
   name: inmargin
   network: postgres
   build: [migrate]                  # the app's image (every service runs it); suites' own images are added
-  start: [auth, api, worker, web]
+  start: [auth, api, worker, web, site]
   open: http://localhost:41712
-  logs: [auth, api, worker, web, migrate]
+  logs: [auth, api, worker, web, site, migrate]
   suites:
     smoke: { service: smoke }
     e2e: { service: e2e, command: [npx, playwright, test], results: /e2e/results, args: true }

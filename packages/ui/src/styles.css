@@ -1,0 +1,9 @@
+@import "@fontsource-variable/instrument-sans";
+@import "@fontsource-variable/newsreader";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "./tokens.css";
+@import "./components.css";
+
+/* The packages' names for the families; the tokens say the plain ones, which the desktop app bundles. */
+:root { --sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --write: "Newsreader Variable", "Newsreader", ui-serif, Georgia, serif; }
