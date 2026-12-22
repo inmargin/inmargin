@@ -299,6 +299,11 @@ fn confirm(path: &std::path::Path, now: &config::Origin) -> std::io::Result<()> 
     Ok(())
 }
 
+/// Whether the server refused a sample itself, not this moment or this sign-in.
+fn refused(e: &str) -> bool {
+    ["400 ", "413 ", "422 "].iter().any(|s| e.starts_with(s))
+}
+
 /// Sends what waits in the outbox for the current session (one session for the whole run: its token, its API, its
 /// origin); what fails stays for next time. Returns how many were delivered.
 pub async fn flush() -> usize {
@@ -323,7 +328,10 @@ pub async fn flush() -> usize {
             Ok(_) => sent.push(i.sample.id),
             Err(e) => {
                 eprintln!("outbox: {e}");
-                break;
+                // Refused for what it is (too long): kept, and the others still go. Anything else would fail them too.
+                if !refused(&e.to_string()) {
+                    break;
+                }
             }
         }
     }
@@ -353,6 +361,12 @@ mod tests {
 
     fn item(id: &str, o: Option<Origin>) -> Item {
         Item { sample: Sample { id: id.into(), text: "t".into(), app: "x".into(), language: None, source: "typing".into(), captured_at: "2026-01-01T00:00:00Z".into(), issues: None }, origin: o }
+    }
+
+    #[test]
+    fn only_a_refused_sample_lets_the_others_go() {
+        assert!(refused("400 Bad Request: too_big") && refused("413 Payload Too Large: "));
+        assert!(!refused("401 Unauthorized: ") && !refused("503 Service Unavailable: ") && !refused("error sending request"));
     }
 
     #[test]

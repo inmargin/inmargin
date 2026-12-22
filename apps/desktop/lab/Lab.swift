@@ -195,7 +195,7 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         p.arguments = ["--user-data-dir=/tmp/inmargin-lab-chrome", "--no-first-run", "--no-default-browser-check",
-                       "--disable-features=Translate", "--window-size=620,420", "--window-position=240,160",
+                       "--disable-features=Translate", "--window-size=620,560", "--window-position=240,160",
                        "--new-window", "http://127.0.0.1:41717/page"]
         try? p.run()
         chrome = p
@@ -253,6 +253,14 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
           const w = document.createTreeWalker(el("slack"), NodeFilter.SHOW_TEXT);
           while (w.nextNode()) if (/\\xa0/.test(w.currentNode.data)) w.currentNode.data = w.currentNode.data.replace(/\\xa0/g, " ");
         }, 250); });
+        // A message with what its text alone doesn't tell (Quill's shapes): a link, mentions with an invisible character on
+        // each side, an empty line; `t` is its last line.
+        function note(t) {
+          const at = (n) => `\\ufeff<span class=mention contenteditable=false>@${n}</span>\\ufeff`, s = el("slack");
+          s.innerHTML = `<p><a href="https://example.com/doc?a=b">https://example.com/doc?a=b</a></p><p>${at("Ana Lima")} ${at("Rui Costa")} </p><p><br></p><p></p>`;
+          s.lastChild.textContent = t; s.focus(); getSelection().selectAllChildren(s.lastChild); getSelection().collapseToEnd();
+        }
+        const kept = () => ["a", ".mention", "p"].map((q) => el("slack").querySelectorAll(q).length).join();
         function clear(f) { if (f === "slack") el(f).innerHTML = "<p><br></p>"; else if (f === "prompt") emptyPrompt(); else if (f === "textarea") el(f).value = ""; else el(f).innerHTML = ""; }
         function send(f) {
           const t = text(f);
@@ -266,11 +274,12 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
             try {
               const c = await (await fetch("/chrome/next")).json();
               if (c.cmd === "focus") el(c.f).focus();
+              else if (c.cmd === "type" && c.f === "slack" && c.text.startsWith("note:")) note(c.text.slice(5));
               else if (c.cmd === "type") await typeInto(c.f, c.text);
               else if (c.cmd === "enter") send(c.f);
               else if (c.cmd === "reset") for (const f of ["textarea", "editable", "prompt", "slack"]) clear(f);
               const active = document.hasFocus() ? (document.activeElement?.id ?? "") : "";
-              await fetch(`/chrome/report?textarea=${encodeURIComponent(text("textarea"))}&editable=${encodeURIComponent(text("editable"))}&prompt=${encodeURIComponent(text("prompt"))}&slack=${encodeURIComponent(text("slack"))}&active=${active}&btn=${btn()}`);
+              await fetch(`/chrome/report?textarea=${encodeURIComponent(text("textarea"))}&editable=${encodeURIComponent(text("editable"))}&prompt=${encodeURIComponent(text("prompt"))}&slack=${encodeURIComponent(text("slack"))}&kept=${kept()}&active=${active}&btn=${btn()}`);
             } catch {}
             await new Promise((r) => setTimeout(r, 120));
           }
@@ -320,10 +329,11 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
                     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
                     conn.send(content: head.data(using: .utf8)! + body, completion: .contentProcessed { _ in conn.cancel() })
                 case "/chrome/open": reply(self.openChrome())
+                case "/chrome/kept": reply(self.chromeState["kept"] ?? "")
                 case "/chrome/close": self.chrome?.terminate(); self.chrome = nil; reply("ok")
                 case "/chrome/next": reply(self.chromeQueue.isEmpty ? [:] : self.chromeQueue.removeFirst())
                 case "/chrome/report":
-                    for k in ["textarea", "editable", "prompt", "slack", "active", "btn"] { self.chromeState[k] = item(k) }
+                    for k in ["textarea", "editable", "prompt", "slack", "kept", "active", "btn"] { self.chromeState[k] = item(k) }
                     reply("ok")
                 case "/chrome/sent": self.log("chrome-" + item("f"), item("text")); reply("ok")
                 case "/focus": self.focus(f); reply("ok")

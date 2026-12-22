@@ -73,7 +73,12 @@ pub enum Status {
     /// The issues are of the text as it is.
     Checked,
     Failed,
+    /// More than the server takes in one check.
+    Long,
 }
+
+/// The longest text the server checks (packages/contract: CheckRequest), in UTF-16 units.
+const LONGEST: usize = 10_000;
 
 impl Sent {
     /// Only the sentences that hold a mistake, one per line, the issues moved onto them: what "remember only my
@@ -203,6 +208,8 @@ impl Field {
     pub fn status(&self) -> Status {
         if self.foreign {
             Status::Idle
+        } else if len16(&self.text) > LONGEST {
+            Status::Long
         } else if self.in_flight.is_some() {
             Status::Checking
         } else if self.checked.as_deref() == Some(self.text.as_str()) {
@@ -361,6 +368,7 @@ impl Field {
             || (self.failed && self.retry_at.is_none_or(|at| now < at))
             || self.checked.as_deref() == Some(self.text.as_str())
             || words(&self.text) < MIN_WORDS
+            || len16(&self.text) > LONGEST
             || now.duration_since(self.last_edit) < if self.between_words { self.quick } else { self.debounce }
         {
             return None;
@@ -601,6 +609,16 @@ mod tests {
             start, end: start + len16(original), original: original.into(), fix: fix.into(), category: "preposition".into(),
             severity: "error".into(), hint: "h".into(), explanation: "e".into(), action: Action::None, auto: false, guess: false,
         }
+    }
+
+    #[test]
+    fn a_text_longer_than_the_server_takes_is_not_sent() {
+        let t0 = Instant::now();
+        let mut f = Field::new("", t0, D);
+        f.update(&"word ".repeat(LONGEST / 5 + 1), t0);
+        assert_eq!((f.due(t0 + D * 2), f.status()), (None, Status::Long));
+        f.update(&"word ".repeat(LONGEST / 5), t0);
+        assert!(f.due(t0 + D * 2).is_some(), "the longest one it takes");
     }
 
     #[test]

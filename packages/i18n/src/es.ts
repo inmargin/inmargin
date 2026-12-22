@@ -49,6 +49,7 @@ export const es: Record<keyof typeof en, string> = {
   d_checking: "Leyendo…",
   d_typing: "Revisa cuando dejas de escribir.",
   d_failed: "No se pudo revisar este texto. En Ajustes verás por qué.",
+  d_long: "Este texto es demasiado largo para revisarlo.",
   d_at: "{at} de {n}",
   d_prev: "Anterior",
   d_next: "Siguiente",

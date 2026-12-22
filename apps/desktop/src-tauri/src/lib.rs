@@ -516,12 +516,14 @@ pub fn use_text(app: &AppHandle, state: &Shared, text: &str, target: &str) -> Re
     refocus(pid);
     // Over the text it was written for: refused if the field holds anything else now.
     let done = el.replace_all(&base, text);
+    // As the field has it (a rich editor keeps invisible characters the version doesn't have).
+    let written = el.text().unwrap_or_else(|| text.to_string());
     {
         let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.applying = false;
         if done.is_ok() {
             if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
-                c.field.adopt(text, std::time::Instant::now());
+                c.field.adopt(&written, std::time::Instant::now());
             }
         } else {
             refused(&mut s, id);

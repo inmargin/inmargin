@@ -757,16 +757,22 @@ impl Element {
             let (a, b) = (start.checked_add_signed(d)?, end.checked_add_signed(d)?);
             (self.select(a, b) && self.selected_is(original, (a, b))).then_some((a, b))
         };
-        if let Some(at) = try_at(0) {
-            return Some(at);
-        }
-        // What a window around the words reads as says how far off the app counts.
-        let (from, to) = (start.saturating_sub(40), (end + 40).min(before.encode_utf16().count()));
-        if self.select(from, to) {
-            let near = self.0.attr("AXSelectedText").and_then(|v| v.string());
-            if let Some(at) = near.and_then(|n| crate::shift_in(before, start, end, &n, from)).filter(|d| *d != 0).and_then(try_at) {
-                return Some(at);
+        // What a window around the words reads as says how far off the app counts. Within the text by either count: an
+        // editor that doesn't count line breaks (Slack's) ends sooner, and Chromium ignores a selection past the end,
+        // which takes `select` its whole wait to know.
+        let len = before.encode_utf16().count();
+        let last = len - before.matches('\n').count().min(len);
+        let (from, to) = (start.saturating_sub(40), (end + 40).min(last));
+        let by_window = || {
+            if from >= to || !self.select(from, to) {
+                return None;
             }
+            let near = self.0.attr("AXSelectedText").and_then(|v| v.string())?;
+            crate::shift_in(before, start, end, &near, from).and_then(try_at)
+        };
+        let found = if end > last { by_window().or_else(|| try_at(0)) } else { try_at(0).or_else(by_window) };
+        if found.is_some() {
+            return found;
         }
         crate::shifts(before, start).into_iter().filter(|d| *d != 0).find_map(try_at)
     }
@@ -796,11 +802,16 @@ impl Element {
     }
 
     /// Replaces the whole text, only if it is exactly `current` now (a version was written for it; anything typed
-    /// since, even what the engine hasn't seen yet, refuses it).
+    /// since, even what the engine hasn't seen yet, refuses it). In a web page's field only the words that differ are
+    /// written: over the whole, mentions and links would become plain text and empty lines would go, and Chromium
+    /// doesn't select a whole text that has a link.
     pub fn replace_all(&self, current: &str, with: &str) -> Result<(), String> {
         let Some(before) = self.text() else { return Err("no text".into()) };
         if before != current {
             return Err("the field's text changed".into());
+        }
+        if self.is_web() && !crate::loose(&before).trim().is_empty() {
+            return crate::apply(self, &crate::changes(&before, with)).into_iter().collect();
         }
         let len = before.encode_utf16().count();
         self.write(before, 0, len, current, with, true)

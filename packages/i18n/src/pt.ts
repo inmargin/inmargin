@@ -49,6 +49,7 @@ export const pt: Record<keyof typeof en, string> = {
   d_checking: "Lendo…",
   d_typing: "Confere quando você para de digitar.",
   d_failed: "Não deu para conferir este texto. Os Ajustes dizem por quê.",
+  d_long: "Este texto é longo demais para conferir.",
   d_at: "{at} de {n}",
   d_prev: "Anterior",
   d_next: "Próximo",

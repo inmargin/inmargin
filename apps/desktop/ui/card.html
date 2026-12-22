@@ -75,7 +75,7 @@
   const foot = (v) => `<div class="foot"><button class="btn gh" id="pause">${esc(pauseName(v))}</button><button class="btn gh" id="settings">${t("d_settings")}</button></div>`;
   function panel(v) {
     const count = v.issues.length;
-    const status = v.status === "checking" ? t("d_checking") : v.status === "typing" ? t("d_typing") : v.status === "failed" ? t("d_failed") : "";
+    const status = v.status === "checking" ? t("d_checking") : v.status === "typing" ? t("d_typing") : v.status === "failed" ? t("d_failed") : v.status === "long" ? t("d_long") : "";
     card.innerHTML = `
       <div class="top"><h2>${count ? tn("d_look", count) : v.status === "checked" ? t("d_good") : "InMargin"}</h2>${close}</div>
       ${v.refused ? `<p class="why" role="alert">${esc(t("d_refused", { app: v.app_name || t("d_this_app") }))}</p>` : ""}${status ? `<p class="why">${status}</p>` : ""}${v.tone ? `<p class="why">${t("d_tone")}: ${esc(v.tone)}</p>` : ""}

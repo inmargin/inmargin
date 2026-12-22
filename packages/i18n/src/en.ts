@@ -49,6 +49,7 @@ export const en = {
   d_checking: "Reading…",
   d_typing: "Checks when you pause typing.",
   d_failed: "Couldn’t check this text. Settings says why.",
+  d_long: "This text is too long to check.",
   d_at: "{at} of {n}",
   d_prev: "Previous",
   d_next: "Next",

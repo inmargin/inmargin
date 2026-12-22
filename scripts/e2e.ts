@@ -763,6 +763,35 @@ for (const field of FIELDS) {
 }
 await door("/settings", { mode: "hint", margo: false });
 
+// ── A version over a message with a link, two mentions and an empty line (Slack's): all stay, and it doesn't take long.
+if (FIELDS.includes("chrome-slack")) {
+  console.log("\n── a version over a message with a link and mentions");
+  const slow: number[] = [], wrong: string[] = [];
+  for (let k = 0; k < 4; k++) {
+    const line = `Take a look, it will depend of the review ${RUN}${k} so tell me what you think about something like this`;
+    const better = `Take a look. It will depend on the review ${RUN}${k} so tell me what you think about doing something like this?`;
+    await lab("/reset");
+    for (let tries = 0, active = ""; tries < 4 && active !== "chrome-slack"; tries++) {
+      await door("/front", { pid: chromePid });
+      await lab("/focus?f=chrome-slack");
+      active = await until(() => lab("/active?f=chrome-slack"), (a) => a === "chrome-slack", 2500);
+    }
+    await lab(`/type?f=chrome-slack&text=${encodeURIComponent(`note:${line}`)}`);
+    const s = await until(() => door("/state"), (s) => s.current?.text.includes(line) && s.current.status === "checked", 20000);
+    // Without the invisible characters around the mentions: a model's answer doesn't have them.
+    const text = (s.current?.text ?? "").replaceAll("\ufeff", "").replace(line, better);
+    const t0 = Date.now();
+    const r = await door("/use-version", { text, target: s.current?.target });
+    slow.push(Date.now() - t0);
+    const now = await until(() => lab("/text?f=chrome-slack"), (t) => t.replace(/\s/g, " ").endsWith(better), 3000);
+    const kept = await until(() => lab("/chrome/kept"), (t) => t === "1,2,4", 1500);
+    if (r !== "ok" || !now.replace(/\s/g, " ").endsWith(better) || kept !== "1,2,4") wrong.push(`${r.error ?? r} ${JSON.stringify(now)} ${kept}`);
+  }
+  step("a version changes its words and keeps the link, the mentions and the empty line, four times out of four", wrong.length === 0, wrong.join(" | "));
+  step("…in under two seconds each (a paste lands 250 ms late here)", slow.every((ms) => ms < 2000), slow);
+  await lab("/reset");
+}
+
 // ── Fixes one after another in a browser field: Chromium shows a new selection a moment after taking it, and a fix
 // written by a single quick look failed about half the time on Windows. One try can't tell; six can.
 for (const field of FIELDS.filter((f) => f === "chrome-textarea" || f === "chrome-editable")) {

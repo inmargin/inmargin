@@ -114,9 +114,9 @@ fn write_delay() {
 }
 
 /// Text as two APIs may each tell it, made comparable: line breaks as one `\n`, typographic quotes as plain ones,
-/// no-break spaces (a rich editor's own) as spaces.
+/// no-break spaces (a rich editor's own) as spaces, no `GUARD`s.
 pub fn loose(s: &str) -> String {
-    s.replace("\r\n", "\n").replace('\r', "\n").replace('\u{a0}', " ").replace(['‘', '’'], "'").replace(['“', '”'], "\"")
+    s.replace(GUARD, "").replace("\r\n", "\n").replace('\r', "\n").replace('\u{a0}', " ").replace(['‘', '’'], "'").replace(['“', '”'], "\"")
 }
 
 /// A UTF-16 unit without its typography, as `loose` compares.
@@ -154,6 +154,109 @@ pub(crate) fn shift_in(live: &str, start: usize, end: usize, near: &str, from: u
 
 /// A change to a field: `[start, end)` of its text, which reads as the first string, becomes the second.
 pub type Edit = (usize, usize, String, String);
+
+/// The invisible character rich editors (Quill: Slack) keep around a mention.
+const GUARD: char = '\u{feff}';
+
+/// What to write to turn `old` into `new`, first to last: only the words that differ, so what the text alone doesn't
+/// tell (a mention, a link, an empty line) stays as it is in the field. Changes a few plain words apart are one.
+/// A `GUARD` missing from `new` isn't a change: a model's answer doesn't have them.
+#[allow(dead_code)]
+pub(crate) fn changes(old: &str, new: &str) -> Vec<Edit> {
+    // Words, runs of spaces, and each line break or guard on its own.
+    fn tokens(s: &str) -> Vec<&str> {
+        let kind = |c: char| if c == '\n' || c == '\r' || c == GUARD { 0 } else if c.is_whitespace() { 1 } else { 2 };
+        let (mut out, mut from, mut last) = (Vec::new(), 0, None);
+        for (i, c) in s.char_indices() {
+            if last.is_some_and(|l| l != kind(c) || l == 0) {
+                out.push(&s[from..i]);
+                from = i;
+            }
+            last = Some(kind(c));
+        }
+        if from < s.len() {
+            out.push(&s[from..]);
+        }
+        out
+    }
+    let guard = |t: &str| t.starts_with(GUARD);
+    let blank = |t: &str| t.trim().is_empty();
+    // Never written over just for being next to a change.
+    let fixed = |t: &str| t.starts_with(['\n', '\r', GUARD, '@']) || t.contains("://");
+    let a = tokens(old);
+    let b: Vec<&str> = tokens(new).into_iter().filter(|t| !guard(t)).collect();
+    // The tokens of `a` that count, by index.
+    let real: Vec<usize> = (0..a.len()).filter(|&i| !guard(a[i])).collect();
+    let (n, m) = (real.len(), b.len());
+    // The longest common subsequence, from the end.
+    let mut lcs = vec![0u32; (n + 1) * (m + 1)];
+    let at = |i: usize, j: usize| i * (m + 1) + j;
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            lcs[at(i, j)] = if a[real[i]] == b[j] { lcs[at(i + 1, j + 1)] + 1 } else { lcs[at(i + 1, j)].max(lcs[at(i, j + 1)]) };
+        }
+    }
+    // Differing spans, as (from, to) in `real` and in `b`.
+    let mut spans: Vec<[usize; 4]> = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < n || j < m {
+        if i < n && j < m && a[real[i]] == b[j] {
+            (i, j) = (i + 1, j + 1);
+            continue;
+        }
+        let (i0, j0) = (i, j);
+        while (i < n || j < m) && !(i < n && j < m && a[real[i]] == b[j]) {
+            if j >= m || (i < n && lcs[at(i + 1, j)] >= lcs[at(i, j + 1)]) { i += 1 } else { j += 1 }
+        }
+        spans.push([i0, i, j0, j]);
+    }
+    let plain = |from: usize, to: usize| {
+        // Guards between two tokens count too: the span would write over them.
+        (from..to).all(|k| !fixed(a[real[k]])) && (from == 0 || to >= n || (real[from - 1]..real[to]).all(|k| !guard(a[k])))
+    };
+    let mut joined: Vec<[usize; 4]> = Vec::new();
+    for s in spans {
+        match joined.last_mut() {
+            Some(l) if s[0] - l[1] <= 7 && plain(l[1], s[0]) => (l[1], l[3]) = (s[1], s[3]),
+            _ => joined.push(s),
+        }
+    }
+    // Nothing to select, nothing to write, or spaces at an edge (editors drop them on paste): a word next to it comes
+    // along, when there is one that can.
+    let count = joined.len();
+    for k in 0..count {
+        let (low, high) = (if k == 0 { 0 } else { joined[k - 1][1] }, if k + 1 == count { n } else { joined[k + 1][0] });
+        let s = &mut joined[k];
+        let empty = |s: &[usize; 4]| s[0] == s[1] || s[2] == s[3];
+        let next_to = |x: usize| real[x] + 1 == real[x + 1];
+        // Each edge grows its own way, until it is a word.
+        while s[0] > low && !fixed(a[real[s[0] - 1]]) && (s[0] >= n || next_to(s[0] - 1))
+            && (empty(s) || blank(a[real[s[0]]]) || blank(b[s[2]]))
+        {
+            (s[0], s[2]) = (s[0] - 1, s[2] - 1);
+        }
+        while s[1] < high && !fixed(a[real[s[1]]]) && (s[1] == 0 || next_to(s[1] - 1))
+            && (empty(s) || blank(a[real[s[1] - 1]]) || blank(b[s[3] - 1]))
+        {
+            (s[1], s[3]) = (s[1] + 1, s[3] + 1);
+        }
+        // A space both have at an edge (it grew up to a mention) is left alone.
+        while s[1] - s[0] > 1 && s[3] - s[2] > 1 && a[real[s[0]]] == b[s[2]] && blank(b[s[2]]) {
+            (s[0], s[2]) = (s[0] + 1, s[2] + 1);
+        }
+        while s[1] - s[0] > 1 && s[3] - s[2] > 1 && a[real[s[1] - 1]] == b[s[3] - 1] && blank(b[s[3] - 1]) {
+            (s[1], s[3]) = (s[1] - 1, s[3] - 1);
+        }
+    }
+    let mut starts = vec![0];
+    for t in &a {
+        starts.push(starts[starts.len() - 1] + t.encode_utf16().count());
+    }
+    joined.into_iter().map(|[i0, i1, j0, j1]| {
+        let (from, to) = if i0 < i1 { (real[i0], real[i1 - 1] + 1) } else { let x = real.get(i0).copied().unwrap_or(a.len()); (x, x) };
+        (starts[from], starts[to], a[from..to].concat(), b[j0..j1].concat())
+    }).collect()
+}
 
 /// The edits (by index, in the text's order) that can be written at once: those inside one piece of the text, with
 /// nothing but plain words between them. Across pieces there may be a mention, a link, a line break, that writing over
@@ -372,6 +475,51 @@ mod tests {
         assert_eq!(shift_in(live, 24, 27, "k _ teh plan and teh end", 1), Some(-6), "the second one, by what is around it");
         assert_eq!(shift_in("teh teh", 0, 3, "nothing", 0), None);
         assert_eq!(relocate("I'm\u{a0}in", 0, 6, "I'm in"), Some((0, 6)));
+    }
+
+    /// Writes them last to first, as a field is written.
+    fn written(old: &str, new: &str) -> (Vec<(String, String)>, String) {
+        let all = changes(old, new);
+        let mut u: Vec<u16> = old.encode_utf16().collect();
+        for c in all.iter().rev() {
+            assert_eq!(String::from_utf16_lossy(&u[c.0..c.1]), c.2);
+            u.splice(c.0..c.1, c.3.encode_utf16());
+        }
+        (all.into_iter().map(|c| (c.2, c.3)).collect(), String::from_utf16_lossy(&u))
+    }
+
+    #[test]
+    fn a_version_changes_only_its_own_words() {
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let old = "https://x.dev/a?b=c\n\u{feff}@Ana Lima\u{feff} \u{feff}@Rui Costa\u{feff} \nTake a look, it depend of you";
+        // As a model answers: no guards.
+        let (all, now) = written(old, "https://x.dev/a?b=c\n@Ana Lima @Rui Costa \nTake a look, it depends on you");
+        assert_eq!(all, [pair("depend of", "depends on")]);
+        assert_eq!(now, old.replace("depend of", "depends on"));
+        assert_eq!(written("same", "same").0, []);
+        assert_eq!(written("a b c", "a c").0, [pair("a b c", "a c")], "never nothing to write");
+        assert_eq!(written("a c", "a b c").0, [pair("a c", "a b c")], "never nothing to select");
+        assert_eq!(written("think about something like", "think about doing something like").0, [pair("about something", "about doing something")], "no spaces at its edges");
+        assert_eq!(written("hi \u{feff}@Al\u{feff} are you", "hi @Al how are you").0, [pair("are", "how are")], "a mention isn't touched");
+    }
+
+    #[test]
+    fn a_version_reads_as_asked_once_written() {
+        let words = ["a", "b", "it’s", "😀", " ", " ", " ", "\n", "@Al", "https://x.dev"];
+        let mut seed = 7u32;
+        let mut text = |guards: bool| {
+            let mut s = String::new();
+            for _ in 0..14 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let w = words[(seed >> 16) as usize % words.len()];
+                if guards && w == "@Al" { s.push_str("\u{feff}@Al\u{feff}") } else { s.push_str(w) }
+            }
+            s
+        };
+        for _ in 0..5000 {
+            let (old, new) = (text(true), text(false));
+            assert_eq!(written(&old, &new).1.replace(GUARD, ""), new, "{old:?}");
+        }
     }
 
     #[test]
