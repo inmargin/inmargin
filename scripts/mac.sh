@@ -9,7 +9,7 @@
 #   scripts/mac.sh e2e       tunnel + bun scripts/e2e.ts (backend must be up: scripts/dev.sh up)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-from_files() { cat "$ROOT/.env.development" "$ROOT/.env" "$ROOT/.env.local" 2>/dev/null | sed -n "s/^$1=//p" | tail -1; }
+from_files() { { cat "$ROOT/.env.development" "$ROOT/.env" "$ROOT/.env.local" 2>/dev/null || true; } | sed -n "s/^$1=//p" | tail -1; }
 [ -z "${MAC:-}" ] && MAC=$(from_files MAC)
 : "${MAC:?set MAC=user@host (the Mac test host) in .env.local}"
 HOST=${DEV_HOST:-$(from_files DEV_HOST)}
