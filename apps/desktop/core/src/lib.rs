@@ -6,7 +6,7 @@ pub mod text;
 
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
-use text::{diff, len16, remap, slice16, words};
+use text::{Edit, alike, diff, in_word, len16, remap, sentence, slice16, words};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -129,9 +129,16 @@ pub struct Field {
     touched: Vec<Issue>,
     /// The text the issues were found in, while it is still the text.
     checked: Option<String>,
-    in_flight: Option<String>,
+    /// The text being checked now, and since when. Another one asked for later takes its place: the answer to the
+    /// first is then too late.
+    in_flight: Option<(String, Instant)>,
     last_edit: Instant,
+    /// The last edit ended a word (a space, a full stop): a shorter pause is enough.
+    between_words: bool,
     failed: bool,
+    /// Checks of this text that failed in a row, and when to try again.
+    tries: usize,
+    retry_at: Option<Instant>,
     pub rewrite: Option<String>,
     /// How the checked text sounds to who reads it, in a few words.
     pub tone: Option<String>,
@@ -142,6 +149,31 @@ pub struct Field {
     /// How many times the dictionary changed under this text: a version written before isn't for it any more.
     pub dictionary_changes: u32,
     debounce: Duration,
+    /// The pause that is enough between words.
+    quick: Duration,
+}
+
+/// An answer that didn't come in this long never will (the request gave up before).
+const PATIENCE: Duration = Duration::from_secs(25);
+/// How long after each failure in a row a check is tried again, with no typing.
+const RETRY: [Duration; 4] = [Duration::from_secs(2), Duration::from_secs(8), Duration::from_secs(30), Duration::from_secs(120)];
+/// What is said of a whole sentence, so it may not hold once the sentence changes.
+const OF_THE_SENTENCE: [&str; 5] = ["tone", "clarity", "context", "word_order", "punctuation"];
+
+/// Whether an open issue, now at `[start, end)` of `units`, still stands after edit `e`: not when its word went on
+/// ("inform" → "information"), nor when it was about a sentence that is another one now.
+fn stands(i: &Issue, start: usize, end: usize, e: Edit, units: &[u16]) -> bool {
+    let after = e.at + e.inserted;
+    let joined = |at: usize| at > 0 && at < units.len() && in_word(units[at - 1]) && in_word(units[at]);
+    if (after == start && joined(start)) || (e.at == end && joined(end)) {
+        return false;
+    }
+    if !OF_THE_SENTENCE.contains(&i.category.as_str()) {
+        return true;
+    }
+    let (from, to) = (sentence(units, start).0, sentence(units, end.saturating_sub(1).max(start)).1);
+    let open_ended = to == units.len() && !units.last().is_some_and(|u| matches!(u, 0x2e | 0x21 | 0x3f | 0x0a));
+    after < from || e.at > to || (e.at == to && !open_ended)
 }
 
 /// The least text worth a check: a couple of words.
@@ -151,7 +183,8 @@ impl Field {
     pub fn new(text: &str, now: Instant, debounce: Duration) -> Field {
         Field {
             text: text.to_string(), issues: Vec::new(), settled: Vec::new(), touched: Vec::new(), checked: None, in_flight: None,
-            last_edit: now, failed: false, rewrite: None, tone: None, adopted: None, foreign: false, dictionary_changes: 0, debounce,
+            last_edit: now, between_words: false, failed: false, tries: 0, retry_at: None, rewrite: None, tone: None, adopted: None, foreign: false,
+            dictionary_changes: 0, debounce, quick: debounce,
         }
     }
 
@@ -175,7 +208,8 @@ impl Field {
         } else if self.checked.as_deref() == Some(self.text.as_str()) {
             Status::Checked
         } else if self.failed {
-            Status::Failed
+            // The first failure is tried again at once: nothing to say yet.
+            if self.tries < 2 { Status::Checking } else { Status::Failed }
         } else if words(&self.text) < MIN_WORDS {
             Status::Idle
         } else {
@@ -188,12 +222,28 @@ impl Field {
         if new == self.text {
             return None;
         }
+        // The same words, handed back a little differently (or a space at the end): nothing to look at again.
+        if !new.trim().is_empty() && alike(&self.text, new) {
+            if self.checked.as_deref() == Some(self.text.as_str()) {
+                self.checked = Some(new.to_string());
+            }
+            for i in self.issues.iter_mut().filter(|i| i.open()) {
+                if let Some(s) = slice16(new, i.start, i.end) {
+                    i.original = s;
+                }
+            }
+            self.text = new.to_string();
+            self.last_edit = now;
+            self.between_words = true;
+            return None;
+        }
         if new.trim().is_empty() && words(&self.text) >= MIN_WORDS {
             let sent = self.sent();
             *self = Field::new(new, now, self.debounce);
             return Some(sent);
         }
         let e = diff(&self.text, new);
+        let units: Vec<u16> = new.encode_utf16().collect();
         let mut touched = Vec::new();
         self.issues = std::mem::take(&mut self.issues)
             .into_iter()
@@ -208,7 +258,7 @@ impl Field {
                 };
                 i.start = s;
                 i.end = en;
-                Some(i)
+                (!i.open() || stands(&i, s, en, e, &units)).then_some(i)
             })
             .collect();
         self.touched.retain_mut(|i| match remap(e, i.start, i.start) {
@@ -219,7 +269,8 @@ impl Field {
         self.text = new.to_string();
         self.fixed_by_hand();
         self.last_edit = now;
-        self.failed = false;
+        self.between_words = e.inserted > 0 && !in_word(units[e.at + e.inserted - 1]);
+        (self.failed, self.tries, self.retry_at) = (false, 0, None);
         if self.checked.as_deref() != Some(new) {
             self.checked = None;
             self.rewrite = None;
@@ -261,7 +312,7 @@ impl Field {
             .iter()
             .filter(|i| {
                 let want = if i.action == Action::Accepted { &i.fix } else { &i.original };
-                slice16(&self.text, i.start, i.end).as_deref() == Some(want.as_str())
+                slice16(&self.text, i.start, i.end).is_some_and(|s| alike(&s, want))
             })
             .cloned()
             .collect();
@@ -291,58 +342,96 @@ impl Field {
         Sent { text: self.text.clone(), issues: (fresh || acted).then_some(valid) }
     }
 
-    /// How long a pause in typing must last before a check.
-    pub fn pace(&mut self, debounce: Duration) {
-        self.debounce = debounce;
+    /// How long a pause in typing must last before a check: in the middle of a word, and after one.
+    pub fn pace(&mut self, debounce: Duration, quick: Duration) {
+        (self.debounce, self.quick) = (debounce, quick);
     }
 
-    /// The text to check, when a pause in typing calls for one. Marks it in flight.
+    /// Back in this field after another one: what was asked for meanwhile may have been answered to nobody.
+    pub fn resume(&mut self, now: Instant) {
+        self.in_flight = None;
+        self.last_edit = now.checked_sub(self.debounce).unwrap_or(now);
+    }
+
+    /// The text to check, when a pause in typing calls for one. Marks it in flight: a check of an older text still under
+    /// way isn't waited for, its answer would be about words that are gone.
     pub fn due(&mut self, now: Instant) -> Option<String> {
-        if self.in_flight.is_some()
+        if self.in_flight.as_ref().is_some_and(|(t, at)| alike(t, &self.text) && now.duration_since(*at) < PATIENCE)
             || self.foreign
-            || self.failed
+            || (self.failed && self.retry_at.is_none_or(|at| now < at))
             || self.checked.as_deref() == Some(self.text.as_str())
             || words(&self.text) < MIN_WORDS
-            || now.duration_since(self.last_edit) < self.debounce
+            || now.duration_since(self.last_edit) < if self.between_words { self.quick } else { self.debounce }
         {
             return None;
         }
-        self.in_flight = Some(self.text.clone());
-        self.in_flight.clone()
+        self.in_flight = Some((self.text.clone(), now));
+        Some(self.text.clone())
     }
 
-    /// A check came back for `of` (the text it was asked about, maybe older than the text now): its issues are moved
-    /// onto the text as it is, keeping what the writer already did with the same mistakes.
-    pub fn checked(&mut self, of: &str, found: Vec<Issue>, rewrite: Option<String>) {
-        self.in_flight = None;
+    /// Whether an answer about `of` is still wanted: it is about the text as it is, or the last one asked for.
+    fn wants(&self, of: &str) -> bool {
+        alike(of, &self.text) || self.in_flight.as_ref().is_some_and(|(t, _)| alike(t, of))
+    }
+
+    /// What was found in `of`, on the text as it is: moved with its words, left out when they are gone or it no longer
+    /// stands, with what the writer already did about the same mistakes.
+    fn placed(&self, of: &str, found: Vec<Issue>) -> Vec<Issue> {
+        let same_text = alike(of, &self.text);
         let e = diff(of, &self.text);
-        let mut next: Vec<Issue> = Vec::new();
+        let units: Vec<u16> = self.text.encode_utf16().collect();
+        let mut out = Vec::new();
         for mut i in found {
             // A model may flag its own fix and suggest the mistake back ("depend on" → "depend of"): an applied fix
             // stays applied.
             if self.settled.iter().any(|x| x.action == Action::Accepted && x.fix.eq_ignore_ascii_case(&i.original) && x.original.eq_ignore_ascii_case(&i.fix)) {
                 continue;
             }
-            let Some((s, en)) = remap(e, i.start, i.end) else { continue };
-            if slice16(&self.text, s, en).as_deref() != Some(i.original.as_str()) {
-                continue;
-            }
-            i.start = s;
-            i.end = en;
+            let at = if same_text { Some((i.start, i.end)) } else { remap(e, i.start, i.end).filter(|&(s, en)| stands(&i, s, en, e, &units)) };
+            let Some((s, en)) = at else { continue };
+            let Some(now) = slice16(&self.text, s, en).filter(|now| alike(now, &i.original)) else { continue };
+            (i.start, i.end, i.original) = (s, en, now);
             if self.settled.iter().any(|x| x.same(&i) && x.action == Action::Dismissed) {
                 i.action = Action::Dismissed;
             } else if let Some(prev) = self.issues.iter().find(|x| x.same(&i) && x.start == i.start) {
                 i.action = prev.action;
             }
-            next.push(i);
+            out.push(i);
         }
+        out
+    }
+
+    /// Typos the system's spell checker found in `of`, shown while the server is still reading it; its answer takes
+    /// their place.
+    pub fn typos(&mut self, of: &str, found: Vec<Issue>) {
+        if !self.in_flight.as_ref().is_some_and(|(t, _)| alike(t, of)) {
+            return;
+        }
+        for i in self.placed(of, found) {
+            if !self.issues.iter().any(|x| i.start < x.end && x.start < i.end) {
+                self.issues.push(i);
+            }
+        }
+        self.issues.sort_by_key(|i| i.start);
+    }
+
+    /// A check came back for `of` (the text it was asked about, maybe older than the text now): its issues are moved
+    /// onto the text as it is, keeping what the writer already did with the same mistakes.
+    /// An answer nobody waits for any more (a newer text was asked about) changes nothing.
+    pub fn checked(&mut self, of: &str, found: Vec<Issue>, rewrite: Option<String>) {
+        if !self.wants(of) {
+            return;
+        }
+        self.in_flight = None;
+        (self.failed, self.tries, self.retry_at) = (false, 0, None);
+        let mut next = self.placed(of, found);
         // Applied fixes stay in the record: they are in the text now, as their fix.
         next.extend(self.issues.iter().filter(|i| i.action == Action::Accepted).cloned());
         next.sort_by_key(|i| i.start);
         self.issues = next;
-        if of == self.text {
-            self.checked = Some(of.to_string());
-            self.rewrite = if self.adopted.as_deref() == Some(of) { None } else { rewrite };
+        if alike(of, &self.text) {
+            self.checked = Some(self.text.clone());
+            self.rewrite = if self.adopted.as_deref().is_some_and(|a| alike(a, of)) { None } else { rewrite };
         }
     }
 
@@ -365,9 +454,29 @@ impl Field {
         self.adopted = Some(text.to_string());
     }
 
-    pub fn check_failed(&mut self) {
+    /// Whether a check that failed will be tried again by itself.
+    pub fn retrying(&self) -> bool {
+        self.failed && self.retry_at.is_some()
+    }
+
+    /// Checks again a text whose check failed, asked by the person.
+    pub fn try_again(&mut self, now: Instant) -> bool {
+        if self.failed {
+            self.retry_at = Some(now);
+        }
+        self.failed
+    }
+
+    /// The check of `of` failed: tried again by itself, later each time, a few times (each counts in the day's quota);
+    /// not when it can't help (`again`).
+    pub fn check_failed(&mut self, of: &str, now: Instant, again: bool) {
+        if !self.wants(of) || self.checked.as_deref() == Some(self.text.as_str()) {
+            return;
+        }
         self.in_flight = None;
         self.failed = true;
+        self.retry_at = RETRY.get(self.tries).filter(|_| again).map(|wait| now + *wait);
+        self.tries = if again { self.tries + 1 } else { RETRY.len() };
     }
 
     /// The issue at a UTF-16 offset (the caret), if one is open there.
@@ -421,6 +530,12 @@ impl Field {
                 && !(i.start <= caret && caret <= i.end) && !self.settled.iter().any(|x| x.auto && x.same(i)) && self.fix_of(*n).is_some()).map(|(n, _)| n)
     }
 
+    /// The issue at `[start, end)` whose fix is `fix`, wherever it is listed now: an answer that came meanwhile may have
+    /// listed them anew.
+    pub fn at(&self, start: usize, end: usize, fix: &str) -> Option<usize> {
+        self.issues.iter().position(|i| (i.start, i.end) == (start, end) && i.fix == fix)
+    }
+
     /// Issue `n` was fixed without being asked.
     pub fn accept_auto(&mut self, n: usize) {
         if self.accept(n).is_some() {
@@ -434,7 +549,7 @@ impl Field {
     /// What undoing an automatic fix writes: (start, end, the fix there now, the words as they were).
     pub fn undo_of(&self, n: usize) -> Option<(usize, usize, String, String)> {
         let i = self.issues.get(n)?;
-        (i.auto && i.action == Action::Accepted && slice16(&self.text, i.start, i.end).as_deref() == Some(i.fix.as_str())).then(|| (i.start, i.end, i.fix.clone(), i.original.clone()))
+        (i.auto && i.action == Action::Accepted && slice16(&self.text, i.start, i.end).is_some_and(|s| alike(&s, &i.fix))).then(|| (i.start, i.end, i.fix.clone(), i.original.clone()))
     }
 
     /// Undone: the writer's words are back, and aren't marked again.
@@ -555,6 +670,118 @@ mod tests {
         assert!(f.due(t0 + D).is_some());
         f.checked(text, vec![issue(text, "hompp", "homepage")], None);
         assert_eq!(f.open_issues().count(), 1);
+    }
+
+    #[test]
+    fn a_newer_text_is_checked_at_once_and_the_older_answer_is_dropped() {
+        let t0 = Instant::now();
+        let old = "It will depend of the review";
+        let mut f = Field::new(old, t0, D);
+        assert!(f.due(t0 + D).is_some());
+        let new = "It will rely on the review, I'm agree";
+        f.update(new, t0 + D);
+        assert_eq!(f.due(t0 + D * 2).as_deref(), Some(new), "not after the first answer");
+        f.checked(old, vec![issue(old, "review", "reviews")], None);
+        assert!(f.issues().is_empty(), "too late");
+        assert_eq!(f.status(), Status::Checking);
+        f.checked(new, vec![issue(new, "I'm agree", "I agree")], None);
+        assert_eq!((f.open_issues().count(), f.status()), (1, Status::Checked));
+        f.checked(old, vec![issue(old, "review", "reviews")], None);
+        assert_eq!(f.issues()[0].original, "I'm agree", "nor after the newer one");
+        // An answer that never came doesn't hold the next one back.
+        f.update("It will rely on the review, I'm agree too", t0 + D * 3);
+        assert!(f.due(t0 + D * 4).is_some());
+        assert!(f.due(t0 + D * 5).is_none());
+        assert!(f.due(t0 + D * 4 + PATIENCE).is_some());
+    }
+
+    #[test]
+    fn a_failed_check_is_tried_again_by_itself() {
+        let t0 = Instant::now();
+        let text = "It will depend of the review";
+        let mut f = Field::new(text, t0, D);
+        f.due(t0 + D).unwrap();
+        f.check_failed(text, t0 + D, true);
+        assert_eq!(f.status(), Status::Checking, "one failure isn't worth a word");
+        assert_eq!(f.due(t0 + D), None);
+        assert!(f.due(t0 + D + RETRY[0]).is_some());
+        f.check_failed(text, t0 + D * 4, true);
+        assert_eq!(f.status(), Status::Failed);
+        assert_eq!(f.due(t0 + D * 4 + RETRY[0]), None, "later each time");
+        assert!(f.due(t0 + D * 4 + RETRY[1]).is_some());
+        let far = t0 + RETRY[3] * 100;
+        for _ in 0..3 {
+            f.due(far).unwrap();
+            f.check_failed(text, t0, true);
+        }
+        assert_eq!((f.due(far), f.retrying()), (None, false), "not for ever: each counts in the day's quota");
+        assert!(f.try_again(far) && f.due(far).is_some(), "asked by the person");
+        f.check_failed(text, far, false);
+        assert_eq!((f.status(), f.due(far)), (Status::Failed, None));
+        f.update("It will depend of the reviews", far);
+        assert!(f.due(far + D).is_some());
+        f.checked("It will depend of the reviews", vec![], None);
+        assert_eq!(f.status(), Status::Checked);
+    }
+
+    #[test]
+    fn a_word_that_goes_on_and_a_sentence_that_changes_lose_their_marks() {
+        let t0 = Instant::now();
+        let text = "Where is it? I need the inform";
+        let mut f = Field::new(text, t0, D);
+        f.due(t0 + D).unwrap();
+        let mut tone = issue(text, "Where is it?", "Could you look?");
+        tone.category = "tone".into();
+        f.checked(text, vec![tone, issue(text, "inform", "info")], None);
+        f.update("Where is it? I need the information", t0 + D);
+        assert_eq!(f.open_issues().map(|(_, i)| i.category.as_str()).collect::<Vec<_>>(), ["tone"], "the word went on; the other sentence is as it was");
+        f.update("Where is it now? I need the information", t0 + D);
+        assert_eq!(f.open_issues().count(), 0);
+        // A word after it leaves a mistake marked.
+        let mut g = Field::new("it will depend of", t0, D);
+        g.due(t0 + D).unwrap();
+        g.checked("it will depend of", vec![issue("it will depend of", "depend of", "depend on")], None);
+        g.update("it will depend of you", t0 + D);
+        assert_eq!(g.open_issues().count(), 1);
+    }
+
+    #[test]
+    fn the_same_words_told_differently_are_no_edit() {
+        let t0 = Instant::now();
+        let text = "it's fine, I'm agree and it will depend of you";
+        let mut f = Field::new(text, t0, D);
+        f.due(t0 + D).unwrap();
+        f.checked(text, vec![issue(text, "I'm agree", "I agree"), issue(text, "depend of", "depend on")], None);
+        f.accept(0).unwrap();
+        f.update("it’s fine, I agree and it will depend\u{a0}of you \n", t0 + D);
+        assert_eq!((f.status(), f.open_issues().count()), (Status::Checked, 1));
+        assert_eq!(f.due(t0 + D * 9), None);
+        assert_eq!(f.fix_of(1).unwrap().2, "depend\u{a0}of", "the words as the field has them now");
+    }
+
+    #[test]
+    fn a_shorter_pause_is_enough_after_a_word() {
+        let t0 = Instant::now();
+        let mut f = Field::new("", t0, D);
+        f.pace(D, D / 2);
+        f.update("it will dep", t0);
+        assert_eq!(f.due(t0 + D / 2), None);
+        f.update("it will depend. ", t0);
+        assert!(f.due(t0 + D / 2).is_some());
+    }
+
+    #[test]
+    fn typos_show_before_the_answer_which_takes_their_place() {
+        let t0 = Instant::now();
+        let text = "teh plan will depend of you";
+        let mut f = Field::new(text, t0, D);
+        f.typos(text, vec![issue(text, "teh", "the")]);
+        assert!(f.issues().is_empty(), "nothing was asked");
+        f.due(t0 + D).unwrap();
+        f.typos(text, vec![issue(text, "teh", "the")]);
+        assert_eq!((f.open_issues().count(), f.status()), (1, Status::Checking));
+        f.checked(text, vec![issue(text, "teh", "the"), issue(text, "depend of", "depend on")], None);
+        assert_eq!(f.open_issues().count(), 2);
     }
 
     #[test]

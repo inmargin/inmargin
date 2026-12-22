@@ -60,6 +60,7 @@ export const pt: Record<keyof typeof en, string> = {
   d_use: "Usar esta versão",
   d_writing: "Escrevendo…",
   d_write_failed: "Não deu para escrever. Tente de novo.",
+  d_refused: "{app} não aceitou todas as mudanças. O que falta está aqui: tente de novo.",
   d_tone: "Como soa",
   d_pause_in: "Pausar em {app}",
   d_this_app: "este app",

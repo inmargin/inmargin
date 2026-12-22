@@ -336,6 +336,61 @@ pub fn field(pid: i32) -> Option<(Field, Element)> {
     Some((Field { pid, bundle: bundle_of(pid), role: role_s, is_text, secure, frame, id }, Element(el)))
 }
 
+/// A run of text and how it is laid out.
+struct Laid {
+    at: usize,
+    run: Vec<u16>,
+    pos: CGPoint,
+    line_h: f64,
+    font: f64,
+    scale: f64,
+    /// Where each line starts, in the run.
+    breaks: Vec<usize>,
+}
+
+impl Laid {
+    /// The part of `[start, end)` of the field's text that is in this run, a rectangle per line.
+    fn place(&self, start: usize, end: usize) -> Vec<Rect> {
+        let (a, b) = (start.saturating_sub(self.at).min(self.run.len()), end.saturating_sub(self.at).min(self.run.len()));
+        let width = |from: usize, to: usize| measure(&String::from_utf16_lossy(&self.run[from..to]), self.font) * self.scale;
+        (0..self.breaks.len())
+            .filter_map(|n| {
+                let (from, to) = (self.breaks[n], self.breaks.get(n + 1).copied().unwrap_or(self.run.len()));
+                let (s, e) = (a.max(from), b.min(to));
+                (s < e).then(|| Rect { x: self.pos.x + width(from, s), y: self.pos.y + n as f64 * self.line_h, w: width(s, e), h: self.line_h })
+            })
+            .collect()
+    }
+}
+
+/// Where the lines of `run` start when it wraps at `max` points: kept for the last texts, since the same one is placed
+/// again ten times a second.
+fn wrap(run: &[u16], font: f64, max: f64) -> Vec<usize> {
+    type Wrapped = (Vec<u16>, u64, u64, Vec<usize>);
+    static LAST: Mutex<Vec<Wrapped>> = Mutex::new(Vec::new());
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(w) = last.iter().find(|w| w.0 == run && w.1 == font.to_bits() && w.2 == max.to_bits()) {
+        return w.3.clone();
+    }
+    let (mut breaks, mut from, mut word) = (vec![0usize], 0usize, 0usize);
+    for i in 0..run.len() {
+        if run[i] == 0x20 {
+            word = i + 1;
+        } else if run.get(i + 1).is_none_or(|u| *u == 0x20) && word > from && measure(&String::from_utf16_lossy(&run[from..=i]), font) > max {
+            from = word;
+            breaks.push(from);
+        }
+    }
+    if last.len() >= 16 {
+        last.remove(0);
+    }
+    last.push((run.to_vec(), font.to_bits(), max.to_bits(), breaks.clone()));
+    breaks
+}
+
+/// Apps that say yes to a new selected text and do nothing with it (Chromium's editable areas): not waited for twice.
+static DEAF: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+
 impl Element {
     /// Reads the field identified as `f`: its text and selection (a text field's only). The caller has decided it may.
     pub fn read(&self, f: &Field) -> Focus {
@@ -431,8 +486,10 @@ impl Element {
 
     /// The text runs (AXStaticText descendants) of a Chromium field, each with where its text starts in the field's.
     fn runs(&self) -> Vec<(Cf, usize, usize)> {
-        let Some(text) = self.text() else { return Vec::new() };
-        let units: Vec<u16> = text.encode_utf16().collect();
+        self.text().map(|t| self.runs_of(&t.encode_utf16().collect::<Vec<_>>())).unwrap_or_default()
+    }
+
+    fn runs_of(&self, units: &[u16]) -> Vec<(Cf, usize, usize)> {
         let mut out = Vec::new();
         let mut cursor = 0usize;
         fn collect(el: &Cf, depth: usize, out: &mut Vec<(Cf, String)>) {
@@ -466,58 +523,75 @@ impl Element {
         out
     }
 
-    /// Where a range is inside one text run of a Chromium field. Chromium (Slack) doesn't say where words are, only
-    /// where each run's box is: the words' places are measured (CoreText, calibrated to the run's real width) and,
-    /// for a run that wraps, its lines laid out again the way the field does.
+    /// The field's text as Chromium laid it out: read once, then any range is placed with no more questions. Chromium
+    /// (Slack) doesn't say where words are, only where each run's box is: the words' places are measured (CoreText,
+    /// calibrated to the run's real width) and, for a run that wraps, its lines laid out again the way the field does.
+    fn laid(&self, units: &[u16]) -> Vec<Laid> {
+        let field = self.0.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE));
+        self.runs_of(units)
+            .into_iter()
+            .filter_map(|(el, at, len)| {
+                let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT))?;
+                let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE))?;
+                const LINE: f64 = 22.0;   // a line's height in a chat box at the usual 15 pt
+                let lines = ((size.h / LINE).round() as usize).max(1);
+                let line_h = size.h / lines as f64;
+                let font = (line_h / 1.47).clamp(10.0, 24.0);
+                let run = units.get(at..at + len)?.to_vec();
+                // Wrapped: break at spaces where the field would (its width is the run's widest line).
+                let breaks = if lines == 1 { vec![0] } else { wrap(&run, font, field.map_or(size.w, |s| (s.w - 26.0).max(size.w))) };
+                let scale = if lines == 1 { size.w / measure(&String::from_utf16_lossy(&run), font).max(1.0) } else { 1.0 };
+                Some(Laid { at, run, pos, line_h, font, scale, breaks })
+            })
+            .collect()
+    }
+
+    /// Where a range is inside one text run of a Chromium field.
     fn run_rect(&self, start: usize, end: usize) -> Option<CGRect> {
-        let runs = self.runs();
-        let (el, at, len) = runs.iter().find(|(_, at, len)| start >= *at && end <= at + len)?;
-        let pos = el.attr("AXPosition").and_then(|v| ax_value::<CGPoint>(&v, AX_POINT))?;
-        let size = el.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE))?;
-        // Read again: it can have changed since the runs were found (someone typing), so the run may not be there.
-        let text: Vec<u16> = self.text()?.encode_utf16().collect();
-        let run: Vec<u16> = text.get(*at..at + len)?.to_vec();
-        if end > at + run.len() {
-            return None;
+        let units: Vec<u16> = self.text()?.encode_utf16().collect();
+        match self.laid(&units).iter().find(|l| start >= l.at && end <= l.at + l.run.len())?.place(start, end).as_slice() {
+            [r] => Some(CGRect { origin: CGPoint { x: r.x, y: r.y }, size: CGSize { w: r.w, h: r.h } }),
+            _ => None,   // spans lines
         }
-        let (a, b) = (start - at, end - at);
-        const LINE: f64 = 22.0;   // a line's height in a chat box at the usual 15 pt
-        let lines = ((size.h / LINE).round() as usize).max(1);
-        let line_h = size.h / lines as f64;
-        let font = (line_h / 1.47).clamp(10.0, 24.0);
-        let width = |u: &[u16]| measure(&String::from_utf16_lossy(u), font);
-        if lines == 1 {
-            let scale = size.w / width(&run).max(1.0);
-            let x = pos.x + width(&run[..a]) * scale;
-            return Some(CGRect { origin: CGPoint { x, y: pos.y }, size: CGSize { w: width(&run[a..b]) * scale, h: size.h } });
-        }
-        // Wrapped: break at spaces where the field would (its width is the run's widest line).
-        let max_w = self.0.attr("AXSize").and_then(|v| ax_value::<CGSize>(&v, AX_SIZE)).map_or(size.w, |s| (s.w - 26.0).max(size.w));
-        let mut line_start = 0usize;
-        let mut row = 0usize;
-        let mut breaks = vec![0usize];
-        let mut last_space = None;
-        for i in 0..run.len() {
-            if run[i] == 0x20 {
-                last_space = Some(i + 1);
-            }
-            if width(&run[line_start..=i]) > max_w {
-                if let Some(sp) = last_space.filter(|&s| s > line_start) {
-                    line_start = sp;
-                    breaks.push(sp);
-                    row += 1;
+    }
+
+    /// Where each range of `text` is on screen, a rectangle per line; None when the field holds another text by now. A
+    /// Chromium field is read once for all of them: asking per range, every tick, slowed the app being written in.
+    pub fn bounds_all(&self, text: &str, ranges: &[(usize, usize)]) -> Option<Vec<Vec<Rect>>> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let laid = if self.0.attr("ChromeAXNodeId").is_some() { self.laid(&units) } else { Vec::new() };
+        let out = ranges
+            .iter()
+            .map(|&(a, b)| {
+                if laid.is_empty() {
+                    return self.bounds(a, b);
                 }
-            }
+                let mut lines: Vec<Rect> = Vec::new();
+                for r in laid.iter().flat_map(|l| l.place(a, b)) {
+                    match lines.last_mut() {
+                        // Partly bold: two runs on one line.
+                        Some(l) if (l.y - r.y).abs() < r.h * 0.5 => l.w = (l.x + l.w).max(r.x + r.w) - l.x,
+                        _ => lines.push(r),
+                    }
+                }
+                lines
+            })
+            .collect();
+        self.text().is_some_and(|t| crate::loose(&t).trim_end() == crate::loose(text).trim_end()).then_some(out)
+    }
+
+    /// The runs of plain text that can be written over at once, as (start, length): a mention, a link, bold words and each
+    /// paragraph are runs of their own. Only Chromium tells them; elsewhere fixes are quick to write one by one.
+    pub fn pieces(&self) -> Vec<(usize, usize)> {
+        if self.0.attr("ChromeAXNodeId").is_none() {
+            return Vec::new();
         }
-        let _ = row;
-        let line_of = |i: usize| breaks.iter().rposition(|&s| s <= i).unwrap_or(0);
-        let (la, lb) = (line_of(a), line_of(b.saturating_sub(1).max(a)));
-        if la != lb {
-            return None;   // spans lines: bounds() asks character by character
-        }
-        let from = breaks[la];
-        let x = pos.x + width(&run[from..a]);
-        Some(CGRect { origin: CGPoint { x, y: pos.y + la as f64 * line_h }, size: CGSize { w: width(&run[a..b]), h: line_h } })
+        self.runs().into_iter().map(|(_, at, len)| (at, len)).collect()
+    }
+
+    /// The caret, or the selection's end, as the app counts.
+    pub fn caret(&self) -> Option<usize> {
+        self.0.attr("AXSelectedTextRange").and_then(|v| ax_value::<CFRange>(&v, AX_RANGE)).map(|r| (r.location + r.length).max(0) as usize)
     }
 
     /// Bounds of a range inside one text run, asked of the run (Chromium): it answers the same box for any range, so
@@ -676,6 +750,27 @@ impl Element {
         }
     }
 
+    /// Selects `[start, end)` of the text `before`, which reads as `original`; the range as the app counts it, which can
+    /// differ after a line break, an emoji or a mention.
+    fn find(&self, before: &str, start: usize, end: usize, original: &str) -> Option<(usize, usize)> {
+        let try_at = |d: isize| {
+            let (a, b) = (start.checked_add_signed(d)?, end.checked_add_signed(d)?);
+            (self.select(a, b) && self.selected_is(original, (a, b))).then_some((a, b))
+        };
+        if let Some(at) = try_at(0) {
+            return Some(at);
+        }
+        // What a window around the words reads as says how far off the app counts.
+        let (from, to) = (start.saturating_sub(40), (end + 40).min(before.encode_utf16().count()));
+        if self.select(from, to) {
+            let near = self.0.attr("AXSelectedText").and_then(|v| v.string());
+            if let Some(at) = near.and_then(|n| crate::shift_in(before, start, end, &n, from)).filter(|d| *d != 0).and_then(try_at) {
+                return Some(at);
+            }
+        }
+        crate::shifts(before, start).into_iter().filter(|d| *d != 0).find_map(try_at)
+    }
+
     /// A web page's field (Chromium, Electron, WebKit): its value is a flattening of its content; setting it whole would
     /// lose line breaks and formatting.
     fn is_web(&self) -> bool {
@@ -727,19 +822,22 @@ impl Element {
         // An editable web block may read with a trailing line break of its own: compared without it.
         let want = crate::loose(&expected).trim_end().to_string();
         let wait_for = |ms: u64| {
-            for _ in 0..(ms / 30).max(1) {
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            loop {
                 if self.text().is_some_and(|t| crate::loose(&t).trim_end() == want) {
                     return true;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(30));
+                if std::time::Instant::now() >= until {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(12));
             }
-            false
         };
         let mut tried = Vec::new();
-        let at = crate::shifts(&before, start).into_iter().find_map(|d| {
-            let (a, b) = (start.checked_add_signed(d)?, end.checked_add_signed(d)?);
-            (self.select(a, b) && self.selected_is(original, (a, b))).then_some((a, b))
-        });
+        let at = self.find(&before, start, end, original);
+        let mut pid = 0;
+        unsafe { AXUIElementGetPid(self.0 .0, &mut pid) };
+        let chromium = self.0.attr("ChromeAXNodeId").is_some();
         let selected = at.is_some();
         tried.push(format!("select:{selected}"));
         if let Some((sa, sb)) = at {
@@ -749,7 +847,7 @@ impl Element {
             if self.text().as_deref() != Some(before.as_str()) || !self.selected_is(original, (sa, sb)) {
                 return Err("the field changed before the fix was written".into());
             }
-            if self.0.attr("ChromeAXNodeId").is_none() {
+            if !chromium {
                 // WebKit (Safari, Mail, web views) takes no selected text: its text operation replaces the selection's
                 // marker range in place, keeping the rest of the content (line breaks, formatting) as it was.
                 if self.text().as_deref() == Some(before.as_str()) && self.select(sa, sb) && self.selected_is(original, (sa, sb)) {
@@ -776,15 +874,24 @@ impl Element {
             if !self.selected_is(original, (sa, sb)) {
                 return Err("the field changed before the fix was written".into());
             }
-            let s = Cf::str(with);
-            let set = self.0.set("AXSelectedText", s.0);
-            tried.push(format!("selected-text:{set}"));
-            if set && wait_for(150) {
-                return Ok(());
+            // (With nobody asking, there is no other way: tried every time.)
+            let deaf = chromium && by_hand && DEAF.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&pid);
+            if !deaf {
+                let s = Cf::str(with);
+                let set = self.0.set("AXSelectedText", s.0);
+                tried.push(format!("selected-text:{set}"));
+                if set && wait_for(150) {
+                    return Ok(());
+                }
             }
             if by_hand && self.text().as_deref() == Some(before.as_str()) && self.has_focus() && self.select(sa, sb) && self.selected_is(original, (sa, sb)) {
                 tried.push("paste".into());
                 if paste(with, || wait_for(1500)) {
+                    if chromium && !deaf {
+                        let mut d = DEAF.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        d.retain(|p| *p != pid);
+                        d.push(pid);
+                    }
                     return Ok(());
                 }
             }

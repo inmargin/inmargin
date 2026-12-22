@@ -78,7 +78,7 @@ pub async fn check(origin: &config::Origin, text: &str, app: &str, language: Opt
         origin,
         "/v1/check",
         &without_nulls(serde_json::json!({ "text": text, "app": app, "language": language, "native_language": c.native_language, "hint_language": c.hint_language, "context": context })),
-        Duration::from_secs(30),
+        Duration::from_secs(20),
     )
     .await?;
     r.in_context = context.is_some();

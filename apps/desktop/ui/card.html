@@ -33,7 +33,9 @@
   // From the corner: the panel, with everything, how the text sounds and other versions of it; or, in an empty message
   // field, answers to choose from. Actions go back to the app being written in.
   const card = document.getElementById("card"), $ = (id) => document.getElementById(id);
-  const act = (n, action) => invoke("card_action", { n, action }).catch((e) => console.warn(e));
+  // By its words: what was number 2 when this was drawn may be another one by now.
+  const said = (n) => { const i = (view.issue?.[0] === n ? view.issue : view.issues.find(([k]) => k === n))[1]; return { start: i.start, end: i.end, fix: i.fix }; };
+  const act = (n, action) => invoke("card_action", { ...said(n), action }).catch((e) => console.warn(e));
   const name = (i) => t(`c_${i.category}` in STRINGS.en ? `c_${i.category}` : "c_other");
   const dot = (i) => `<i class="dot${i.severity === "suggestion" ? " soft" : ""}"></i>`;
   const kbd = (k) => `<kbd>${keys(k)}</kbd>`;
@@ -43,7 +45,7 @@
   const dict = (n, term) => (term ? `<button class="btn gh dict" data-n="${n}" data-a="dictionary">${esc(t("d_dict", { term }))}</button>` : "");
   const addTerm = (b) => {
     b.disabled = true;
-    invoke("card_action", { n: Number(b.dataset.n), action: "dictionary" }).catch((e) => { b.disabled = false; b.textContent = t("d_dict_failed"); b.title = e; });
+    invoke("card_action", { ...said(Number(b.dataset.n)), action: "dictionary" }).catch((e) => { b.disabled = false; b.textContent = t("d_dict_failed"); b.title = e; });
   };
   const hidden = (v, i) => v.hint && i.action === "none";
   const measure = () => requestAnimationFrame(() => invoke("card_height", { h: Math.ceil(card.getBoundingClientRect().height) }));
@@ -76,7 +78,7 @@
     const status = v.status === "checking" ? t("d_checking") : v.status === "typing" ? t("d_typing") : v.status === "failed" ? t("d_failed") : "";
     card.innerHTML = `
       <div class="top"><h2>${count ? tn("d_look", count) : v.status === "checked" ? t("d_good") : "InMargin"}</h2>${close}</div>
-      ${status ? `<p class="why">${status}</p>` : ""}${v.tone ? `<p class="why">${t("d_tone")}: ${esc(v.tone)}</p>` : ""}
+      ${v.refused ? `<p class="why" role="alert">${esc(t("d_refused", { app: v.app_name || t("d_this_app") }))}</p>` : ""}${status ? `<p class="why">${status}</p>` : ""}${v.tone ? `<p class="why">${t("d_tone")}: ${esc(v.tone)}</p>` : ""}
       ${count ? `<div class="list">${v.issues.map(([n, i]) => `<div class="line">${dot(i)}<span>${hidden(v, i) ? esc(i.hint) : diff(i.original, i.fix)}${i.category === "tone" || i.category === "context" || i.action === "revealed" ? `<p class="why">${esc(hidden(v, i) ? "" : i.explanation)}</p>` : `<small>${name(i)}</small>`}${dict(n, v.terms[n])}</span>${hidden(v, i) ? btn(n, "reveal", t("d_show"), { gh: false }) : btn(n, "accept", t("d_fix"), { gh: false })}<button class="x" data-n="${n}" data-a="dismiss" title="${t("d_ignore")}" aria-label="${t("d_ignore")}">×</button></div>`).join("")}</div>
         ${v.hint || count < 2 ? "" : `<div class="acts"><button class="btn pri" id="all">${t("d_fix_all")}</button></div>`}` : ""}
       ${v.status === "checked" ? `<div class="part"><div class="seg" role="group">${TONES.map((x) => `<button data-tone="${x}" aria-pressed="${x === tone}">${t(`d_v_${x}`)}</button>`).join("")}</div>

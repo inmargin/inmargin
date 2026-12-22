@@ -61,13 +61,15 @@ const BROWSERS: [&str; 26] = [
     "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "arc.exe", "vivaldi.exe", "opera.exe", "zen.exe",
 ];
 
-/// How long a pause in typing must last before a check, for a `check` setting: none when asked by the shortcut.
-pub fn pause_for(check: &str) -> std::time::Duration {
-    std::time::Duration::from_millis(match check {
-        "later" => 3000,
-        "shortcut" => 0,
-        _ => 900,
-    })
+/// How long a pause in typing must last before a check, for a `check` setting: in the middle of a word, and after one
+/// (a space, a full stop). None when asked by the shortcut.
+pub fn pause_for(check: &str) -> (std::time::Duration, std::time::Duration) {
+    let (word, after) = match check {
+        "later" => (3000, 3000),
+        "shortcut" => (0, 0),
+        _ => (700, 400),
+    };
+    (std::time::Duration::from_millis(word), std::time::Duration::from_millis(after))
 }
 
 pub fn is_browser(id: &str) -> bool {

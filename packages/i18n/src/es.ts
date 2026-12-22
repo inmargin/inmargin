@@ -60,6 +60,7 @@ export const es: Record<keyof typeof en, string> = {
   d_use: "Usar esta versión",
   d_writing: "Escribiendo…",
   d_write_failed: "No se pudo escribir. Inténtalo de nuevo.",
+  d_refused: "{app} no aceptó todos los cambios. Lo que falta está aquí: inténtalo de nuevo.",
   d_tone: "Cómo suena",
   d_pause_in: "Pausar en {app}",
   d_this_app: "esta app",

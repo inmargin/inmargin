@@ -113,9 +113,187 @@ fn write_delay() {
     }
 }
 
-/// Text as two APIs may each tell it, made comparable: line breaks as one `\n`, typographic quotes as plain ones.
+/// Text as two APIs may each tell it, made comparable: line breaks as one `\n`, typographic quotes as plain ones,
+/// no-break spaces (a rich editor's own) as spaces.
 pub fn loose(s: &str) -> String {
-    s.replace("\r\n", "\n").replace('\r', "\n").replace(['‘', '’'], "'").replace(['“', '”'], "\"")
+    s.replace("\r\n", "\n").replace('\r', "\n").replace('\u{a0}', " ").replace(['‘', '’'], "'").replace(['“', '”'], "\"")
+}
+
+/// A UTF-16 unit without its typography, as `loose` compares.
+fn plain(u: u16) -> u16 {
+    match u {
+        0x00a0 => 0x20,
+        0x2018 | 0x2019 => 0x27,
+        0x201c | 0x201d => 0x22,
+        _ => u,
+    }
+}
+
+/// How far an app's selection is from its text's offsets, told by what a window around the words read when selected:
+/// `near` was selected from `from` on, the words are at `[start, end)` of `live`. An emoji or a mention can count
+/// differently in each. Of several places that read the same, the one with the same text around it; None when there is
+/// none, or no telling which.
+#[allow(dead_code)]
+pub(crate) fn shift_in(live: &str, start: usize, end: usize, near: &str, from: usize) -> Option<isize> {
+    let units = |s: &str| s.encode_utf16().map(plain).collect::<Vec<u16>>();
+    let (live, near) = (units(live), units(near));
+    let want = live.get(start..end).filter(|w| !w.is_empty())?;
+    let around = |at: usize| {
+        let before = near[..at].iter().rev().zip(live[..start].iter().rev()).take(12).take_while(|(a, b)| a == b).count();
+        let after = near[at + want.len()..].iter().zip(&live[end..]).take(12).take_while(|(a, b)| a == b).count();
+        before + after
+    };
+    let mut places: Vec<(usize, usize)> = (0..=near.len().checked_sub(want.len())?).filter(|&a| near[a..a + want.len()] == *want).map(|a| (around(a), a)).collect();
+    places.sort_by_key(|p| std::cmp::Reverse(p.0));
+    match places.as_slice() {
+        [(a, _), (b, _), ..] if a == b => None,
+        [(_, at), ..] => Some((from + at) as isize - start as isize),
+        [] => None,
+    }
+}
+
+/// A change to a field: `[start, end)` of its text, which reads as the first string, becomes the second.
+pub type Edit = (usize, usize, String, String);
+
+/// The edits (by index, in the text's order) that can be written at once: those inside one piece of the text, with
+/// nothing but plain words between them. Across pieces there may be a mention, a link, a line break, that writing over
+/// would flatten.
+fn grouped(text: &str, edits: &[Edit], pieces: &[(usize, usize)]) -> Vec<Vec<usize>> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let piece = |e: &Edit| {
+        let there = units.get(e.0..e.1).is_some_and(|u| u.iter().copied().eq(e.2.encode_utf16()));
+        pieces.iter().position(|(at, len)| there && e.0 >= *at && e.1 <= at + len)
+    };
+    let mut order: Vec<usize> = (0..edits.len()).collect();
+    order.sort_by_key(|&n| edits[n].0);
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for n in order {
+        match out.last_mut() {
+            Some(g) if piece(&edits[n]).is_some() && piece(&edits[g[0]]) == piece(&edits[n]) && edits[g[g.len() - 1]].1 <= edits[n].0 => g.push(n),
+            _ => out.push(vec![n]),
+        }
+    }
+    out
+}
+
+/// Several edits of one piece as a single one.
+fn merged(text: &str, edits: &[&Edit]) -> Edit {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let (start, end) = (edits[0].0, edits[edits.len() - 1].1);
+    let (mut with, mut at) = (Vec::new(), start);
+    for e in edits {
+        with.extend_from_slice(&units[at..e.0]);
+        with.extend(e.3.encode_utf16());
+        at = e.1;
+    }
+    (start, end, String::from_utf16_lossy(&units[start..end]), String::from_utf16_lossy(&with))
+}
+
+/// Where a caret at `at` is once `edits` are written: after the fix, when it was inside the words.
+fn caret_after(at: usize, edits: &[&Edit]) -> usize {
+    edits.iter().fold(at as isize, |c, (start, end, _, with)| {
+        let len = with.encode_utf16().count();
+        if *end <= at { c + len as isize - (end - start) as isize } else if *start < at { c + (start + len) as isize - at as isize } else { c }
+    }).max(0) as usize
+}
+
+/// How long an app that takes nothing is insisted on.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// Whether an edit is in `text`, where it was to go.
+fn landed(text: &str, (start, _, original, with): &Edit) -> bool {
+    let units: Vec<u16> = text.encode_utf16().map(plain).collect();
+    let reads = |s: &str| units.get(*start..).is_some_and(|u| u.starts_with(&s.encode_utf16().map(plain).collect::<Vec<_>>()));
+    // "discuss about" → "discuss": the words as they were also start with the fix.
+    reads(with) && !(original.len() > with.len() && reads(original))
+}
+
+/// Whether a write that failed had already sent something to the app (pasted, typed, set).
+fn sent(why: &str) -> bool {
+    ["paste", "typed", "replacesel", "text-operation:true", "selected-text:true", "value:true", "something else"].iter().any(|w| why.contains(w))
+}
+
+/// Writes one edit. Tried again only when nothing was sent to the app: a busy one may still take what it was sent, and
+/// it would be there twice. That is waited for instead; Err(true) when it never showed, so nothing else can be written.
+fn put(el: &Element, e: &Edit) -> Result<(), (bool, String)> {
+    let once = || el.replace(e.0, e.1, &e.2, &e.3);
+    let why = match once() {
+        Err(why) if !sent(&why) => {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            match once() {
+                Ok(()) => return Ok(()),
+                Err(why) => why,
+            }
+        }
+        Err(why) => why,
+        Ok(()) => return Ok(()),
+    };
+    if !sent(&why) {
+        return Err((false, why));
+    }
+    for _ in 0..10 {
+        if el.text().is_some_and(|t| landed(&t, e)) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Err((true, why))
+}
+
+/// Writes `edits` into the field, as few writes as can be, last first so the others keep their place; one that isn't
+/// taken doesn't stop the others. The caret goes back to where the person had it, unless they typed meanwhile. What
+/// became of each, in the order given.
+pub fn apply(el: &Element, edits: &[Edit]) -> Vec<Result<(), String>> {
+    let mut out: Vec<Result<(), String>> = edits.iter().map(|_| Err("no text".into())).collect();
+    let Some(before) = el.text() else { return out };
+    let caret = el.caret();
+    let pieces = if edits.len() > 1 { el.pieces() } else { Vec::new() };
+    let until = std::time::Instant::now() + PATIENCE;
+    let mut stop: Option<String> = None;
+    for group in grouped(&before, edits, &pieces).into_iter().rev() {
+        if group.len() > 1 && stop.is_none() {
+            let (start, end, original, with) = merged(&before, &group.iter().map(|&n| &edits[n]).collect::<Vec<_>>());
+            match put(el, &(start, end, original, with)) {
+                Ok(()) => {
+                    group.iter().for_each(|&n| out[n] = Ok(()));
+                    continue;
+                }
+                Err((true, why)) => stop = Some(why),
+                Err(_) => {}
+            }
+        }
+        for &n in group.iter().rev() {
+            if std::time::Instant::now() > until {
+                stop.get_or_insert_with(|| "the app is too slow".into());
+            }
+            if let Some(why) = &stop {
+                out[n] = Err(why.clone());
+                continue;
+            }
+            out[n] = put(el, &edits[n]).map_err(|(lost, why)| {
+                if lost {
+                    stop = Some(why.clone());
+                }
+                why
+            });
+        }
+    }
+    let written: Vec<&Edit> = edits.iter().zip(&out).filter(|(_, r)| r.is_ok()).map(|(e, _)| e).collect();
+    // (Nothing written: the words may have been left selected, and the next key would erase them.)
+    if let Some(at) = caret {
+        let mut want: Vec<u16> = before.encode_utf16().collect();
+        let mut last_first = written.clone();
+        last_first.sort_by_key(|e| std::cmp::Reverse(e.0));
+        for (start, end, _, with) in last_first {
+            if *end <= want.len() {
+                want.splice(*start..*end, with.encode_utf16());
+            }
+        }
+        if el.text().is_some_and(|t| loose(&t).trim_end() == loose(&String::from_utf16_lossy(&want)).trim_end()) {
+            el.caret_to(caret_after(at, &written));
+        }
+    }
+    out
 }
 
 /// Where the words to replace are in the field's text now (UTF-16 offsets): `[start, end)` if they are still there,
@@ -124,7 +302,7 @@ pub fn loose(s: &str) -> String {
 pub fn relocate(live: &str, start: usize, end: usize, original: &str) -> Option<(usize, usize)> {
     let units: Vec<u16> = live.encode_utf16().collect();
     let want: Vec<u16> = original.encode_utf16().collect();
-    let holds = |a: usize| a + want.len() <= units.len() && units[a..a + want.len()] == want[..];
+    let holds = |a: usize| a + want.len() <= units.len() && units[a..a + want.len()].iter().zip(&want).all(|(x, y)| plain(*x) == plain(*y));
     if end == start + want.len() && holds(start) {
         return Some((start, end));
     }
@@ -161,6 +339,39 @@ mod tests {
         assert_eq!(relocate("I am here", 0, 4, "I is"), None, "gone: nothing is written");
         // UTF-16: after an emoji.
         assert_eq!(relocate("😀 I is", 3, 7, "I is"), Some((3, 7)));
+    }
+
+    #[test]
+    fn fixes_of_one_piece_are_written_at_once() {
+        let text = "I'm agree with teh plan @Ana it depend of you";
+        let e = |from: &str, to: &str| { let s = text.find(from).unwrap(); (s, s + from.len(), from.to_string(), to.to_string()) };
+        let edits = [e("depend of", "depends on"), e("I'm agree", "I agree"), e("teh", "the")];
+        let pieces = [(0, 24), (24, 4), (28, 17)];
+        assert_eq!(grouped(text, &edits, &pieces), vec![vec![1, 2], vec![0]], "not over the mention");
+        assert_eq!(merged(text, &[&edits[1], &edits[2]]), (0, 18, "I'm agree with teh".into(), "I agree with the".into()));
+        assert_eq!(grouped(text, &edits, &[]).len(), 3, "an app that tells no pieces: one by one");
+        let all: Vec<&Edit> = edits.iter().collect();
+        assert_eq!(caret_after(text.len(), &all), text.len() - 2 + 1);
+        assert_eq!((caret_after(0, &all), caret_after(12, &all)), (0, 10));
+    }
+
+    #[test]
+    fn a_change_that_came_late_is_not_written_twice() {
+        let e = |original: &str, with: &str| (3, 3 + original.len(), original.to_string(), with.to_string());
+        assert!(landed("We discuss it", &e("discuss about", "discuss")));
+        assert!(!landed("We discuss about it", &e("discuss about", "discuss")));
+        assert!(landed("We explain it to me", &e("explain", "explain it to")));
+        assert!(!landed("We explain me", &e("explain", "explain it to")));
+    }
+
+    #[test]
+    fn a_selection_that_counts_an_emoji_otherwise() {
+        // The app's text has the emoji's name; its selection counts it as one character.
+        let live = "ok :smile: teh plan and teh end";
+        assert_eq!(shift_in(live, 11, 14, "k _ teh plan and teh end", 1), Some(-6));
+        assert_eq!(shift_in(live, 24, 27, "k _ teh plan and teh end", 1), Some(-6), "the second one, by what is around it");
+        assert_eq!(shift_in("teh teh", 0, 3, "nothing", 0), None);
+        assert_eq!(relocate("I'm\u{a0}in", 0, 6, "I'm in"), Some((0, 6)));
     }
 
     #[test]
@@ -284,6 +495,9 @@ mod other {
         pub fn caret_to(&self, _at: usize) {}
         pub fn conversation(&self) -> Option<String> { None }
         pub fn bounds(&self, _start: usize, _end: usize) -> Vec<Rect> { Vec::new() }
+        pub fn bounds_all(&self, _text: &str, _ranges: &[(usize, usize)]) -> Option<Vec<Vec<Rect>>> { None }
+        pub fn pieces(&self) -> Vec<(usize, usize)> { Vec::new() }
+        pub fn caret(&self) -> Option<usize> { None }
         pub fn replace(&self, _start: usize, _end: usize, _original: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
         pub fn replace_quietly(&self, _start: usize, _end: usize, _original: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }
         pub fn replace_all(&self, _current: &str, _with: &str) -> Result<(), String> { Err("not a Mac".into()) }

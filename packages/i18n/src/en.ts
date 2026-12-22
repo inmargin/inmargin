@@ -60,6 +60,7 @@ export const en = {
   d_use: "Use this version",
   d_writing: "Writing it…",
   d_write_failed: "Couldn’t write it. Try again.",
+  d_refused: "{app} didn’t take every change. What is left is here: try again.",
   d_tone: "How it sounds",
   d_pause_in: "Pause in {app}",
   d_this_app: "this app",

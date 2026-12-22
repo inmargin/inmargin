@@ -352,6 +352,9 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
             // A fix made by itself: the words as they were written, and not marked again.
             let (start, end, fix, original) = c.field.undo_of(n).ok_or("that fix is gone")?;
             let (el, pid, id) = (c.el.clone(), c.focus.pid, c.focus.id);
+            // Its own words, to find it again: an answer that comes meanwhile lists the issues anew.
+            let i = c.field.issues()[n].clone();
+            one_at_a_time(&s)?;
             s.card = None;
             s.applying = true;
             drop(s);
@@ -361,7 +364,9 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
             s.applying = false;
             if done.is_ok() {
                 if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
-                    c.field.undo(n);
+                    if let Some(n) = c.field.at(i.start, i.end, &i.fix) {
+                        c.field.undo(n);
+                    }
                 }
             }
             drop(s);
@@ -370,21 +375,8 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
         "accept" => {
             // Written into the field first; the issue counts as applied only once the field took it.
             let (start, end, original, fix) = c.field.fix_of(n).ok_or("that issue is gone")?;
-            let (el, pid, id) = (c.el.clone(), c.focus.pid, c.focus.id);
-            s.card = None;
-            s.applying = true;
             drop(s);
-            refocus(pid);
-            let done = el.replace(start, end, &original, &fix);
-            let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.applying = false;
-            if done.is_ok() {
-                if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
-                    c.field.accept(n);
-                }
-            }
-            drop(s);
-            done.map_err(|e| format!("{} didn't take the change ({e})", ax::bundle_of(pid)))?;
+            write_fixes(app, state, vec![(start, end, original, fix)])?;
         }
         _ => return Err(format!("unknown action {action}")),
     }
@@ -423,40 +415,62 @@ pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), Strin
 
 /// Applies every open fix, last first so the earlier ones keep their place in the text.
 pub fn fix_all(app: &AppHandle, state: &Shared) -> Result<usize, String> {
-    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let c = s.current.as_mut().ok_or("no field")?;
-    let mut edits: Vec<(usize, (usize, usize, String, String))> = c.field.open_issues().filter_map(|(n, _)| Some((n, c.field.fix_of(n)?))).collect();
-    edits.sort_by_key(|(_, (start, ..))| std::cmp::Reverse(*start));
-    let (el, pid, id) = (c.el.clone(), c.focus.pid, c.focus.id);
-    s.card = None;
-    s.applying = true;
+    let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let c = s.current.as_ref().ok_or("no field")?;
+    let edits = c.field.open_issues().filter_map(|(n, _)| c.field.fix_of(n)).collect();
     drop(s);
-    refocus(pid);
-    let mut failed = None;
-    let mut done = Vec::new();
-    for (n, (start, end, original, fix)) in &edits {
-        match el.replace(*start, *end, original, fix) {
-            Ok(()) => done.push(*n),
-            Err(e) => {
-                failed = Some(e);
-                break;
-            }
-        }
-    }
-    {
+    write_fixes(app, state, edits)
+}
+
+/// Writes fixes into the current field. Each counts as applied only once the field took it; when it didn't take them all,
+/// the panel opens with what is left and says so.
+fn write_fixes(app: &AppHandle, state: &Shared, mut edits: Vec<ax::Edit>) -> Result<usize, String> {
+    // Last first: an earlier issue keeps its place when a later one is applied.
+    edits.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    let (el, pid, id) = {
         let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        s.applying = false;
-        // Last first, as written: an earlier issue keeps its place when a later one is applied.
-        if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
-            for n in &done {
-                c.field.accept(*n);
+        one_at_a_time(&s)?;
+        let at = s.current.as_ref().map(|c| (c.el.clone(), c.focus.pid, c.focus.id)).ok_or("no field")?;
+        s.card = None;
+        s.applying = true;
+        at
+    };
+    refocus(pid);
+    let results = ax::apply(&el, &edits);
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    s.applying = false;
+    let failed = results.iter().find_map(|r| r.as_ref().err()).cloned();
+    let done = results.iter().filter(|r| r.is_ok()).count();
+    if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
+        for ((start, end, _, fix), _) in edits.iter().zip(&results).filter(|(_, r)| r.is_ok()) {
+            if let Some(n) = c.field.at(*start, *end, fix) {
+                c.field.accept(n);
             }
         }
     }
+    if failed.is_some() {
+        refused(&mut s, id);
+    }
+    drop(s);
     engine::paint(app, state);
     match failed {
-        Some(e) => Err(format!("{} didn't take every change ({e})", ax::bundle_of(pid))),
-        None => Ok(done.len()),
+        Some(e) => {
+            eprintln!("fix: {} took {done} of {} ({e})", ax::bundle_of(pid), edits.len());
+            Err(format!("{} didn't take every change ({e})", ax::bundle_of(pid)))
+        }
+        None => Ok(done),
+    }
+}
+
+/// Two writes at once (a double click) would write twice, or into each other.
+fn one_at_a_time(s: &engine::State) -> Result<(), String> {
+    if s.applying { Err("still writing the last one".into()) } else { Ok(()) }
+}
+
+/// Says, in the panel, that the app didn't take a change.
+fn refused(s: &mut engine::State, id: u64) {
+    if let Some(frame) = s.current.as_ref().filter(|c| c.focus.id == id).and_then(|c| c.focus.frame) {
+        s.card = Some(Card { refused: true, ..Card::panel(frame) });
     }
 }
 
@@ -494,7 +508,8 @@ pub fn use_text(app: &AppHandle, state: &Shared, text: &str, target: &str) -> Re
     if engine::target(c) != target {
         return Err("the text changed since this version was written".into());
     }
-    let (el, pid, base) = (c.el.clone(), c.focus.pid, c.field.text().to_string());
+    one_at_a_time(&s)?;
+    let (el, pid, id, base) = (c.el.clone(), c.focus.pid, c.focus.id, c.field.text().to_string());
     s.card = None;
     s.applying = true;
     drop(s);
@@ -505,9 +520,11 @@ pub fn use_text(app: &AppHandle, state: &Shared, text: &str, target: &str) -> Re
         let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.applying = false;
         if done.is_ok() {
-            if let Some(c) = s.current.as_mut() {
+            if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
                 c.field.adopt(text, std::time::Instant::now());
             }
+        } else {
+            refused(&mut s, id);
         }
     }
     done.map_err(|e| format!("the app didn't take the change ({e})"))?;
@@ -735,7 +752,9 @@ fn refocus(pid: i32) {
 }
 
 #[tauri::command]
-async fn card_action(app: AppHandle, state: State<'_, Shared>, n: usize, action: String) -> Result<(), String> {
+async fn card_action(app: AppHandle, state: State<'_, Shared>, start: usize, end: usize, fix: String, action: String) -> Result<(), String> {
+    // By its words, not its number: the list may have changed since the page drew it.
+    let n = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().and_then(|c| c.field.at(start, end, &fix)).ok_or("that issue is gone")?;
     let st = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || act(&app, &st, n, &action)).await.map_err(|e| e.to_string())?
 }
@@ -743,6 +762,7 @@ async fn card_action(app: AppHandle, state: State<'_, Shared>, n: usize, action:
 pub fn use_rewrite(app: &AppHandle, state: &Shared) -> Result<(), String> {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let c = s.current.as_ref().ok_or("no field")?;
+    one_at_a_time(&s)?;
     let text = c.field.rewrite.clone().ok_or("no rewrite")?;
     let (el, pid, base) = (c.el.clone(), c.focus.pid, c.field.text().to_string());
     s.card = None;

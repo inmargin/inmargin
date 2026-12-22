@@ -5,7 +5,7 @@ name: Desktop test
 on:
   workflow_dispatch:
     inputs:
-      fields: { description: "Which of the lab's fields to test", default: "native textarea editable chrome-editable chrome-textarea chrome-prompt" }
+      fields: { description: "Which of the lab's fields to test", default: "native textarea editable chrome-editable chrome-textarea chrome-prompt chrome-slack" }
 
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
       - name: End to end
         timeout-minutes: 25
         env:
-          FIELDS: ${{ inputs.fields || 'native textarea editable chrome-editable chrome-textarea chrome-prompt' }}
+          FIELDS: ${{ inputs.fields || 'native textarea editable chrome-editable chrome-textarea chrome-prompt chrome-slack' }}
         run: scripts/mac-test.sh e2e $FIELDS
       - uses: actions/upload-artifact@v4
         if: always()
