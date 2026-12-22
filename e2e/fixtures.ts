@@ -17,7 +17,7 @@ export async function signUp(page: Page, email: string) {
   await page.getByLabel("Name").fill("E2E");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button").click();
+  await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByRole("link", { name: "Home" })).toBeVisible();
 }
 
