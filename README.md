@@ -100,9 +100,9 @@ The model is any OpenAI-compatible API (`LLM_BASE_URL`, `LLM_MODEL`, a comma-sep
 told lives in text files, [`packages/checker/prompts`](packages/checker/prompts): put your own versions in a folder and
 point `PROMPTS_DIR` there to change how strict it is, what it flags, or the voice of its hints, without forking.
 
-"Forgot your password?" emails a link through [Resend](https://resend.com): `RESEND_API_KEY` and `MAIL_FROM` (an address
-of a domain verified there) on the identity provider. Without them nothing is sent: a dev server prints the link in its
-log, a production one says the email couldn't be sent.
+"Forgot your password?" emails a link through Cloudflare Email Sending: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
+and `EMAIL_FROM` (an address on a domain onboarded there) on the identity provider. Without them nothing is sent: a dev
+server prints the link in its log, a production one says the email couldn't be sent.
 
 ## Know how it is going
 
