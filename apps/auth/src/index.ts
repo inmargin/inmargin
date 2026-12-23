@@ -76,12 +76,18 @@ async function liveQuery(c: Context) {
   return to.pathname === "/sign-in" ? to.search.slice(1) : q;
 }
 
+/** A password field with a button that shows what was typed. The button is outside the label, so the field is still named
+ * by the label alone; `page` turns it on (it starts hidden: without a script it would do nothing). */
+const password = (t: (k: Key) => string, label: Key, autocomplete: string) => `<div class="pw">
+      <label>${t(label)} <input class="field" name="password" type="password" required minlength="8" autocomplete="${autocomplete}"></label>
+      <button type="button" class="btn gh reveal" aria-pressed="false" data-show="${t("a_show")}" data-hide="${t("a_hide")}" hidden>${t("a_show")}</button></div>`;
+
 app.get("/sign-in", (c) => {
   const q = esc(query(c)), l = lang(c), { t } = translator(l);
   return c.html(page(l, "a_signin", `
     <form method="post" action="/sign-in?${q}">
       <label>${t("a_email")} <input class="field" name="email" type="email" required autofocus autocomplete="email"></label>
-      <label>${t("a_password")} <input class="field" name="password" type="password" required minlength="8" autocomplete="current-password"></label>
+      ${password(t, "a_password", "current-password")}
       <button class="btn pri">${t("a_signin")}</button>
     </form>
     <p class="t2 after"><a href="/forgot-password?${q}">${t("a_forgot")}</a></p>
@@ -99,7 +105,7 @@ app.get("/sign-up", (c) => {
     <form method="post" action="/sign-up?${q}">
       <label>${t("a_name")} <input class="field" name="name" autofocus autocomplete="name"></label>
       <label>${t("a_email")} <input class="field" name="email" type="email" required autocomplete="email"></label>
-      <label>${t("a_password_new")} <input class="field" name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+      ${password(t, "a_password_new", "new-password")}
       <button class="btn pri">${t("a_create")}</button>
     </form>
     <p class="t2 after">${t("a_have")} <a href="/sign-in?${q}">${t("a_signin")}</a></p>`, c.req.query("error")));
@@ -152,7 +158,7 @@ app.get("/reset-password", (c) => {
   return c.html(page(l, "a_reset_title", `
     <form method="post" action="/reset-password">
       <input type="hidden" name="token" value="${esc(token)}">
-      <label>${t("a_password_new")} <input class="field" name="password" type="password" required minlength="8" autofocus autocomplete="new-password"></label>
+      ${password(t, "a_password_new", "new-password")}
       <button class="btn pri">${t("a_save_password")}</button>
     </form>`, c.req.query("error")));
 });
