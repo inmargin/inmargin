@@ -43,6 +43,36 @@ pub fn remap(e: Edit, start: usize, end: usize) -> Option<(usize, usize)> {
     }
 }
 
+/// The same character as another app may hand it back: a no-break space is a space, a typographic quote a plain one.
+fn plain(u: u16) -> u16 {
+    match u {
+        0x00a0 => 0x20,
+        0x2018 | 0x2019 => 0x27,
+        0x201c | 0x201d => 0x22,
+        _ => u,
+    }
+}
+
+/// Whether two texts say the same, character for character: rich editors turn spaces into no-break ones and quotes
+/// into typographic ones as they please, and add or drop spaces and line breaks at the end. Offsets are the same in both.
+pub fn alike(a: &str, b: &str) -> bool {
+    a == b || a.trim_end().encode_utf16().map(plain).eq(b.trim_end().encode_utf16().map(plain))
+}
+
+/// Whether a UTF-16 unit is part of a word (half of an emoji isn't).
+pub fn in_word(u: u16) -> bool {
+    char::from_u32(u as u32).is_some_and(char::is_alphanumeric)
+}
+
+/// The sentence around `at`: from the end of the one before to its own full stop (or line break), included.
+pub fn sentence(units: &[u16], at: usize) -> (usize, usize) {
+    let ends = |i: usize| units[i] == 0x0a || (matches!(units[i], 0x2e | 0x21 | 0x3f) && units.get(i + 1).is_none_or(|u| matches!(u, 0x20 | 0x0a | 0xa0)));
+    let at = at.min(units.len());
+    let start = (0..at).rev().find(|&i| ends(i)).map_or(0, |i| i + 1);
+    let end = (at..units.len()).find(|&i| ends(i)).map_or(units.len(), |i| i + 1);
+    (start, end)
+}
+
 pub fn words(s: &str) -> usize {
     s.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count()
 }
@@ -73,6 +103,21 @@ mod tests {
         assert!(checkable("vc viu o email?", true));
     }
     use super::*;
+
+    #[test]
+    fn the_same_text_as_another_app_tells_it() {
+        assert!(alike("I'm in, see you", "I’m in,\u{a0}see you\n"));
+        assert!(!alike("I'm in", "I'm in it"));
+        assert!(!alike("a  b", "a b"), "offsets must be the same");
+    }
+
+    #[test]
+    fn sentences() {
+        let u: Vec<u16> = "One here. Two, v1.5 of it! Three".encode_utf16().collect();
+        assert_eq!(sentence(&u, 3), (0, 9));
+        assert_eq!(sentence(&u, 12), (9, 26));
+        assert_eq!(sentence(&u, 30), (26, 32));
+    }
 
     #[test]
     fn utf16() {

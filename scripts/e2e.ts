@@ -705,6 +705,93 @@ if (FIELDS.includes("native")) {
   await lab("/reset");
 }
 
+// ── Every fix at once, in each kind of field, and a check that keeps up with who goes on typing. In a chat editor as
+// Slack's (chrome-slack) there are a mention and an emoji between the mistakes: they must still be there after.
+for (const field of FIELDS) {
+  console.log(`\n── fix all, and typing on: ${field}`);
+  await door("/settings", { mode: "fix", check: "pause" });
+  const plain = (t?: string) => (t ?? "").replace(/[‘’]/g, "'").replace(/\s/g, " ").trim();
+  const start = async (text: string) => {
+    await lab("/reset");
+    for (let tries = 0, active = ""; tries < 4 && active !== field; tries++) {
+      await door("/front", appOf(field) === CHROME ? { pid: chromePid } : { bundle: LAB_APP });
+      await lab(`/focus?f=${field}`);
+      active = await until(() => lab(`/active?f=${field}`), (a) => a === field, 2500);
+    }
+    await until(() => door("/state"), (s) => s.current?.bundle === appOf(field) && s.current.text.trim() === "", 4000);
+    await lab(`/type?f=${field}&text=${encodeURIComponent(text)}`);
+  };
+  const between = field === "chrome-slack" ? "@Ana :tada: " : "";
+  const bad = (k: number) => `I'm agree with teh plan ${RUN}${k} ${between}but it will depend of the review, please explain me teh rest tomorow`;
+  const good = (k: number) => `I agree with the plan ${RUN}${k} ${between}but it will depend on the review, please explain to me the rest tomorrow`;
+  const results: string[] = [];
+  for (let k = 0; k < 4; k++) {
+    await start(bad(k));
+    await until(() => door("/state"), (s) => s.current?.status === "checked" && s.paint.open >= 6, 20000);
+    let r: any;
+    if (k < 3) r = await door("/fix-all", {});
+    else {
+      // From the panel, pressed twice in a row: written once.
+      await door("/panel", {});
+      await until(() => door("/state"), (s) => s.card_view?.mode === "panel" && !!s.windows.card, 4000);
+      await Bun.sleep(300);   // the page draws it
+      await door("/eval", { label: "card", js: `(() => { const b = document.getElementById("all"), press = () => b.dispatchEvent(new PointerEvent("pointerdown", { button: 0 })); press(); press(); })()` });
+      await Bun.sleep(1500);   // nothing to wait for: a second write would come after the first
+    }
+    const now = await until(() => lab(`/text?f=${field}`), (t) => plain(t) === good(k), 3000);
+    if (plain(now) !== good(k)) results.push(`${JSON.stringify(now)} ${r.error ?? r}`);
+    await until(() => door("/state"), (s) => s.paint.open === 0, 3000);
+    const left = (await door("/state")).paint.open;
+    if (left) results.push(`${left} still marked`);
+  }
+  step("Fix all fixes everything, four times out of four", results.length === 0, results.join(" | "));
+
+  await start(`I'm agree with teh plan ${RUN} on`);
+  await until(() => door("/state"), (s) => s.current?.status !== "typing", 5000);
+  await lab(`/type?f=${field}&text=${encodeURIComponent(" and it will depend of you")}`);
+  const s = await until(() => door("/state"), (s) => /depend of you/.test(plain(s.current?.text)) && s.current.status === "checked" && s.paint.open >= 3, 10000);
+  step("typing on: what was added is checked too", s.current?.status === "checked" && s.paint.open === 3, { status: s.current?.status, open: s.paint.open });
+  // A word that goes on isn't the one that was marked.
+  await start(`We will talk tomorrow ${RUN} teh`);
+  await until(() => door("/state"), (s) => s.current?.status === "checked" && s.paint.open === 1, 10000);
+  await door("/panel", {});
+  await until(() => door("/state"), (s) => s.card_view?.mode === "panel", 3000);
+  await lab(`/type?f=${field}&text=m`);
+  const gone = await until(() => door("/state"), (s) => /tehm$/.test(plain(s.current?.text)) && !s.card, 3000);
+  step("typing takes away what was said of the text before", !gone.card && !gone.current?.issues.some((i: any) => i.original === "teh"), { card: gone.card, issues: gone.current?.issues });
+  await lab("/reset");
+}
+await door("/settings", { mode: "hint", margo: false });
+
+// ── A version over a message with a link, two mentions and an empty line (Slack's): all stay, and it doesn't take long.
+if (FIELDS.includes("chrome-slack")) {
+  console.log("\n── a version over a message with a link and mentions");
+  const slow: number[] = [], wrong: string[] = [];
+  for (let k = 0; k < 4; k++) {
+    const line = `Take a look, it will depend of the review ${RUN}${k} so tell me what you think about something like this`;
+    const better = `Take a look. It will depend on the review ${RUN}${k} so tell me what you think about doing something like this?`;
+    await lab("/reset");
+    for (let tries = 0, active = ""; tries < 4 && active !== "chrome-slack"; tries++) {
+      await door("/front", { pid: chromePid });
+      await lab("/focus?f=chrome-slack");
+      active = await until(() => lab("/active?f=chrome-slack"), (a) => a === "chrome-slack", 2500);
+    }
+    await lab(`/type?f=chrome-slack&text=${encodeURIComponent(`note:${line}`)}`);
+    const s = await until(() => door("/state"), (s) => s.current?.text.includes(line) && s.current.status === "checked", 20000);
+    // Without the invisible characters around the mentions: a model's answer doesn't have them.
+    const text = (s.current?.text ?? "").replaceAll("\ufeff", "").replace(line, better);
+    const t0 = Date.now();
+    const r = await door("/use-version", { text, target: s.current?.target });
+    slow.push(Date.now() - t0);
+    const now = await until(() => lab("/text?f=chrome-slack"), (t) => t.replace(/\s/g, " ").endsWith(better), 3000);
+    const kept = await until(() => lab("/chrome/kept"), (t) => t === "1,2,4", 1500);
+    if (r !== "ok" || !now.replace(/\s/g, " ").endsWith(better) || kept !== "1,2,4") wrong.push(`${r.error ?? r} ${JSON.stringify(now)} ${kept}`);
+  }
+  step("a version changes its words and keeps the link, the mentions and the empty line, four times out of four", wrong.length === 0, wrong.join(" | "));
+  step("…in under two seconds each (a paste lands 250 ms late here)", slow.every((ms) => ms < 2000), slow);
+  await lab("/reset");
+}
+
 // ── Fixes one after another in a browser field: Chromium shows a new selection a moment after taking it, and a fix
 // written by a single quick look failed about half the time on Windows. One try can't tell; six can.
 for (const field of FIELDS.filter((f) => f === "chrome-textarea" || f === "chrome-editable")) {

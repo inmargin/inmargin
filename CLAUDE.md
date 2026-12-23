@@ -40,6 +40,8 @@ Writing coach + language memory. See README.md.
   panel still work. e2e fields: `native textarea editable chrome-editable chrome-textarea chrome-prompt` (the lab opens its own Chrome).
 - **A placeholder isn't text.** Rich editors draw it in CSS inside the field and Chromium reports it as the value: `ax::text`
   (Mac) reads such a field as empty (`EMPTY_CLASSES`). `chrome-prompt` is that field; not checked on Windows yet.
+- **A version writes only the words that differ** in a web field on a Mac (`ax::changes`, last first): over the whole text, Slack's
+  mentions and links would become plain text, and empty lines (the value doesn't tell them) would go. Windows still writes the whole.
 - **Sent = emptied right after Return or a click on a button** (a message box: multi-line, or a one-line field that empties right after Return, as WhatsApp's) (a key and mouse watcher; `ax::button_at` hit-tests the click); clearing a field is not sending. Until a Mac has shown a
   Return press once (`sees_return`), an emptied field counts as sent.
 - **Our floating windows never take the keyboard**: shown with `orderFrontRegardless` and placed with `setFrame` on the
