@@ -505,6 +505,14 @@ pub enum Capture<E> {
 /// excluded) before its focused element is even asked for; then, in a browser, the site (one excluded, or a page
 /// whose address can't be had while some are); then the field (a password field, or one that couldn't be told apart
 /// from one) before its value is. Only a text field that passes all of it is read.
+/// A page of our own web app: the same origin as `web_url` (scheme, host and port).
+fn ours(page: &str, cfg: &config::Config) -> bool {
+    match (url::Url::parse(page), url::Url::parse(&cfg.web_url())) {
+        (Ok(p), Ok(w)) => p.origin() == w.origin(),
+        _ => false,
+    }
+}
+
 pub fn capture<S: Source>(src: &S, cfg: &config::Config, own: i32) -> Capture<S::El> {
     if cfg.paused {
         return Capture::Idle("paused".into());
@@ -521,6 +529,11 @@ pub fn capture<S: Source>(src: &S, cfg: &config::Config, own: i32) -> Capture<S:
     let site = if config::is_browser(&bundle) {
         match src.page(&f, &el) {
             ax::Page::Url(u) => {
+                // Our own web app checks its fields itself (its "try it" box): a second checker there doubles
+                // Margo and the underlines.
+                if ours(&u, cfg) {
+                    return Capture::Idle("our own web app".into());
+                }
                 let site = inmargin_core::site::of(&u);
                 if let Some(x) = site.as_deref().and_then(|h| inmargin_core::site::excluded(h, &cfg.excluded_sites)) {
                     return Capture::Idle(format!("this site is excluded ({x})"));
@@ -1604,6 +1617,15 @@ mod tests {
         // The browser's own fields (its address bar) aren't on a site.
         let f = Fake::new("com.google.Chrome");
         assert!(matches!(capture(&f, &c, 1), Capture::Read(_, (), None)));
+    }
+
+    #[test]
+    fn our_own_web_app_isnt_read() {
+        let c = config::Config { auth_url: "https://auth.inmargin.dev".into(), ..cfg() };
+        let f = on("https://app.inmargin.dev/");
+        assert!(matches!(capture(&f, &c, 1), Capture::Idle(ref w) if w.contains("own web app")));
+        assert_eq!(f.reads.get(), 0);
+        assert!(matches!(capture(&on("https://inmargin.dev/"), &c, 1), Capture::Read(..)), "the site isn't the app");
     }
 
     #[test]
