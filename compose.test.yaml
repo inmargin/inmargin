@@ -52,7 +52,7 @@ services:
     <<: *app
     command: bun apps/auth/src/index.ts
     # Not "production": Better Auth's limit on sign-ups per address is off, since every test signs up from this one.
-    environment: { <<: *env, NODE_ENV: test }
+    environment: { <<: *env, NODE_ENV: test, MAIL_OUTBOX: "1" }
     depends_on: &migrated { migrate: { condition: service_completed_successfully }, redis: { condition: service_started } }
     healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:41710/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
   api:
@@ -86,7 +86,7 @@ services:
     build: ./e2e
     network_mode: service:postgres
     ipc: host
-    environment: { CI: "1" }
+    environment: { CI: "1", INTERNAL_SECRET: test-only-internal }
 
   # A browser on the same localhost as the app, for `playwright-cli attach` or anything that speaks CDP (bin/verify up).
   browser:

@@ -2,6 +2,7 @@
 // its own that the outside never reaches, and only with INTERNAL_SECRET: without one it doesn't even listen.
 import { Hono } from "hono";
 import { timingSafeEqual } from "node:crypto";
+import { outboxFor } from "./mail";
 import { signupsSince } from "./signups";
 
 const SECRET = process.env.INTERNAL_SECRET ?? "";
@@ -17,6 +18,9 @@ internal.get("/internal/signups", async (c) => {
   if (Number.isNaN(since.getTime())) return c.json({ error: "bad_request", message: "since is a date" }, 400);
   return c.json({ items: await signupsSince(since) });
 });
+
+// The emails a test server kept instead of sending them (MAIL_OUTBOX, mail.ts): how tests follow a reset link.
+internal.get("/internal/outbox", (c) => c.json({ items: outboxFor(c.req.query("to") ?? "") }));
 
 export function serveInternal() {
   if (SECRET) Bun.serve({ port: Number(process.env.AUTH_INTERNAL_PORT ?? 41716), hostname: "0.0.0.0", fetch: internal.fetch });

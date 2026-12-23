@@ -41,12 +41,16 @@ const lang = (c: Context) => localeOf({ cookie: c.req.header("cookie"), accept: 
 async function call(c: Context, path: string, body: unknown) {
   const res = await auth.handler(new Request(`${AUTH_URL}/api/auth${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", cookie: c.req.header("cookie") ?? "", origin: AUTH_URL },
+    headers: {
+      "content-type": "application/json", cookie: c.req.header("cookie") ?? "", origin: AUTH_URL,
+      // The language the reset email is written in, and who is asking: better-auth's rate limits are per address.
+      "accept-language": c.req.header("accept-language") ?? "", "x-forwarded-for": c.req.header("x-forwarded-for") ?? "",
+    },
     body: JSON.stringify(body),
   }));
   for (const v of res.headers.getSetCookie()) c.header("set-cookie", v, { append: true });
   const data = (await res.json().catch(() => ({}))) as Record<string, any>;
-  return { ok: res.ok, data };
+  return { ok: res.ok, status: res.status, data };
 }
 
 /** Where a flow goes next: the URL better-auth answered with, or the page itself again with an error. */
@@ -86,7 +90,8 @@ app.get("/sign-in", (c) => {
       ${password(t, "a_password", "current-password")}
       <button class="btn pri">${t("a_signin")}</button>
     </form>
-    <p class="t2 after">${t("a_new")} <a href="/sign-up?${q}">${t("a_signup")}</a></p>`, c.req.query("error")));
+    <p class="t2 after"><a href="/forgot-password?${q}">${t("a_forgot")}</a></p>
+    <p class="t2">${t("a_new")} <a href="/sign-up?${q}">${t("a_signup")}</a></p>`, c.req.query("error")));
 });
 
 app.post("/sign-in", async (c) => {
@@ -115,6 +120,59 @@ app.post("/sign-up", async (c) => {
     if (rows[0]) await keepSource(rows[0].id, source).catch((e) => console.error("sign-up source:", e));
   }
   return next(c, r, `/sign-up?${q}`);
+});
+
+// "Forgot your password?": the email gets a link (better-auth's /reset-password/:token) that comes back to /reset-password
+// with a token. Without the flow it started in: that lives in the tab that asked (the web app keeps its PKCE verifier per
+// tab), and the email is often opened in another. With the new password set, the app is opened and signs in afresh.
+
+/** Back to signing in: the flow this came from, or the app when there is none (the sign-in page alone goes nowhere). */
+const signInHref = (q: string) => esc(q ? `/sign-in?${q}` : ORIGINS[0]!);
+app.get("/forgot-password", (c) => {
+  const q = esc(query(c)), l = lang(c), { t } = translator(l);
+  return c.html(page(l, "a_forgot_title", `
+    <p class="t2">${t("a_forgot_help")}</p>
+    <form method="post" action="/forgot-password?${q}">
+      <label>${t("a_email")} <input class="field" name="email" type="email" required autofocus autocomplete="email"></label>
+      <button class="btn pri">${t("a_send_link")}</button>
+    </form>
+    <p class="t2 after"><a href="${signInHref(query(c))}">${t("a_back")}</a></p>`, c.req.query("error")));
+});
+
+app.post("/forgot-password", async (c) => {
+  const f = await c.req.parseBody(), q = query(c), email = String(f.email ?? "").trim();
+  const r = await call(c, "/request-password-reset", { email, redirectTo: `${AUTH_URL}/reset-password` });
+  if (!r.ok) {
+    if (r.status !== 429) console.error("password reset:", r.status, r.data);
+    return c.redirect(`/forgot-password?${q}${q ? "&" : ""}error=${r.status === 429 ? "TOO_MANY" : "MAIL_FAILED"}`);
+  }
+  const l = lang(c), { t } = translator(l);
+  return c.html(page(l, "a_sent_title", `
+    <p>${rich(l, "a_sent", { email })}</p>
+    <p class="t2 after"><a href="${signInHref(q)}">${t("a_back")}</a></p>`));
+});
+
+app.get("/reset-password", (c) => {
+  const l = lang(c), { t } = translator(l), token = c.req.query("token");
+  if (!token) return c.html(page(l, "a_reset_title", `<p class="t2"><a href="/forgot-password">${t("a_forgot_title")}</a></p>`, c.req.query("error") ?? "INVALID_TOKEN"));
+  return c.html(page(l, "a_reset_title", `
+    <form method="post" action="/reset-password">
+      <input type="hidden" name="token" value="${esc(token)}">
+      ${password(t, "a_password_new", "new-password")}
+      <button class="btn pri">${t("a_save_password")}</button>
+    </form>`, c.req.query("error")));
+});
+
+app.post("/reset-password", async (c) => {
+  const f = await c.req.parseBody(), token = String(f.token ?? "");
+  const r = await call(c, "/reset-password", { newPassword: f.password, token });
+  const l = lang(c), { t } = translator(l);
+  if (r.ok) return c.html(page(l, "a_changed_title", `
+    <p>${t("a_changed")}</p>
+    <a class="btn pri after" href="${esc(ORIGINS[0]!)}">${t("a_open")}</a>`));
+  // A link that no longer works needs a new one; a password too short, another try with the same link.
+  if (r.data.code === "INVALID_TOKEN") return c.redirect("/reset-password?error=INVALID_TOKEN");
+  return c.redirect(`/reset-password?token=${encodeURIComponent(token)}&error=${encodeURIComponent(r.data.code ?? "failed")}`);
 });
 
 // Ends the session here too, or the next sign-in would go straight back in as the same person. Only returns to a
