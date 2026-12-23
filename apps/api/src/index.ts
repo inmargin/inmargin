@@ -40,7 +40,10 @@ app.openapi(routes.getMe, (c) => {
 });
 
 const unavailable = (e: unknown) => {
-  if (e instanceof checker.LlmError) return Response.json({ error: "unavailable", message: e.message }, { status: 503 });
+  if (e instanceof checker.LlmError) {
+    console.error("model:", e.message.slice(0, 200));   // what the provider said, never the text
+    return Response.json({ error: "unavailable", message: e.message }, { status: 503 });
+  }
   throw e;
 };
 

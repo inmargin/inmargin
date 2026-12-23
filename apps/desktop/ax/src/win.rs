@@ -922,6 +922,22 @@ impl Element {
     }
 
     /// Where a range is on screen: one rect per line, logical pixels.
+    /// Where each range of `text` is; None when the field holds another text by now.
+    pub fn bounds_all(&self, text: &str, ranges: &[(usize, usize)]) -> Option<Vec<Vec<Rect>>> {
+        let out = ranges.iter().map(|&(a, b)| self.bounds(a, b)).collect();
+        self.text().is_some_and(|t| Self::same(&t, text)).then_some(out)
+    }
+
+    /// The runs of plain text that can be written over at once: not told apart here.
+    pub fn pieces(&self) -> Vec<(usize, usize)> {
+        Vec::new()
+    }
+
+    /// The caret, or the selection's end.
+    pub fn caret(&self) -> Option<usize> {
+        self.selection().map(|(_, end)| end)
+    }
+
     pub fn bounds(&self, start: usize, end: usize) -> Vec<Rect> {
         let Some(r) = self.range(start, end) else { return self.edit_bounds(start, end) };
         let v = safearray_f64(unsafe { r.GetBoundingRectangles() }.unwrap_or(std::ptr::null_mut()));
@@ -1109,8 +1125,7 @@ impl Element {
     }
 
     fn same(a: &str, b: &str) -> bool {
-        let n = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
-        n(a) == n(b)
+        crate::loose(a) == crate::loose(b)
     }
 
     /// Replaces `[start, end)` with `with`: the range is selected through UI Automation, then replaced with the

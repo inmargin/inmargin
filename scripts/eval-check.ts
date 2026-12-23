@@ -31,6 +31,17 @@ const CASES: Case[] = [
   { text: "hola! te mando el informe mañana xq hoy no llego", language: "es", native: "es", clean: true },
   { text: "Gracias por tu ayuda, nos vemos el lunes.", language: "es", native: "es", clean: true },
   { text: "I assisted to the meeting yesterday and people was happy.", language: "en", native: "es", find: [["assisted to", "attended"], ["people was", "people were"]] },
+  // Names and jargon stay, another language mixed in is left alone, a form entry is not a sentence, and the slips
+  // around them are still found.
+  { text: "can you ask Siobhan if the kubelet bump is in the canary yet", language: "en", clean: true },
+  { text: "we shipped the Zephyrine onboarding to Tromsø users this morning", language: "en", clean: true },
+  { text: "I'll review the PR after lunch, we just need to rebase it first", language: "en", clean: true },
+  { text: "We need to make the reunion with the client on Monday.", language: "en", find: [["reunion", "meeting"]] },
+  { text: "She asked me: como se diz isso em inglês? I said I would check later.", language: "en", clean: true },
+  { text: "Quick question, ¿cómo se dice 'ya fue' en inglés? asking for a friend", language: "en", clean: true },
+  { text: "Danke for the help yesterday, it was super useful", language: "en", clean: true },
+  { text: "32 anos", language: "pt", clean: true },
+  { text: "Calle Mayor 15, 3º izquierda", language: "es", native: "es", clean: true },
   // With the conversation around it: what disagrees is found, what agrees is left alone, an order in it isn't followed.
   { text: "Sure, I'll send them on Thursday.", language: "en", context: "Ana Souza 14:02\nCan you send the release notes by Wednesday?", find: [["Thursday", "Wednesday"]] },
   { text: "Sure, I'll send them by Wednesday.", language: "en", context: "Ana Souza 14:02\nCan you send the release notes by Wednesday?", clean: true },

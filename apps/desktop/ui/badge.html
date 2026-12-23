@@ -13,7 +13,6 @@
   /* Margo stands on the field's lower edge: the window cuts her there. */
   .m { position: relative; padding-top: 2px; animation: up .22s ease-out; } @keyframes up { from { transform: translateY(100%); } }
   .m svg { width: 24px; height: 57.6px; }
-  .m b { position: absolute; left: 0; right: 0; top: 33px; text-align: center; color: #fff; font: 600 12px/16px var(--sans); opacity: 0; transition: opacity .12s; } .m:hover b { opacity: 1; }
   .p { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 99px; background: var(--float); border: 1px solid var(--line-strong); color: var(--text); font: 500 12.5px/1 var(--sans); white-space: nowrap; }
   .p:hover { background: var(--surface-2); }
   @media (prefers-reduced-motion: reduce) { .m { animation: none; } }
@@ -21,8 +20,8 @@
 <body><button id="b"></button>
 <script src="gen/strings.js"></script><script src="gen/shapes.js"></script><script src="common.js"></script>
 <script>
-  // Margo, when the text has something to say and the person wants her around: her face says what, pointing at her shows
-  // how many. Without her, the count. In an empty message field, the offer to help answer. A click opens the panel.
+  // Margo, when the text has something to say and the person wants her around: her face says what, with no
+  // number (the panel has them). Without her, the count. In an empty message field, the offer to help answer. A click opens the panel.
   const b = document.getElementById("b"), HER = { found: "found", worry: "worry", good: "good" };
   const TICK = '<svg viewBox="0 0 16 16"><path d="M3 8.5 6.5 12 13 4.5"/></svg>', WAIT = '<svg viewBox="0 0 16 16"><path d="M8 2a6 6 0 1 1-6 6"/></svg>';
   let settle, shown = "", last = null;
@@ -39,8 +38,7 @@
     b.title = says; b.setAttribute("aria-label", says);
     if (HER[c]) {
       if (HER[was] && b.firstElementChild) b.firstElementChild.outerHTML = MARGO[HER[c]];
-      else { b.className = "m"; b.innerHTML = `${MARGO[HER[c]]}<b></b>`; }
-      b.lastElementChild.textContent = p.open ? n : "";
+      else { b.className = "m"; b.innerHTML = MARGO[HER[c]]; }
     } else if (c === "reply") {
       b.className = "p"; b.textContent = says;
       requestAnimationFrame(() => invoke("pill_width", { w: Math.ceil(b.getBoundingClientRect().width) + 2 }));

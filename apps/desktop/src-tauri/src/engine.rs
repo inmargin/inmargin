@@ -10,10 +10,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-pub const DEBOUNCE: Duration = Duration::from_millis(900);
 /// How long a check's answer is reused for the same text.
 const CACHE_FOR: Duration = Duration::from_secs(30 * 60);
 const TICK: Duration = Duration::from_millis(100);
+/// How long an app may show no focused field (it was busy, or drew itself again) before what is shown for it goes.
+const BLINK: Duration = Duration::from_millis(600);
+/// How long what was done in a field is kept while the person is elsewhere, and in how many.
+const PARKED_FOR: Duration = Duration::from_secs(30 * 60);
+const PARKED: usize = 8;
 /// How long the card stays after the mouse leaves its issue (time to reach the card).
 const CARD_GRACE: Duration = Duration::from_millis(450);
 
@@ -56,14 +60,16 @@ pub struct Card {
     pub left_at: Option<Instant>,
     /// Opened by a click, a shortcut or the test door: stays without the mouse, until typing, a click elsewhere or ×.
     pub pinned: bool,
+    /// The app didn't take a fix: the panel says so.
+    pub refused: bool,
 }
 
 impl Card {
     pub fn issue(n: usize, anchor: Rect, pinned: bool) -> Card {
-        Card { mode: CardMode::Issue, issue: Some(n), anchor, rect: fit(CardMode::Issue, anchor, 140.0), left_at: None, pinned }
+        Card { mode: CardMode::Issue, issue: Some(n), anchor, rect: fit(CardMode::Issue, anchor, 140.0), left_at: None, pinned, refused: false }
     }
     pub fn panel(field: Rect) -> Card {
-        Card { mode: CardMode::Panel, issue: None, anchor: field, rect: fit(CardMode::Panel, field, 320.0), left_at: None, pinned: true }
+        Card { mode: CardMode::Panel, issue: None, anchor: field, rect: fit(CardMode::Panel, field, 320.0), left_at: None, pinned: true, refused: false }
     }
     pub fn reply(field: Rect) -> Card {
         Card { mode: CardMode::Reply, ..Card::panel(field) }
@@ -167,6 +173,10 @@ pub struct State {
     pub page_errors: Vec<String>,
     /// Where the badge is (a click there is the badge's, not "elsewhere").
     pub badge_rect: Option<Rect>,
+    /// Fields left a while ago, as they were: coming back, what was ignored stays ignored.
+    parked: Vec<(u64, Instant, Field)>,
+    /// Since when the app in front shows no field.
+    blank_since: Option<Instant>,
     /// Why nothing is shown, for the settings window and tests.
     pub idle_reason: String,
     /// The app in front (not ours): its process, its id and its name. The panel under the menu-bar icon speaks of it.
@@ -191,6 +201,11 @@ pub struct State {
     /// What was last painted, to emit only changes.
     painted: String,
     carded: String,
+    /// The field whose check ⌃⌥I asked for: checked now, whatever its length or the `check` setting.
+    pub asked: Option<u64>,
+    /// Apps whose one-line fields were seen sending messages (WhatsApp's composer): a short text there is a message,
+    /// not a form's entry.
+    chats: std::collections::HashSet<String>,
 }
 
 pub type Shared = Arc<Mutex<State>>;
@@ -263,6 +278,7 @@ pub struct CardView {
     /// That site as people write it ("münchen.de").
     pub site_name: Option<String>,
     pub pinned: bool,
+    pub refused: bool,
     /// The field's text (the panel builds versions of it).
     pub text: String,
     /// What a version is for: this sign-in, this field, this text, this dictionary (`target`). A version asked for another is dropped.
@@ -532,6 +548,9 @@ pub fn capture<S: Source>(src: &S, cfg: &config::Config, own: i32) -> Capture<S:
     Capture::Read(focus, el, site)
 }
 
+/// Why an app that is only busy looks as if it had no field.
+const BLINKS: [&str; 2] = ["nothing focused", "can't tell whether it's a password field"];
+
 /// Why nothing is followed before even looking, or "".
 fn gate(trusted: bool, paused: bool, signed_in: bool) -> &'static str {
     if !trusted {
@@ -549,7 +568,15 @@ fn gate(trusted: bool, paused: bool, signed_in: bool) -> &'static str {
 fn idle(app: &AppHandle, state: &Shared, why: &str) {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     s.idle_reason = why.into();
-    s.current = None;
+    // Left for another field or app: kept for coming back. Paused, or not to be read any more: nothing is kept.
+    let same_app = s.current.as_ref().is_some_and(|c| Some(c.focus.pid) == ax::frontmost_pid());
+    if s.paused || !s.signed_in || (same_app && ["excluded", "which site"].iter().any(|w| why.contains(w))) {
+        s.current = None;
+        s.parked.clear();
+    } else {
+        s.park();
+    }
+    s.parked.retain(|(_, at, _)| at.elapsed() < PARKED_FOR);
     s.card = None;
     drop(s);
     paint(app, state);
@@ -566,14 +593,73 @@ fn locate_issues(state: &Shared, id: u64) {
         })
     };
     let Some((el, text, open)) = job else { return };
-    let rects: Vec<(usize, Vec<Rect>)> = open.into_iter().map(|(n, a, b)| (n, el.bounds(a, b))).collect();
+    // The field moved on while it was measured: the next tick, in a moment, places them.
+    let ranges: Vec<(usize, usize)> = open.iter().map(|&(_, a, b)| (a, b)).collect();
+    let found = if open.is_empty() { Some(Vec::new()) } else { el.bounds_all(&text, &ranges) };
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id && c.field.text() == text) {
-        c.rects = rects;
+    if let (Some(found), Some(c)) = (found, s.current.as_mut().filter(|c| c.focus.id == id && c.field.text() == text)) {
+        // Another answer may have come meanwhile: each place goes to the issue that is there now.
+        c.rects = open.iter().zip(found).filter_map(|((_, a, b), r)| Some((c.field.marked().find(|(_, i)| (i.start, i.end) == (*a, *b))?.0, r))).collect();
     }
 }
 
+/// Which words each issue of a field is about, to find it again when the list changes.
+fn spans(f: &Field) -> Vec<(usize, usize)> {
+    f.issues().iter().map(|i| (i.start, i.end)).collect()
+}
+
 impl State {
+    /// Leaves the field, keeping what was done in it for when the person is back.
+    fn park(&mut self) {
+        let Some(c) = self.current.take() else { return };
+        self.parked.retain(|(id, at, _)| *id != c.focus.id && at.elapsed() < PARKED_FOR);
+        if self.parked.len() >= PARKED {
+            self.parked.remove(0);
+        }
+        self.parked.push((c.focus.id, Instant::now(), c.field));
+    }
+
+    /// The field `id` as it was left, if it still holds the same text.
+    fn unpark(&mut self, id: u64, text: &str, now: Instant) -> Option<Field> {
+        let n = self.parked.iter().position(|(p, ..)| *p == id)?;
+        let (_, at, mut field) = self.parked.remove(n);
+        if at.elapsed() >= PARKED_FOR || !inmargin_core::text::alike(field.text(), text) {
+            return None;
+        }
+        field.update(text, now);
+        field.resume(now);
+        Some(field)
+    }
+
+    /// The issues of the current field are listed anew (an answer came): the places on screen and the open card follow
+    /// theirs, or a click on the card would act on another one.
+    fn follow_issues(&mut self, was: &[(usize, usize)]) {
+        let Some(c) = self.current.as_mut() else { return };
+        let is = |n: usize| was.get(n).and_then(|span| c.field.marked().find(|(_, i)| (i.start, i.end) == *span)).map(|(k, _)| k);
+        let rects = c.rects.iter().filter_map(|(n, r)| Some((is(*n)?, r.clone()))).collect();
+        let card = self.card.as_ref().filter(|k| k.mode == CardMode::Issue).map(|k| k.issue.and_then(is));
+        c.rects = rects;
+        match card {
+            Some(None) => self.card = None,
+            Some(n) => self.card.iter_mut().for_each(|k| k.issue = n),
+            None => {}
+        }
+    }
+
+    /// Typos the system's spell checker found in `t`, shown while the server still reads it.
+    fn typos(&mut self, id: u64, origin: &config::Origin, version: u64, t: &str, typos: &[Issue]) -> bool {
+        if !self.takes(origin) || version != self.dictionary_version {
+            return false;
+        }
+        let terms = self.terms();
+        let found: Vec<Issue> = typos.iter().filter(|i| !inmargin_core::dictionary::alters(t, i, &terms)).cloned().collect();
+        let Some(c) = self.current.as_mut().filter(|c| c.focus.id == id && !found.is_empty()) else { return false };
+        let was = spans(&c.field);
+        c.field.typos(t, found);
+        self.follow_issues(&was);
+        true
+    }
+
     /// Another sign-in (account, workspace, server) than the one everything here was read under: all of it goes —
     /// the field, its card, the checks seen, the texts sent — and nothing of it is shown, checked or sent as the new
     /// one. True when it changed.
@@ -585,6 +671,7 @@ impl State {
         };
         if !same {
             self.current = None;
+            self.parked.clear();
             self.card = None;
             self.cache.clear();
             self.recent.clear();
@@ -625,6 +712,7 @@ impl State {
             self.dictionary = terms;
             self.dictionary_version += 1;
             self.cache.clear();
+            self.parked.clear();
             let terms = self.terms();
             if let Some(c) = self.current.as_mut() {
                 c.field.dictionary(&terms);
@@ -664,16 +752,20 @@ impl State {
                     self.cache.insert(t.to_string(), (Instant::now(), r.issues.clone(), r.rewrite.clone(), r.tone.clone()));
                 }
                 if let Some(c) = self.current.as_mut().filter(|c| c.focus.id == id && c.origin.same_sign_in(origin)) {
+                    let was = spans(&c.field);
                     c.field.checked(t, r.issues, r.rewrite);
-                    if c.field.text() == t {
+                    if inmargin_core::text::alike(c.field.text(), t) {
                         c.field.tone = r.tone;
                     }
+                    self.follow_issues(&was);
                 }
             }
             Err(e) => {
+                // Refused (the day's quota, a session that ended): asking again doesn't help.
+                let again = !e.starts_with('4');
                 self.last_error = Some(e);
                 if let Some(c) = self.current.as_mut().filter(|c| c.focus.id == id && c.origin.same_sign_in(origin)) {
-                    c.field.check_failed();
+                    c.field.check_failed(t, Instant::now(), again);
                 }
             }
         }
@@ -686,29 +778,42 @@ impl State {
         let mut out = Vec::new();
         self.idle_reason.clear();
         if let Some(c) = self.current.as_mut().filter(|c| c.focus.id == f.id) {
-            let typed = c.field.text() != text;
+            let typed = !inmargin_core::text::alike(c.field.text(), &text);
             let (role, lang) = (c.focus.role.clone(), c.language.clone());
+            let listed = c.field.issues().len();
             let sent = c.field.update(&text, now);
+            // Some are gone: the places known are of others, until they are found again.
+            if c.field.issues().len() != listed {
+                c.rects.clear();
+            }
             if typed && language.is_some() {
                 c.language = language;
             }
             c.focus = f.clone();
             c.el = el;
             c.site = site;
-            if typed && self.card.as_ref().is_some_and(|k| k.mode != CardMode::Panel) {
+            // What a card says is of the text as it was.
+            if typed {
                 self.card = None;
             }
             if let Some(sent) = sent {
                 self.card = None;
                 if worth_remembering(self, &sent, &role, now) {
+                    if TEXT_FIELDS.contains(&role.as_str()) {
+                        self.chats.insert(f.bundle.clone());
+                    }
                     out.push((sent, f.bundle.clone(), lang, origin.clone()));
                 }
             }
             return out;
         }
         // Some apps put a new element in after sending: the same app, the same place, now empty.
+        let replaced = self.current.as_ref().is_some_and(|old| old.focus.pid == f.pid && old.focus.frame == f.frame && text.trim().is_empty());
+        if !replaced {
+            self.park();
+        }
         if let Some(old) = self.current.take() {
-            if old.focus.pid == f.pid && old.focus.frame == f.frame && text.trim().is_empty() {
+            {
                 let mut field = old.field;
                 if let Some(sent) = field.update("", now) {
                     if worth_remembering(self, &sent, &old.focus.role, now) {
@@ -718,7 +823,8 @@ impl State {
             }
         }
         self.card = None;
-        let field = Field::new(&text, now - DEBOUNCE, DEBOUNCE);
+        let (wait, _) = config::pause_for(&self.cfg.check);
+        let field = self.unpark(f.id, &text, now).unwrap_or_else(|| Field::new(&text, now - wait, wait));
         self.current = Some(Current { language, focus: f, el, site, origin: origin.clone(), field, rects: Vec::new() });
         out
     }
@@ -804,7 +910,15 @@ fn follow(app: AppHandle, state: Shared) {
                 continue;
             }
             Capture::Idle(why) => {
-                idle(&app, &state, &why);
+                // A busy app shows no focused field for a moment: what is drawn stays, or it would blink. Nothing is read.
+                let blink = {
+                    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let same = s.current.as_ref().is_some_and(|c| ax::frontmost_pid().is_none_or(|p| p == c.focus.pid));
+                    BLINKS.contains(&why.as_str()) && same && s.blank_since.get_or_insert_with(Instant::now).elapsed() < BLINK
+                };
+                if !blink {
+                    idle(&app, &state, &why);
+                }
                 continue;
             }
             Capture::Read(f, el, site) => (f, el, site),
@@ -828,21 +942,34 @@ fn follow(app: AppHandle, state: Shared) {
                 continue;
             }
             let moved = s.current.as_ref().is_some_and(|c| c.focus.id == f.id && c.focus.frame != f.frame);
+            s.blank_since = None;
             s.moving = ax::mouse_down() && (s.moving || moved);
             if s.moving {
                 s.card = None;
             }
             let sent = s.observe(f, el, site, &origin, seen.2.clone(), now);
+            let asked = s.asked == Some(id);
+            let chat = s.current.as_ref().is_some_and(|c| s.chats.contains(&c.focus.bundle));
             let c = s.current.as_mut().unwrap();
-            let due = c.field.due(now);
+            // Checked after a pause, unless only ⌃⌥I asks; then a form's short entry, or numbers, aren't (⌃⌥I still can).
+            let (wait, quick) = if asked { (Duration::ZERO, Duration::ZERO) } else { config::pause_for(&cfg.check) };
+            c.field.pace(wait, quick);
+            let one_line = TEXT_FIELDS.contains(&c.focus.role.as_str()) && !chat;
+            let wanted = asked || c.field.retrying() || (cfg.check != "shortcut" && inmargin_core::text::checkable(c.field.text(), one_line));
+            let due = if wanted { c.field.due(now) } else { None };
+            if due.is_some() && asked {
+                s.asked = None;
+            }
             // Already checked lately (the same words, here or in another field): the answer again, no call.
             let cached = due.as_ref().filter(|_| !around).and_then(|t| s.cache.get(t).filter(|(at, ..)| at.elapsed() < CACHE_FOR).map(|(_, i, r, tone)| (i.clone(), r.clone(), tone.clone())));
             let version = s.dictionary_version;
             let c = s.current.as_mut().unwrap();
             let due = match (due, cached) {
                 (Some(t), Some((issues, rewrite, tone))) => {
+                    let was = spans(&c.field);
                     c.field.checked(&t, issues, rewrite);
                     c.field.tone = tone;
+                    s.follow_issues(&was);
                     None
                 }
                 (due, _) => due.map(|t| (t, c.language.clone(), c.focus.bundle.clone(), c.origin.clone(), version, around.then(|| c.el.clone()))),
@@ -898,15 +1025,15 @@ fn cover(app: &AppHandle, state: &Shared) {
 /// Fixes one plain mistake in field `id` without being asked: only once the text was checked as it is, nothing is
 /// selected and no card is open; the caret goes back to where it was. A field that doesn't take it is left alone.
 fn fix_by_itself(state: &Shared, id: u64) {
-    let (n, el, (start, end, original, fix), caret) = {
+    let (el, (start, end, original, fix), caret) = {
         let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if s.applying || s.moving || s.covered || s.card.is_some() || s.auto_off == Some(id) || ax::mouse_down() || ax::idle() < TICK * 8 {
             return;
         }
         let Some(c) = s.current.as_ref().filter(|c| c.focus.id == id) else { return };
         let Some((caret, _)) = c.focus.selection.filter(|(a, b)| a == b) else { return };
-        let Some((n, edit)) = c.field.next_auto(caret).and_then(|n| Some((n, c.field.fix_of(n)?))) else { return };
-        let job = (n, c.el.clone(), edit, caret);
+        let Some(edit) = c.field.next_auto(caret).and_then(|n| c.field.fix_of(n)) else { return };
+        let job = (c.el.clone(), edit, caret);
         s.applying = true;
         job
     };
@@ -926,7 +1053,9 @@ fn fix_by_itself(state: &Shared, id: u64) {
     match done {
         Ok(()) => {
             if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
-                c.field.accept_auto(n);
+                if let Some(n) = c.field.at(start, end, &fix) {
+                    c.field.accept_auto(n);
+                }
             }
         }
         Err(e) => {
@@ -946,10 +1075,31 @@ fn check(app: &AppHandle, state: &Shared, id: u64, origin: config::Origin, versi
             Some(el) => tauri::async_runtime::spawn_blocking(move || el.conversation()).await.ok().flatten(),
             None => None,
         };
+        // The spell checker answers at once, in the language the device sees: its typos show while the server reads.
+        // (Not for a few words: their language is a guess.)
+        let early = detected.clone().filter(|l| l.len() == 2 && inmargin_core::text::words(&t) >= 4);
+        let first = early.clone().map(|l| {
+            let (app, st, t, origin) = (app2.clone(), st.clone(), t.clone(), origin.clone());
+            tauri::async_runtime::spawn_blocking(move || {
+                let typos = spelling(&app, &t, &l);
+                let shown = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).typos(id, &origin, version, &t, &typos);
+                if shown {
+                    locate_issues(&st, id);
+                    paint(&app, &st);
+                }
+                typos
+            })
+        });
         let r = api::check(&origin, &t, &bundle, detected.as_deref(), talk.as_deref()).await;
+        let mut typos = match first {
+            Some(first) => first.await.unwrap_or_default(),
+            None => Vec::new(),
+        };
         // The spell checker's typos the model didn't already cover, in the text's language.
         let lang = r.as_ref().map(|r| r.language.clone()).unwrap_or_default();
-        let typos = if r.is_ok() && lang.len() == 2 { spelling(&app2, &t, &lang) } else { Vec::new() };
+        if early.as_ref() != Some(&lang) {
+            typos = if r.is_ok() && lang.len() == 2 { spelling(&app2, &t, &lang) } else { Vec::new() };
+        }
         let kept = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).checked(id, &origin, version, &t, r.map_err(|e| e.to_string()), typos);
         if kept {
             // Placed now, so the underlines and the badge's count appear together.
@@ -993,6 +1143,17 @@ fn hover(app: &AppHandle, state: &Shared) {
 
 /// Moves the card to the next (+1) or previous (-1) open issue, pinned; with no card, opens the one at the caret, or
 /// the first. Shortcuts and the card's arrows.
+/// Asks for a check of the field now, when its text wasn't checked yet. Whether it did.
+pub fn ask(state: &Shared) -> bool {
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(c) = s.current.as_mut() else { return false };
+    if (c.field.status() != Status::Typing && !c.field.try_again(Instant::now())) || c.field.issues().iter().any(Issue::open) {
+        return false;
+    }
+    s.asked = Some(c.focus.id);
+    true
+}
+
 pub fn nav(state: &Shared, dir: i32) {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(c) = s.current.as_ref() else { return };
@@ -1030,7 +1191,7 @@ pub fn card_view(s: &State) -> Option<CardView> {
         mode: card.mode, issue, position, issues, terms, rewrite: c.field.rewrite.clone(),
         tone: c.field.tone.clone(), hint: s.cfg.mode == "hint", can_reply: can_reply(s, c), status: c.field.status(), app: c.focus.bundle.clone(),
         app_name: ax::name_of(c.focus.pid), site: c.site.clone(),
-        site_name: c.site.as_deref().map(inmargin_core::site::shown), pinned: card.pinned, text: c.field.text().to_string(), target: target(c),
+        site_name: c.site.as_deref().map(inmargin_core::site::shown), pinned: card.pinned, refused: card.refused, text: c.field.text().to_string(), target: target(c),
     })
 }
 

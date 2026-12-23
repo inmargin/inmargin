@@ -56,6 +56,7 @@
 <section id="writing" hidden>
   <div><h1 data-t="s_writing"></h1><p data-t="s_writing_sub"></p></div>
   <div><h2 data-t="s_mode"></h2><div class="opts" id="modes" role="radiogroup" data-label="s_mode"></div></div>
+  <div><h2 data-t="s_check"></h2><div class="group"><label class="row"><span class="lab" id="check-sub"></span><select class="field" id="check"><option value="pause" data-t="s_check_pause"></option><option value="later" data-t="s_check_later"></option><option value="shortcut" data-t="s_check_shortcut"></option></select></label></div></div>
   <div><h2 data-t="s_in_corner"></h2><div class="group"><label class="row her-row"><span class="lab"><b data-t="margo"></b><span data-t="s_margo_sub"></span></span><input type="checkbox" class="switch" id="margo"><span class="peek" id="her-small"></span></label></div></div>
   <div><h2 data-t="s_dictionary"></h2><div class="group"><div class="row"><span class="lab" data-t="s_dictionary_sub"></span><button class="btn" id="dictionary" data-t="s_open"></button></div></div></div>
   <div><h2 data-t="s_shortcuts"></h2><div class="group" id="keys"></div></div>
@@ -117,6 +118,8 @@
   };
   const modes = () => { $("modes").innerHTML = MODES.map((m) => `<label class="opt"><input type="radio" name="mode" value="${m}"${s.mode === m ? " checked" : ""}><span class="demo" aria-hidden="true">${DEMO[m]}</span><span>${t(`s_mode_${m}`)}<small>${t(`s_mode_${m}_sub`)}</small></span></label>`).join(""); };
   $("modes").onchange = (e) => save({ mode: e.target.value });
+  const checkSub = () => { $("check").value = s.check; $("check-sub").textContent = t(`s_check_${s.check}_sub`, { key: keys("⌃⌥I") }); };
+  $("check").onchange = (e) => save({ check: e.target.value });
 
   async function showBack() {
     const who = () => JSON.stringify([s?.signed_in, s?.email, s?.api_url]), asked = who();
@@ -190,6 +193,7 @@
     when("her", [s.margo, s.paused, !!reading], () => { $("her").hidden = !s.margo; $("her").innerHTML = MARGO[s.paused ? "sleep" : reading ? "read" : "look"]; });
     $("on").checked = !s.paused;
     when("modes", s.mode, modes);
+    when("check", s.check, checkSub);
     when("sites", s.excluded_sites, () => { showSites(); showExcluded(); });
     when("excluded", s.excluded, showExcluded);
     when("back", [s.signed_in, s.email, s.api_url], () => { $("back").hidden = true; $("back").innerHTML = ""; showBack(); });   // another account's never stay

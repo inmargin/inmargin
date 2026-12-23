@@ -140,6 +140,8 @@ export const listPatterns = createRoute({
       limit: z.coerce.number().int().min(1).max(200).default(20),
       category: Category.optional(),
       min_count: z.coerce.number().int().min(1).default(1),
+      min_days: z.coerce.number().int().min(1).default(1).openapi({ description: "Seen on at least this many different days (UTC)" }),
+      severity: z.enum(["error", "suggestion"]).optional().openapi({ description: "Only mistakes of this severity" }),
       ...lang,
       ...range,
     }),

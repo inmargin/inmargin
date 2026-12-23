@@ -15,11 +15,11 @@ const WORD = /[\p{L}\p{N}'’]/u;
 /** The nth (1-based) occurrence of `needle` as words of their own (a quoted "i" is the word "i", not the one in
  * "This"): exact first, then ignoring case and quote styles; then anywhere, when it never stands alone. -1 when it is
  * not there. */
-function nth(text: string, needle: string, n: number): number {
+function nth(text: string, needle: string, n: number, anywhere = true): number {
   const passes: [string, string][] = [[text, needle], [plain(text).toLowerCase(), plain(needle).toLowerCase()]];
   const standalone = (hay: string, at: number, len: number) =>
     !(WORD.test(needle[0] ?? "") && WORD.test(hay[at - 1] ?? "")) && !(WORD.test(needle.at(-1) ?? "") && WORD.test(hay[at + len] ?? ""));
-  for (const whole of [true, false]) {
+  for (const whole of anywhere ? [true, false] : [true]) {
     for (const [hay, ndl] of passes) {
       let seen = 0;
       for (let at = hay.indexOf(ndl); at >= 0; at = hay.indexOf(ndl, at + 1)) {
@@ -39,22 +39,38 @@ const LABELS = new Set(["error", "suggestion", "grammar", "preposition", "articl
 const WIDE = new Set(["tone", "clarity"]);
 
 /** Places each issue in the text; drops those whose quote isn't there, that change nothing, that are too wide for
- * their kind, that `keep` refuses (it may change the fix), or that overlap one before. */
+ * their kind, that `keep` refuses (it may change the fix), or that overlap one before. The same mistake told twice is its
+ * next place (models lose count), and a misspelled word is marked wherever it is, told or not. */
 export function locate(text: string, found: Found[], keep: (i: IssueT) => IssueT | null = (i) => i): IssueT[] {
-  const out: IssueT[] = [];
+  const out: IssueT[] = [], again: Found[] = [];
   for (const f of found) {
     const original = f.original.trim();
     if (!original || plain(original) === plain(f.fix.trim())) continue;
     // Small models sometimes put another field's value in `fix` ("error", "spelling"): not a fix.
     if (LABELS.has(f.fix.trim().toLowerCase())) continue;
     if (!WIDE.has(f.category) && original.split(/\s+/).length > MAX_WORDS) continue;
-    const start = nth(text, original, f.occurrence ?? 1);
-    if (start < 0) continue;
-    const end = start + original.length;
-    const { occurrence: _, ...rest } = f;
-    const kept = keep({ ...rest, original: text.slice(start, end), start, end });
-    if (!kept || out.some((o) => start < o.end && end > o.start)) continue;
-    out.push(kept);
+    const { occurrence, ...rest } = f;
+    const place = (n: number, anywhere: boolean) => {
+      const start = nth(text, original, n, anywhere), end = start + original.length;
+      if (start < 0) return "none";
+      const twin = out.some((o) => o.start === start && o.end === end);
+      if (twin || out.some((o) => start < o.end && end > o.start)) return twin ? "twin" : "taken";
+      const kept = keep({ ...rest, original: text.slice(start, end), start, end });
+      if (kept) out.push(kept);
+      return "placed";
+    };
+    let n = occurrence ?? 1;
+    for (let r = place(n, true); r === "twin"; r = place(++n, false));
+    if (f.category === "spelling") again.push({ ...f, original });
+  }
+  for (const { occurrence: _, ...f } of again) {
+    for (let n = 1, start; (start = nth(text, f.original, n, false)) >= 0; n++) {
+      const end = start + f.original.length;
+      // As written: another case may want another fix.
+      if (text.slice(start, end) !== f.original || out.some((o) => start! < o.end && end > o.start)) continue;
+      const kept = keep({ ...f, start, end });
+      if (kept) out.push(kept);
+    }
   }
   return out.sort((a, b) => a.start - b.start);
 }

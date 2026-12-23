@@ -61,6 +61,17 @@ const BROWSERS: [&str; 26] = [
     "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "arc.exe", "vivaldi.exe", "opera.exe", "zen.exe",
 ];
 
+/// How long a pause in typing must last before a check, for a `check` setting: in the middle of a word, and after one
+/// (a space, a full stop). None when asked by the shortcut.
+pub fn pause_for(check: &str) -> (std::time::Duration, std::time::Duration) {
+    let (word, after) = match check {
+        "later" => (3000, 3000),
+        "shortcut" => (0, 0),
+        _ => (700, 400),
+    };
+    (std::time::Duration::from_millis(word), std::time::Duration::from_millis(after))
+}
+
 pub fn is_browser(id: &str) -> bool {
     BROWSERS.contains(&id)
 }
@@ -108,6 +119,9 @@ pub struct Config {
     /// What happens with a mistake: "fix" (the card shows the fix), "hint" (a hint first), "auto" (fixed by itself, when
     /// it is plainly wrong).
     pub mode: String,
+    /// When a field is checked: "pause" (a short pause in typing), "later" (a longer one), "shortcut" (only when asked
+    /// with ⌃⌥I).
+    pub check: String,
     /// Margo in the field's corner when there is something to see; without her, the count.
     pub margo: bool,
     /// The interface's language ("en", "pt", "es"); empty follows the system.
@@ -280,6 +294,7 @@ impl Default for Config {
             onboarded: false,
             launch_at_login: !DEV,
             mode: "fix".into(),
+            check: "pause".into(),
             margo: true,
             ui_language: String::new(),
             context_apps: BTreeMap::new(),
@@ -395,7 +410,7 @@ mod tests {
     #[test]
     fn nothing_around_a_field_is_read_unless_its_app_was_switched_on() {
         let mut c = Config::default();
-        assert!(c.context_apps.is_empty() && !c.reply && c.mode == "fix", "a new install");
+        assert!(c.context_apps.is_empty() && !c.reply && c.mode == "fix" && c.check == "pause", "a new install");
         c.context_apps.insert("slack".into(), "Slack".into());
         assert_eq!((c.reads_around("slack"), c.reads_around("mail")), (cfg!(not(windows)), false));
         c.exclude("slack", "Slack");
