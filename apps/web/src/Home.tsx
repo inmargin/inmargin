@@ -6,7 +6,7 @@ import { Diff } from "@inmargin/ui";
 import { useState } from "react";
 import { api } from "./api";
 import { Around } from "./Mistakes";
-import { categoryName, More, useLoad, when } from "./kinds";
+import { categoryName, More, REPEATED, useLoad, when } from "./kinds";
 import { link } from "./router";
 import { useT } from "./i18n";
 import { Try } from "./Try";
@@ -20,9 +20,9 @@ async function load(lang?: string): Promise<Data> {
   const now = Date.now(), iso = (days: number) => new Date(now - days * DAY).toISOString(), language = lang;
   const [recent, week, quarter, all, ...stats] = await Promise.all([
     api.samples.list({ language, limit: 3 }),
-    api.patterns.list({ language, from: iso(7), limit: 1, min_count: 2 }),
-    api.patterns.list({ language, from: iso(90), limit: 1, min_count: 2 }),
-    api.patterns.list({ language, limit: 200, min_count: 2 }),
+    api.patterns.list({ language, from: iso(7), limit: 1, ...REPEATED }),
+    api.patterns.list({ language, from: iso(90), limit: 1, ...REPEATED }),
+    api.patterns.list({ language, limit: 200, ...REPEATED }),
     ...Array.from({ length: WEEKS }, (_, i) => api.stats({ language, from: iso((WEEKS - i) * 7), to: iso((WEEKS - i - 1) * 7) })),
   ]);
   const pattern = week.items[0] ?? quarter.items[0];

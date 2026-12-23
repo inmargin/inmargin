@@ -1853,6 +1853,32 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "description": "Seen on at least this many different days (UTC)"
+            },
+            "required": false,
+            "description": "Seen on at least this many different days (UTC)",
+            "name": "min_days",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "error",
+                "suggestion"
+              ],
+              "description": "Only mistakes of this severity"
+            },
+            "required": false,
+            "description": "Only mistakes of this severity",
+            "name": "severity",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "minLength": 2,
               "maxLength": 16,

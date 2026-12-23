@@ -29,8 +29,20 @@ struct Tokens {
     id_token: Option<String>,
 }
 
+/// One client for everything: its connections stay open, so a check doesn't wait for a new one to be made each time.
 pub fn http() -> reqwest::Client {
-    reqwest::Client::builder().timeout(Duration::from_secs(30)).build().expect("http client")
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .connect_timeout(Duration::from_secs(6))
+                .pool_idle_timeout(Duration::from_secs(50))
+                .tcp_keepalive(Duration::from_secs(20))
+                .build()
+                .expect("http client")
+        })
+        .clone()
 }
 
 fn random(n: usize) -> String {

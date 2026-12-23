@@ -57,3 +57,14 @@ test("a quoted word is found as a word, not inside another", () => {
   const [b] = locate("it is in this list", [{ ...base, original: "is", fix: "was", occurrence: 1 }]);
   expect(b!.start).toBe(3);
 });
+
+test("the same mistake told twice is two places; a misspelled word is marked wherever it is", () => {
+  const text = "it depends of you and teh other depends of teh plan";
+  const twice = { ...base, original: "depends of", fix: "depends on", occurrence: 1 };
+  expect(locate(text, [twice, twice]).map((i) => i.start)).toEqual([3, 32]);
+  expect(locate(text, [twice]).length).toBe(1);
+  const is = { ...base, original: "is", fix: "was", occurrence: 1 };
+  expect(locate("it is in this list", [is, is]).length).toBe(1);   // not inside "this"
+  expect(locate(text, [{ ...base, category: "spelling", original: "teh", fix: "the" }]).map((i) => i.start)).toEqual([22, 43]);
+  expect(locate("Teh tehran teh", [{ ...base, category: "spelling", original: "teh", fix: "the" }]).map((i) => i.start)).toEqual([11]);
+});

@@ -97,6 +97,10 @@ step("issues by category, with their sentence", issues.items.length >= 1 && issu
 const patterns = await im.patterns.list({});
 const agree = patterns.items.find((p) => p.original.toLowerCase().includes("agree"));
 step("patterns group the same mistake", !!agree && agree.count === 2, patterns.items.map((p) => `${p.key} ×${p.count} (revealed ${p.revealed})`));
+const strict = await im.patterns.list({ severity: "suggestion" });
+step("patterns by severity", !strict.items.some((p) => p.key === agree?.key));
+const errors = await im.patterns.list({ severity: "error" }), twoDays = await im.patterns.list({ min_days: 2 });
+step("patterns by days seen (both today: one day)", errors.items.some((p) => p.key === agree?.key) && !twoDays.items.some((p) => p.key === agree?.key));
 const occ = await im.issues.list({ pattern: agree!.key });
 step("a pattern's occurrences", occ.items.length === 2);
 const stats = await im.stats();

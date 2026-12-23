@@ -131,6 +131,7 @@ pub struct View {
     remember: bool,
     memory: String,
     mode: String,
+    check: String,
     margo: bool,
     ui_language: String,
     locale: &'static str,
@@ -176,7 +177,7 @@ pub fn view(state: &Shared) -> View {
         version: env!("CARGO_PKG_VERSION").to_string(), update: update::available(),
         app: config::APP, name: config::NAME, dev: config::DEV, trusted: s.trusted, signed_in: c.refresh_token.is_some() || c.access_token.is_some(),
         email: c.email, paused: c.paused, launch_at_login: c.launch_at_login, remember: c.remember, memory,
-        mode: c.mode, margo: c.margo, ui_language: c.ui_language, locale: i18n::locale(), can_read_around: cfg!(target_os = "macos"),
+        mode: c.mode, check: c.check, margo: c.margo, ui_language: c.ui_language, locale: i18n::locale(), can_read_around: cfg!(target_os = "macos"),
         context_apps: c.context_apps.into_keys().collect(), reply: c.reply, onboarded: c.onboarded, api_url: c.api_url, auth_url: c.auth_url,
         native_language: c.native_language, hint_language: c.hint_language, excluded: c.excluded, excluded_site_names: c.excluded_sites.iter().map(|s| inmargin_core::site::shown(s)).collect(), excluded_sites: c.excluded_sites,
         idle_reason: s.idle_reason.clone(), last_error: s.last_error.clone(), last_check: s.last_check.clone(),
@@ -203,6 +204,7 @@ pub struct Settings {
     memory: Option<String>,
     target_language: Option<String>,
     mode: Option<String>,
+    check: Option<String>,
     margo: Option<bool>,
     ui_language: Option<String>,
     reply: Option<bool>,
@@ -233,6 +235,7 @@ fn apply(c: &mut config::Config, s: Settings) {
     }
     if let Some(v) = s.target_language { c.target_language = v; }
     if let Some(v) = s.mode.filter(|m| ["fix", "hint", "auto"].contains(&m.as_str())) { c.mode = v; }
+    if let Some(v) = s.check.filter(|m| ["pause", "later", "shortcut"].contains(&m.as_str())) { c.check = v; }
     if let Some(v) = s.margo { c.margo = v; }
     if let Some(v) = s.ui_language.filter(|l| ["", "en", "pt", "es"].contains(&l.as_str())) { c.ui_language = v; }
     if let Some(v) = s.reply { c.reply = v; }
@@ -349,6 +352,9 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
             // A fix made by itself: the words as they were written, and not marked again.
             let (start, end, fix, original) = c.field.undo_of(n).ok_or("that fix is gone")?;
             let (el, pid, id) = (c.el.clone(), c.focus.pid, c.focus.id);
+            // Its own words, to find it again: an answer that comes meanwhile lists the issues anew.
+            let i = c.field.issues()[n].clone();
+            one_at_a_time(&s)?;
             s.card = None;
             s.applying = true;
             drop(s);
@@ -358,7 +364,9 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
             s.applying = false;
             if done.is_ok() {
                 if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
-                    c.field.undo(n);
+                    if let Some(n) = c.field.at(i.start, i.end, &i.fix) {
+                        c.field.undo(n);
+                    }
                 }
             }
             drop(s);
@@ -367,21 +375,8 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
         "accept" => {
             // Written into the field first; the issue counts as applied only once the field took it.
             let (start, end, original, fix) = c.field.fix_of(n).ok_or("that issue is gone")?;
-            let (el, pid, id) = (c.el.clone(), c.focus.pid, c.focus.id);
-            s.card = None;
-            s.applying = true;
             drop(s);
-            refocus(pid);
-            let done = el.replace(start, end, &original, &fix);
-            let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.applying = false;
-            if done.is_ok() {
-                if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
-                    c.field.accept(n);
-                }
-            }
-            drop(s);
-            done.map_err(|e| format!("{} didn't take the change ({e})", ax::bundle_of(pid)))?;
+            write_fixes(app, state, vec![(start, end, original, fix)])?;
         }
         _ => return Err(format!("unknown action {action}")),
     }
@@ -394,7 +389,7 @@ pub fn act(app: &AppHandle, state: &Shared, n: usize, action: &str) -> Result<()
     Ok(())
 }
 
-/// The global shortcuts, by name: `open` (the issue at the caret, or the next one), `next`, `prev`, `primary` (apply the
+/// The global shortcuts, by name: `open` (checks a text not checked yet; else the issue at the caret, or the next one), `next`, `prev`, `primary` (apply the
 /// fix; with a hint first, show the answer, and apply it when pressed again), `ignore`.
 pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), String> {
     let current = {
@@ -403,6 +398,8 @@ pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), Strin
         card.and_then(|n| s.current.as_ref().and_then(|c| c.field.issues().get(n).map(|i| (n, i.action))))
     };
     match (name, current) {
+        // A text not checked yet (only ⌃⌥I checks, or it was too short to check by itself): checked now.
+        ("open", None) if engine::ask(state) => {}
         ("open", None) | ("next", None) | ("prev", None) => engine::nav(state, 0),
         ("open", Some(_)) | ("next", Some(_)) => engine::nav(state, 1),
         ("prev", Some(_)) => engine::nav(state, -1),
@@ -418,40 +415,62 @@ pub fn shortcut(app: &AppHandle, state: &Shared, name: &str) -> Result<(), Strin
 
 /// Applies every open fix, last first so the earlier ones keep their place in the text.
 pub fn fix_all(app: &AppHandle, state: &Shared) -> Result<usize, String> {
-    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let c = s.current.as_mut().ok_or("no field")?;
-    let mut edits: Vec<(usize, (usize, usize, String, String))> = c.field.open_issues().filter_map(|(n, _)| Some((n, c.field.fix_of(n)?))).collect();
-    edits.sort_by_key(|(_, (start, ..))| std::cmp::Reverse(*start));
-    let (el, pid, id) = (c.el.clone(), c.focus.pid, c.focus.id);
-    s.card = None;
-    s.applying = true;
+    let s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let c = s.current.as_ref().ok_or("no field")?;
+    let edits = c.field.open_issues().filter_map(|(n, _)| c.field.fix_of(n)).collect();
     drop(s);
-    refocus(pid);
-    let mut failed = None;
-    let mut done = Vec::new();
-    for (n, (start, end, original, fix)) in &edits {
-        match el.replace(*start, *end, original, fix) {
-            Ok(()) => done.push(*n),
-            Err(e) => {
-                failed = Some(e);
-                break;
-            }
-        }
-    }
-    {
+    write_fixes(app, state, edits)
+}
+
+/// Writes fixes into the current field. Each counts as applied only once the field took it; when it didn't take them all,
+/// the panel opens with what is left and says so.
+fn write_fixes(app: &AppHandle, state: &Shared, mut edits: Vec<ax::Edit>) -> Result<usize, String> {
+    // Last first: an earlier issue keeps its place when a later one is applied.
+    edits.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    let (el, pid, id) = {
         let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        s.applying = false;
-        // Last first, as written: an earlier issue keeps its place when a later one is applied.
-        if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
-            for n in &done {
-                c.field.accept(*n);
+        one_at_a_time(&s)?;
+        let at = s.current.as_ref().map(|c| (c.el.clone(), c.focus.pid, c.focus.id)).ok_or("no field")?;
+        s.card = None;
+        s.applying = true;
+        at
+    };
+    refocus(pid);
+    let results = ax::apply(&el, &edits);
+    let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    s.applying = false;
+    let failed = results.iter().find_map(|r| r.as_ref().err()).cloned();
+    let done = results.iter().filter(|r| r.is_ok()).count();
+    if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
+        for ((start, end, _, fix), _) in edits.iter().zip(&results).filter(|(_, r)| r.is_ok()) {
+            if let Some(n) = c.field.at(*start, *end, fix) {
+                c.field.accept(n);
             }
         }
     }
+    if failed.is_some() {
+        refused(&mut s, id);
+    }
+    drop(s);
     engine::paint(app, state);
     match failed {
-        Some(e) => Err(format!("{} didn't take every change ({e})", ax::bundle_of(pid))),
-        None => Ok(done.len()),
+        Some(e) => {
+            eprintln!("fix: {} took {done} of {} ({e})", ax::bundle_of(pid), edits.len());
+            Err(format!("{} didn't take every change ({e})", ax::bundle_of(pid)))
+        }
+        None => Ok(done),
+    }
+}
+
+/// Two writes at once (a double click) would write twice, or into each other.
+fn one_at_a_time(s: &engine::State) -> Result<(), String> {
+    if s.applying { Err("still writing the last one".into()) } else { Ok(()) }
+}
+
+/// Says, in the panel, that the app didn't take a change.
+fn refused(s: &mut engine::State, id: u64) {
+    if let Some(frame) = s.current.as_ref().filter(|c| c.focus.id == id).and_then(|c| c.focus.frame) {
+        s.card = Some(Card { refused: true, ..Card::panel(frame) });
     }
 }
 
@@ -489,20 +508,25 @@ pub fn use_text(app: &AppHandle, state: &Shared, text: &str, target: &str) -> Re
     if engine::target(c) != target {
         return Err("the text changed since this version was written".into());
     }
-    let (el, pid, base) = (c.el.clone(), c.focus.pid, c.field.text().to_string());
+    one_at_a_time(&s)?;
+    let (el, pid, id, base) = (c.el.clone(), c.focus.pid, c.focus.id, c.field.text().to_string());
     s.card = None;
     s.applying = true;
     drop(s);
     refocus(pid);
     // Over the text it was written for: refused if the field holds anything else now.
     let done = el.replace_all(&base, text);
+    // As the field has it (a rich editor keeps invisible characters the version doesn't have).
+    let written = el.text().unwrap_or_else(|| text.to_string());
     {
         let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.applying = false;
         if done.is_ok() {
-            if let Some(c) = s.current.as_mut() {
-                c.field.adopt(text, std::time::Instant::now());
+            if let Some(c) = s.current.as_mut().filter(|c| c.focus.id == id) {
+                c.field.adopt(&written, std::time::Instant::now());
             }
+        } else {
+            refused(&mut s, id);
         }
     }
     done.map_err(|e| format!("the app didn't take the change ({e})"))?;
@@ -730,7 +754,9 @@ fn refocus(pid: i32) {
 }
 
 #[tauri::command]
-async fn card_action(app: AppHandle, state: State<'_, Shared>, n: usize, action: String) -> Result<(), String> {
+async fn card_action(app: AppHandle, state: State<'_, Shared>, start: usize, end: usize, fix: String, action: String) -> Result<(), String> {
+    // By its words, not its number: the list may have changed since the page drew it.
+    let n = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).current.as_ref().and_then(|c| c.field.at(start, end, &fix)).ok_or("that issue is gone")?;
     let st = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || act(&app, &st, n, &action)).await.map_err(|e| e.to_string())?
 }
@@ -738,6 +764,7 @@ async fn card_action(app: AppHandle, state: State<'_, Shared>, n: usize, action:
 pub fn use_rewrite(app: &AppHandle, state: &Shared) -> Result<(), String> {
     let mut s = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let c = s.current.as_ref().ok_or("no field")?;
+    one_at_a_time(&s)?;
     let text = c.field.rewrite.clone().ok_or("no rewrite")?;
     let (el, pid, base) = (c.el.clone(), c.focus.pid, c.field.text().to_string());
     s.card = None;

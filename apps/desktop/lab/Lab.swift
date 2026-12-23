@@ -195,7 +195,7 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         p.arguments = ["--user-data-dir=/tmp/inmargin-lab-chrome", "--no-first-run", "--no-default-browser-check",
-                       "--disable-features=Translate", "--window-size=620,420", "--window-position=240,160",
+                       "--disable-features=Translate", "--window-size=620,560", "--window-position=240,160",
                        "--new-window", "http://127.0.0.1:41717/page"]
         try? p.run()
         chrome = p
@@ -208,7 +208,7 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
       h4 { margin: 10px 0 4px; font-size: 11px; color: #60646c; }
       textarea, [contenteditable] { box-sizing: border-box; width: 100%; height: 70px; font: 14px -apple-system, system-ui; padding: 8px;
         border: 1px solid #d0d1d6; border-radius: 8px; outline: none; resize: none; overflow: auto; }
-      #prompt { height: 44px; } #prompt p { margin: 0; }
+      #slack { white-space: pre-wrap; } #prompt { height: 44px; } #prompt p { margin: 0; }
       #prompt .placeholder::before { content: attr(data-placeholder); color: #999; float: left; height: 0; pointer-events: none; }
     </style></head><body>
       <h4>Chrome textarea</h4><textarea id=textarea></textarea>
@@ -216,11 +216,14 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
       <h4>Chrome rich editor, with a placeholder drawn in CSS (ProseMirror: ChatGPT, Codex)</h4>
       <div id=prompt class=ProseMirror contenteditable=true role=textbox aria-multiline=true></div>
       <button id=send onclick="send('editable')"><span>Send</span></button>
+      <h4>Chrome chat editor (Quill: Slack): mentions and emoji are objects, spaces become no-break, a paste lands late</h4>
+      <div id=slack class=ql-editor contenteditable=true role=textbox aria-multiline=true><p><br></p></div>
       <script>
         const el = (f) => document.getElementById(f);
         // The Send button on screen (points, top-left of the main screen), for the hit test.
         const btn = () => { const r = el("send").getBoundingClientRect(); return [screenX + r.left, screenY + (outerHeight - innerHeight) + r.top, r.width, r.height].map(Math.round).join(","); };
-        const text = (f) => f === "textarea" ? el(f).value : f === "prompt" ? [...el(f).children].map((p) => p.textContent).join("\\n") : el(f).innerText;
+        const told = (n) => n.nodeType === 3 ? n.data : n.alt ?? [...n.childNodes].map(told).join("");
+        const text = (f) => f === "textarea" ? el(f).value : f === "slack" ? [...el(f).children].map(told).join("\\n") : f === "prompt" ? [...el(f).children].map((p) => p.textContent).join("\\n") : el(f).innerText;
         // As ProseMirror does: an empty editor keeps one paragraph, marked while it shows the placeholder.
         const emptyPrompt = () => { el("prompt").innerHTML = '<p class=placeholder data-placeholder="Ask for informations"><br class=ProseMirror-trailingBreak></p>'; };
         el("prompt").addEventListener("input", () => { if (text("prompt").trim()) el("prompt").querySelectorAll(".placeholder").forEach((p) => p.classList.remove("placeholder")); else emptyPrompt(); });
@@ -230,24 +233,53 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
           e.clipboardData.getData("text/plain").split(/\\r?\\n/).forEach((line, n) => { if (n) document.execCommand("insertParagraph"); document.execCommand("insertText", false, line); });
         });
         emptyPrompt();
-        function clear(f) { if (f === "prompt") emptyPrompt(); else if (f === "textarea") el(f).value = ""; else el(f).innerHTML = ""; }
+        // As Slack does: "@Ana" and ":tada:" turn into objects once typed, and the space after them can't break.
+        el("slack").addEventListener("input", () => {
+          const n = getSelection().anchorNode;
+          if (n?.nodeType !== 3) return;
+          const m = /(@Ana|:tada:)\\s$/.exec(n.data);
+          if (!m) return;
+          const o = document.createElement(m[1] === "@Ana" ? "span" : "img");
+          if (m[1] === "@Ana") { o.textContent = "@Ana"; o.contentEditable = "false"; o.style.background = "#e8f0fe"; }
+          else { o.alt = ":tada:"; o.width = o.height = 16; o.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"; }
+          const rest = document.createTextNode(String.fromCharCode(160));
+          n.data = n.data.slice(0, m.index);
+          n.after(o, rest);
+          getSelection().collapse(rest, 1);
+        });
+        el("slack").addEventListener("paste", (e) => { e.preventDefault(); const t = e.clipboardData.getData("text/plain"); setTimeout(() => {
+          document.execCommand("insertText", false, t);
+          // Drawn again from its own model, where a space is a space.
+          const w = document.createTreeWalker(el("slack"), NodeFilter.SHOW_TEXT);
+          while (w.nextNode()) if (/\\xa0/.test(w.currentNode.data)) w.currentNode.data = w.currentNode.data.replace(/\\xa0/g, " ");
+        }, 250); });
+        // A message with what its text alone doesn't tell (Quill's shapes): a link, mentions with an invisible character on
+        // each side, an empty line; `t` is its last line.
+        function note(t) {
+          const at = (n) => `\\ufeff<span class=mention contenteditable=false>@${n}</span>\\ufeff`, s = el("slack");
+          s.innerHTML = `<p><a href="https://example.com/doc?a=b">https://example.com/doc?a=b</a></p><p>${at("Ana Lima")} ${at("Rui Costa")} </p><p><br></p><p></p>`;
+          s.lastChild.textContent = t; s.focus(); getSelection().selectAllChildren(s.lastChild); getSelection().collapseToEnd();
+        }
+        const kept = () => ["a", ".mention", "p"].map((q) => el("slack").querySelectorAll(q).length).join();
+        function clear(f) { if (f === "slack") el(f).innerHTML = "<p><br></p>"; else if (f === "prompt") emptyPrompt(); else if (f === "textarea") el(f).value = ""; else el(f).innerHTML = ""; }
         function send(f) {
           const t = text(f);
           if (t.trim()) fetch(`/chrome/sent?f=${f}&text=${encodeURIComponent(t)}`);
           clear(f);
         }
-        for (const f of ["textarea", "editable", "prompt"]) el(f).addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(f); } });
+        for (const f of ["textarea", "editable", "prompt", "slack"]) el(f).addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(f); } });
         async function typeInto(f, t) { el(f).focus(); for (const ch of t) { document.execCommand("insertText", false, ch); await new Promise((r) => setTimeout(r, 15)); } }
         async function loop() {
           for (;;) {
             try {
               const c = await (await fetch("/chrome/next")).json();
               if (c.cmd === "focus") el(c.f).focus();
+              else if (c.cmd === "type" && c.f === "slack" && c.text.startsWith("note:")) note(c.text.slice(5));
               else if (c.cmd === "type") await typeInto(c.f, c.text);
               else if (c.cmd === "enter") send(c.f);
-              else if (c.cmd === "reset") for (const f of ["textarea", "editable", "prompt"]) clear(f);
+              else if (c.cmd === "reset") for (const f of ["textarea", "editable", "prompt", "slack"]) clear(f);
               const active = document.hasFocus() ? (document.activeElement?.id ?? "") : "";
-              await fetch(`/chrome/report?textarea=${encodeURIComponent(text("textarea"))}&editable=${encodeURIComponent(text("editable"))}&prompt=${encodeURIComponent(text("prompt"))}&active=${active}&btn=${btn()}`);
+              await fetch(`/chrome/report?textarea=${encodeURIComponent(text("textarea"))}&editable=${encodeURIComponent(text("editable"))}&prompt=${encodeURIComponent(text("prompt"))}&slack=${encodeURIComponent(text("slack"))}&kept=${kept()}&active=${active}&btn=${btn()}`);
             } catch {}
             await new Promise((r) => setTimeout(r, 120));
           }
@@ -297,10 +329,11 @@ final class Lab: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
                     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
                     conn.send(content: head.data(using: .utf8)! + body, completion: .contentProcessed { _ in conn.cancel() })
                 case "/chrome/open": reply(self.openChrome())
+                case "/chrome/kept": reply(self.chromeState["kept"] ?? "")
                 case "/chrome/close": self.chrome?.terminate(); self.chrome = nil; reply("ok")
                 case "/chrome/next": reply(self.chromeQueue.isEmpty ? [:] : self.chromeQueue.removeFirst())
                 case "/chrome/report":
-                    for k in ["textarea", "editable", "prompt", "active", "btn"] { self.chromeState[k] = item(k) }
+                    for k in ["textarea", "editable", "prompt", "slack", "kept", "active", "btn"] { self.chromeState[k] = item(k) }
                     reply("ok")
                 case "/chrome/sent": self.log("chrome-" + item("f"), item("text")); reply("ok")
                 case "/focus": self.focus(f); reply("ok")

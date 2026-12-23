@@ -13,8 +13,6 @@
   .seg { display: flex; } .seg > * { min-height: 30px; padding: 0 6px; font-size: 13px; } .why { margin-top: 7px; font-size: 13px; line-height: 18px; color: var(--text-2); }
   .here { display: flex; align-items: center; gap: 11px; } .here > span:nth-child(2) { flex: 1; } .here b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .here small { display: block; font-size: 13px; line-height: 18px; color: var(--text-2); }
   .here img, .here i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; font-style: normal; font-size: 13px; font-weight: 600; } .here i { background: var(--surface-3); }
-  .back { display: flex; gap: 12px; align-items: baseline; padding: 4px 0; } .back > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .back .t2 { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .link { border: 0; background: none; padding: 0; font-weight: 500; color: var(--text-2); } .link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
   .foot { display: flex; gap: 8px; padding: 10px 12px 12px; } .foot .btn { flex: 1 1 0; } .up { display: flex; align-items: center; gap: 12px; } .up b { flex: 1; } .err { color: var(--red); font-size: 13px; }
 </style></head>
 <body><div id="all">
@@ -22,15 +20,14 @@
   <div class="sec up" id="up" hidden><b id="up-title"></b><button class="btn pri" id="update" data-t="s_update_go"></button></div>
   <div class="sec" id="mode-box"><h2 data-t="s_mode"></h2><div class="seg" id="modes"></div><p class="why" id="mode-why"></p></div>
   <label class="sec here" id="here" hidden><span id="app-icon"></span><span><b id="app-name"></b><small id="app-off" data-t="s_read_off"></small></span><input type="checkbox" class="switch" id="app-on"></label>
-  <div class="sec" id="back-box" hidden><h2><span data-t="s_came_back"></span><button class="link" id="web" data-t="s_see_all"></button></h2><div id="back"></div></div>
   <p class="sec err" id="error" role="alert" hidden></p>
   <div class="sec foot"><button class="btn" id="open" data-t="m_open"></button><button class="btn" id="settings" data-t="d_settings"></button></div>
 </div>
 <script src="gen/strings.js"></script><script src="gen/shapes.js"></script><script src="common.js"></script>
 <script>
-  // Under the icon in the menu bar: whether it is reading, how it corrects, the app one was in, and what keeps coming back.
+  // Under the icon in the menu bar: whether it is reading, how it corrects, and the app one was in. What keeps coming back is in the window and on the web.
   const $ = (id) => document.getElementById(id);
-  let s = null, face = "", shownApp = "", whose = "";
+  let s = null, face = "", shownApp = "";
   const fail = (e) => { $("error").hidden = !e; $("error").textContent = e ? String(e) : ""; fit(); };
   const change = (what, args) => invoke(what, args).then(() => { fail(); return refresh(); }).catch((e) => { fail(e); return refresh(); });
   const fit = () => requestAnimationFrame(() => invoke("tray_height", { h: Math.ceil($("all").getBoundingClientRect().height) }));
@@ -58,29 +55,18 @@
         invoke("app_icon", { bundle: id }).then((png) => { if (png && shownApp === id) $("app-icon").innerHTML = appIcon({ name, icon: png }); });
       }
     }
-    if (whose && whose !== who()) { $("back-box").hidden = true; $("back").innerHTML = ""; back(); }
-    fit();
-  }
-  // Whose mistakes these are: another account's are never shown, nor an answer that comes after the change.
-  const who = () => JSON.stringify([s.signed_in, s.email, s.api_url, LOCALE]);
-  async function back() {
-    const asked = whose = who();
-    const list = s.signed_in ? await invoke("patterns").catch(() => null) : [];
-    if (asked !== who()) return;
-    if (list) { $("back-box").hidden = !list.length; $("back").innerHTML = list.slice(0, 3).map((p) => `<div class="back"><span>${diff(p.original, p.fix)}</span><span class="t2">${tn("p_times", p.count)}</span></div>`).join(""); }
     fit();
   }
   $("on").onchange = (e) => change("save_settings", { settings: { paused: !e.target.checked } });
   $("modes").onclick = (e) => { const m = e.target.closest("button")?.dataset.m; if (m) change("save_settings", { settings: { mode: m } }); };
   $("app-on").onchange = (e) => change(e.target.checked ? "include_app" : "exclude_app", { bundle: s.front.id, name: s.front.name });
-  $("web").onclick = () => invoke("open_portal");
   $("open").onclick = () => go("home"); $("settings").onclick = () => go("settings");
   $("update").onclick = async () => {
     $("update").textContent = t("s_updating"); $("update").disabled = true;
     try { await invoke("install_update"); } catch (e) { fail(e); $("update").textContent = t("s_update_go"); $("update").disabled = false; }
   };
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") invoke("close_tray"); });
-  listen("tray", () => { fail(); refresh().then(back); }); listen("settings", refresh);
+  listen("tray", () => { fail(); refresh(); }); listen("settings", refresh);
   setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 1000);
-  document.fonts.ready.then(refresh).then(back);
+  document.fonts.ready.then(refresh);
 </script></body></html>

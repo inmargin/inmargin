@@ -6,6 +6,8 @@ const depend = (text: string, at: number) => [text, { language: "en", captured_a
   start: text.indexOf("depend of"), end: text.indexOf("depend of") + 9 }] }] as const;
 
 test("nothing written yet: a sentence can be tried, and the app downloaded", async ({ page, user }) => {
+  // Only our marks there: the browser's own spellcheck would underline it too.
+  await expect(page.getByLabel("A message you’re about to send")).toHaveAttribute("spellcheck", "false");
   await page.getByLabel("A message you’re about to send").fill("It will depend of the review.");
   await page.getByRole("button", { name: "Check" }).click();
   await expect(page.locator(".entry mark")).toHaveText("depend of");
