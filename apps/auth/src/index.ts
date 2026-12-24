@@ -5,10 +5,10 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { AUTH_URL, auth, pool } from "./auth";
 import { ensureFirstParty } from "./first-party";
-import { serveInternal } from "./internal";
+import { measured, serveInternal } from "./internal";
 import { translator, type Key } from "@inmargin/i18n";
 import { esc, FONT, localeOf, page, rich } from "./page";
-import { ensureSignupSources, keepSource, sourceOf } from "./signups";
+import { ensureSignupSources, HEARD, heardFrom, keepSource, platformOf, sourceOf } from "./signups";
 
 const app = new Hono();
 
@@ -99,6 +99,10 @@ app.post("/sign-in", async (c) => {
   return next(c, await call(c, "/sign-in/email", { email: f.email, password: f.password, oauth_query: q || undefined }), `/sign-in?${q}`);
 });
 
+/** Asked only when nothing says where they came from, and never required. */
+const heard = (t: (k: Key) => string) => `<label><span>${t("a_heard")} <span class="opt">${t("a_optional")}</span></span>
+        <select class="field" name="heard"><option value="">${t("a_h_choose")}</option>${HEARD.map((h) => `<option value="${h}">${t(`a_h_${h}`)}</option>`).join("")}</select></label>`;
+
 app.get("/sign-up", (c) => {
   const q = esc(query(c)), l = lang(c), { t } = translator(l);
   return c.html(page(l, "a_signup", `
@@ -106,6 +110,7 @@ app.get("/sign-up", (c) => {
       <label>${t("a_name")} <input class="field" name="name" autofocus autocomplete="name"></label>
       <label>${t("a_email")} <input class="field" name="email" type="email" required autocomplete="email"></label>
       ${password(t, "a_password_new", "new-password")}
+      ${measured && !sourceOf(query(c)) ? heard(t) : ""}
       <button class="btn pri">${t("a_create")}</button>
     </form>
     <p class="t2 after">${t("a_have")} <a href="/sign-in?${q}">${t("a_signin")}</a></p>`, c.req.query("error")));
@@ -114,10 +119,10 @@ app.get("/sign-up", (c) => {
 app.post("/sign-up", async (c) => {
   const f = await c.req.parseBody(), q = await liveQuery(c);
   const r = await call(c, "/sign-up/email", { email: f.email, password: f.password, name: f.name || String(f.email).split("@")[0], oauth_query: q || undefined });
-  const source = r.ok ? sourceOf(q) : null;
-  if (source) {
+  const source = sourceOf(q) ?? heardFrom(f.heard), platform = platformOf(q, c.req.header("user-agent"));
+  if (r.ok && (source || platform)) {
     const { rows } = await pool.query<{ id: string }>(`SELECT id FROM "user" WHERE email = $1`, [String(f.email).toLowerCase()]);
-    if (rows[0]) await keepSource(rows[0].id, source).catch((e) => console.error("sign-up source:", e));
+    if (rows[0]) await keepSource(rows[0].id, source, platform).catch((e) => console.error("sign-up source:", e));
   }
   return next(c, r, `/sign-up?${q}`);
 });

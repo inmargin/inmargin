@@ -10,7 +10,7 @@ const CSS = `${await text("@inmargin/ui/tokens.css")}${await text("@inmargin/ui/
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 28px 16px; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); }
 main { width: 100%; max-width: 360px; } .logo { font-size: 20px; margin-bottom: 28px; } h1 { font-size: 27px; line-height: 1.15; letter-spacing: -.025em; font-weight: 600; margin: 0 0 20px; } p { margin: 0 0 10px; } a { color: inherit; text-underline-offset: 3px; }
 form { display: grid; gap: 14px; } label { display: grid; gap: 5px; font-size: 14px; font-weight: 500; } .field { min-height: 44px; font-size: 16px; } .btn { min-height: 44px; font-size: 15px; } .after { margin-top: 20px; }
-.pw { position: relative; } .pw .field { padding-right: 84px; } .reveal { position: absolute; right: 5px; bottom: 5px; min-height: 34px; font-size: 14px; }
+.opt { font-weight: 400; color: var(--text-2); } select.field { width: 100%; } .pw { position: relative; } .pw .field { padding-right: 84px; } .reveal { position: absolute; right: 5px; bottom: 5px; min-height: 34px; font-size: 14px; }
 .error { background: var(--red-soft); color: var(--red); border-radius: var(--r2); padding: 10px 13px; margin-bottom: 16px; }
 .group label { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; } .group label + label, .perms li + li { border-top: 1px solid var(--line); }
 .perms { list-style: none; margin: 12px 0 20px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r3); background: var(--surface); } .perms li { padding: 10px 0; } .two { grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
