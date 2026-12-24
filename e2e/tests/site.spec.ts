@@ -29,6 +29,7 @@ test("the examples can be tried, and the downloads are the released files", asyn
   await page.getByRole("button", { name: "Fix it", exact: true }).click();
   await expect(page.locator(".fd ins")).toHaveText("depend on");
   await expect(page.getByRole("link", { name: "Download for Mac" }).first()).toHaveAttribute("href", /latest\/download\/InMargin\.dmg$/);
+  await expect(page.locator('[data-umami-event="download"][data-umami-event-os="windows"]').first()).toHaveAttribute("href", /InMargin-setup\.exe$/);
   expect((await page.goto(`${SITE}/nothing-here`))!.status()).toBe(404);
 });
 

@@ -1,6 +1,7 @@
 // How many people sign up, keep their first text, fix their first mistake, and come back: facts for a measurement
 // service of the server's own, so whoever runs InMargin knows what works. Off unless MEASUREMENT_URL and MEASUREMENT_KEY
-// are set: a self-hosted server sends nothing. What leaves is a code in place of the person, what happened and when;
+// are set: a self-hosted server sends nothing. What leaves is a code in place of the person, what happened and when,
+// where they came from and whether they signed up on a Mac, on Windows or on the web;
 // never a name, an email, an app or a word of what was written.
 // Read from the tables on every sweep: nothing a person does waits on it, and a fact sent twice counts once (messageId).
 // The service speaks the usual track/identify batch (Segment's).
@@ -9,7 +10,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 
 type Message = { type: "track" | "identify"; messageId: string; event?: string; userId: string; timestamp: string; context?: Record<string, unknown> };
-export type Signup = { id: string; at: string; source: Record<string, string> | null };
+export type Signup = { id: string; at: string; source: Record<string, string> | null; platform?: "mac" | "windows" | "web" | null };
 /** A person's first text kept, or first mistake fixed. `at`: when it was written; `seen`: when the server had it. */
 export type First = { event: "first_text" | "first_fix"; id: string; at: Date | string; seen: Date | string };
 
@@ -17,14 +18,14 @@ const code = (id: string) => createHash("sha256").update(`inmargin:${id}`).diges
 
 export function messages(signups: Signup[], firsts: Pick<First, "event" | "id" | "at">[], days: { id: string; day: string; at: Date | string }[]): Message[] {
   const out: Message[] = [];
-  const track = (event: string, id: string, at: Date | string, key = "") =>
-    out.push({ type: "track", messageId: `${event}:${code(id)}${key}`, event, userId: code(id), timestamp: new Date(at).toISOString() });
+  const track = (event: string, id: string, at: Date | string, key = "", context?: Message["context"]) =>
+    out.push({ type: "track", messageId: `${event}:${code(id)}${key}`, event, userId: code(id), timestamp: new Date(at).toISOString(), ...(context && { context }) });
   for (const s of signups) {
     if (s.source) {
       const touch = { ...s.source, at: s.at };
       out.push({ type: "identify", messageId: `identify:${code(s.id)}`, userId: code(s.id), timestamp: s.at, context: { touch: { first: touch, last: touch } } });
     }
-    track("signup", s.id, s.at);
+    track("signup", s.id, s.at, "", s.platform ? { platform: s.platform } : undefined);
   }
   for (const f of firsts) track(f.event, f.id, f.at);
   for (const d of days) track("active_day", d.id, d.at, `:${d.day}`);

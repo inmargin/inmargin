@@ -44,11 +44,12 @@ function Top({ c, locale, kind }: { c: Content; locale: Locale; kind: Kind }) {
   </>;
 }
 
-/** Windows visitors get the Windows installer first (the server renders the Mac's; the client switches). */
+/** Windows visitors get the Windows installer first (the server renders the Mac's; the client switches). Umami, where it is on,
+ * counts the clicks by what they are named here. */
 function Downloads({ c }: { c: Content }) {
   const [win, set] = useState(false);
   useEffect(() => set(/Windows/.test(navigator.userAgent)), []);
-  const both = [<a key="mac" className={`btn${win ? "" : " pri"}`} href={DOWNLOAD.mac}>{c.mac}</a>, <a key="win" className={`btn${win ? " pri" : ""}`} href={DOWNLOAD.win}>{c.win}</a>];
+  const both = [<a key="mac" className={`btn${win ? "" : " pri"}`} href={DOWNLOAD.mac} data-umami-event="download" data-umami-event-os="mac">{c.mac}</a>, <a key="win" className={`btn${win ? " pri" : ""}`} href={DOWNLOAD.win} data-umami-event="download" data-umami-event-os="windows">{c.win}</a>];
   return <div className="cta">{win ? both.reverse() : both}</div>;
 }
 

@@ -28,6 +28,8 @@ test("tells what is new, by number, and nothing from before", () => {
 test("what is measured has no one in it: a code, what happened and when", () => {
   const out = messages([person(1, now, { utm_source: "google" })], [{ event: "first_text", id: "user-1", at: now }], [{ id: "user-1", day: "2026-12-20", at: now }]);
   expect(out.map((m) => m.event ?? m.type)).toEqual(["identify", "signup", "first_text", "active_day"]);
+  expect(out[1]!.context).toBeUndefined();
+  expect(messages([{ ...person(1, now), platform: "windows" }], [], [])[0]!.context).toEqual({ platform: "windows" });
   expect(JSON.stringify(out)).not.toContain("user-1");
   expect(new Set(out.map((m) => m.messageId)).size).toBe(out.length);
 });
